@@ -86,7 +86,18 @@
     const DEFAULT_SETTINGS = {
         themeManagerEnabled: true,
         autoSwitchBoundScripts: true,
+        hideScrollbars: false,
     };
+
+    function applyHideScrollbars(enabled) {
+        const on = Boolean(enabled);
+        document.documentElement.classList.toggle('lmmw-hide-scrollbars', on);
+        const btn = document.querySelector(`#${ROOT_ID} .ltm-scrollbar-btn`);
+        if (btn) {
+            btn.classList.toggle('ltm-btn-active', on);
+            btn.title = on ? '已隐藏页面滚动条（点击恢复）' : '一键隐藏页面滚动条';
+        }
+    }
 
     function getStContext() {
         return window.SillyTavern?.getContext?.() || null;
@@ -671,7 +682,7 @@
             notify('success', bound.length ? `已绑定 ${bound.length} 个脚本` : '已清除绑定');
         });
 
-        document.body.appendChild(mask);
+        (document.documentElement || document.body).appendChild(mask);
     }
 
     // ==================== 弹出菜单 ====================
@@ -1745,6 +1756,9 @@
                         <button type="button" class="menu_button ltm-action-btn ltm-add-group-btn" title="新建分组" aria-label="新建分组">
                             <i class="fa-solid fa-folder-plus"></i>
                         </button>
+                        <button type="button" class="menu_button ltm-action-btn ltm-scrollbar-btn${pluginSettings.hideScrollbars ? ' ltm-btn-active' : ''}" title="${pluginSettings.hideScrollbars ? '已隐藏页面滚动条（点击恢复）' : '一键隐藏页面滚动条'}" aria-label="隐藏滚动条">
+                            <i class="fa-solid fa-arrows-up-down"></i>
+                        </button>
                     </div>
 
                     <div class="ltm-list"></div>
@@ -1799,6 +1813,14 @@
         $root.on('click.lmmw', '.ltm-add-group-btn', () => {
             closePopover();
             createGroup(null);
+        });
+
+        $root.on('click.lmmw', '.ltm-scrollbar-btn', () => {
+            closePopover();
+            pluginSettings.hideScrollbars = !pluginSettings.hideScrollbars;
+            savePluginSettings();
+            applyHideScrollbars(pluginSettings.hideScrollbars);
+            notify('success', pluginSettings.hideScrollbars ? '已隐藏滚动条' : '已显示滚动条');
         });
 
         $root.on('click.lmmw', '.ltm-sort-btn', function (e) {
@@ -1937,20 +1959,9 @@
                 </div>
                 <div class="inline-drawer-content lmmw-ext-content">
                     <label class="lmmw-setting-row">
-                        <span class="lmmw-setting-label">
-                            <span>美化管理</span>
-                            <span class="lmmw-setting-desc">接管「UI 主题」列表，支持分组、排序与脚本绑定</span>
-                        </span>
+                        <span>美化管理</span>
                         <input type="checkbox" id="lmmw-toggle-theme-mgr" ${pluginSettings.themeManagerEnabled ? 'checked' : ''} />
                     </label>
-                    <label class="lmmw-setting-row">
-                        <span class="lmmw-setting-label">
-                            <span>自动切换绑定脚本</span>
-                            <span class="lmmw-setting-desc">切换美化时自动开关对应的酒馆助手脚本</span>
-                        </span>
-                        <input type="checkbox" id="lmmw-toggle-auto-script" ${pluginSettings.autoSwitchBoundScripts ? 'checked' : ''} />
-                    </label>
-                    <div class="lmmw-setting-foot">更多妙妙屋功能模块敬请期待</div>
                 </div>
             </div>
         `);
@@ -1981,11 +1992,6 @@
             }
         });
 
-        $panel.on('change.lmmw', '#lmmw-toggle-auto-script', (e) => {
-            pluginSettings.autoSwitchBoundScripts = Boolean(e.target.checked);
-            savePluginSettings();
-        });
-
         $(container).append($panel);
     }
 
@@ -1994,6 +2000,7 @@
         isMounting = true;
         try {
             hydratePersistentState();
+            applyHideScrollbars(pluginSettings.hideScrollbars);
             mountExtensionSettingsPanel();
             await mountThemeManager();
         } finally {

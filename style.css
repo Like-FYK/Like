@@ -136,7 +136,7 @@
 
 #ltm-root .ltm-toolbar {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 6px;
     margin-bottom: 8px;
 }
@@ -151,6 +151,12 @@
     font-size: 0.86em;
     width: 100%;
     border-radius: 8px;
+}
+
+#ltm-root .ltm-action-btn.ltm-btn-active {
+    border-color: var(--SmartThemeQuoteColor, currentColor) !important;
+    color: var(--SmartThemeQuoteColor, inherit) !important;
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 16%, transparent) !important;
 }
 
 #ltm-root .ltm-list {
@@ -430,28 +436,42 @@
 }
 
 .ltm-modal-mask {
-    position: fixed;
-    inset: 0;
-    z-index: 100000;
-    background: rgba(0, 0, 0, 0.48);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 14px;
-    box-sizing: border-box;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    margin: 0 !important;
+    padding: 16px !important;
+    box-sizing: border-box !important;
+    z-index: 100000 !important;
+    background: rgba(0, 0, 0, 0.5) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+    transform: none !important;
 }
 
 .ltm-modal {
-    width: 100%;
-    max-width: 380px;
-    max-height: 78vh;
-    display: flex;
-    flex-direction: column;
+    position: relative !important;
+    top: auto !important;
+    left: auto !important;
+    transform: none !important;
+    margin: auto !important;
+    width: min(92vw, 380px) !important;
+    max-width: 92vw !important;
+    max-height: min(76dvh, 520px) !important;
+    display: flex !important;
+    flex-direction: column !important;
     border-radius: 12px;
     background: var(--SmartThemeBlurTintColor, #222);
     color: var(--SmartThemeBodyColor, #eee);
     border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
     overflow: hidden;
 }
 
@@ -514,7 +534,9 @@
     flex-direction: column;
     gap: 4px;
     overflow-y: auto;
-    max-height: 46vh;
+    flex: 1 1 auto;
+    min-height: 0;
+    -webkit-overflow-scrolling: touch;
 }
 
 .ltm-script-row {
@@ -609,4 +631,19 @@
     font-size: 0.78em;
     opacity: 0.58;
     text-align: center;
+}
+
+html.lmmw-hide-scrollbars,
+html.lmmw-hide-scrollbars *,
+html.lmmw-hide-scrollbars *::before,
+html.lmmw-hide-scrollbars *::after {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+}
+
+html.lmmw-hide-scrollbars::-webkit-scrollbar,
+html.lmmw-hide-scrollbars *::-webkit-scrollbar {
+    width: 0 !important;
+    height: 0 !important;
+    display: none !important;
 }
