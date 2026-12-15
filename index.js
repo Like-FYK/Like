@@ -94,6 +94,7 @@
         personaTweakerEnabled: true,
         repoRedactionEnabled: true,
         imgFixEnabled: true,
+        avatarFocusEnabled: true,
         autoSwitchBoundScripts: true,
         hideScrollbars: false,
     };
@@ -2439,24 +2440,24 @@
         }
         hi.scrollTop = ta.scrollTop;
 
-        // 其余块在空闲帧渐进渲染
-        let cursor = 0;
-        const pump = () => {
-            cssHlPumpId = 0;
-            if (!hi.isConnected || !rootEl.classList.contains('ltm-open')) return;
-            let doneInFrame = 0;
-            while (cursor < totalChunks && doneInFrame < 3) {
-                if (!rendered[cursor]) {
-                    paintChunk(cursor);
-                    doneInFrame++;
+        // 超大 CSS（>200 块）仅渲染视口附近块，避免长时间 RAF 占用主线程造成卡顿
+        if (totalChunks > 4 && totalChunks <= 180) {
+            let cursor = 0;
+            const pump = () => {
+                cssHlPumpId = 0;
+                if (!hi.isConnected || !rootEl.classList.contains('ltm-open')) return;
+                let doneInFrame = 0;
+                while (cursor < totalChunks && doneInFrame < 2) {
+                    if (!rendered[cursor]) {
+                        paintChunk(cursor);
+                        doneInFrame++;
+                    }
+                    cursor++;
                 }
-                cursor++;
-            }
-            if (cursor < totalChunks) {
-                cssHlPumpId = requestAnimationFrame(pump);
-            }
-        };
-        if (totalChunks > 3) {
+                if (cursor < totalChunks) {
+                    cssHlPumpId = requestAnimationFrame(pump);
+                }
+            };
             cssHlPumpId = requestAnimationFrame(pump);
         }
     }
@@ -5026,10 +5027,16 @@ h3{font-size:15px;font-weight:700}
             async function refreshAll() {
                 const scopeKey = getActiveScopeKey();
 
-                // 1. 立即同步扫描三端图片并渲染，绝不卡在“扫描中”
-                themeItems = scanThemeImages();
-                regexItems = scanRegexImages('all', importedRegexes);
-                scriptItems = scanScriptImages('all');
+                // 1. 立即同步扫描三端图片并渲染，绝不卡在“准备中”
+                try {
+                    themeItems = scanThemeImages();
+                    regexItems = scanRegexImages('all', importedRegexes);
+                    scriptItems = scanScriptImages('all');
+                } catch {
+                    themeItems = [];
+                    regexItems = [];
+                    scriptItems = [];
+                }
 
                 const updateCountsUI = () => {
                     const allUrls = new Set([...themeItems, ...regexItems, ...scriptItems].map((i) => i.url));
@@ -5498,6 +5505,8 @@ h3{font-size:15px;font-weight:700}
     let mountRepoRedaction = () => {};
     let unmountCharManager = () => {};
     let mountCharManager = () => {};
+    let unmountAvatarFocus = () => {};
+    let mountAvatarFocus = () => {};
 
     (() => {
         const ctx = getStContext();
@@ -14563,6 +14572,3071 @@ async function it() {
                 })();
             };
             unmountRepoRedaction = () => {
+                if (stopFn) { try { stopFn(); } catch {} stopFn = null; }
+            };
+        })();
+
+
+        // ---- 头像取景与头像库（融合 sillytavern-avatar-focus，隐藏魔棒突兀入口） ----
+        (() => {
+            let stopFn = null;
+            mountAvatarFocus = () => {
+                if (!pluginSettings.avatarFocusEnabled) { unmountAvatarFocus(); return; }
+                if (stopFn) return;
+                stopFn = (() => {
+// Host-independent rules. Host event provenance and live gates: DEVELOPMENT.md.
+function adjustmentKey(owner, activeId) {
+    return activeId ? owner + '::library::' + activeId : owner;
+}
+
+function migratePositions(settings) {
+    let changed = false;
+    for (const [owner, id] of Object.entries(settings.libraryActive)) {
+        if (!id || !Object.hasOwn(settings.positions, owner)) continue;
+        const key = adjustmentKey(owner, id);
+        if (!Object.hasOwn(settings.positions, key)) settings.positions[key] = { ...settings.positions[owner] };
+        delete settings.positions[owner];
+        changed = true;
+    }
+    return changed;
+}
+
+function normalizeCycle(value = {}) {
+    const every = Number(value?.every);
+    return {
+        enabled: value?.enabled === true,
+        every: Number.isSafeInteger(every) && every > 0 ? every : 3,
+        mode: value?.mode === 'random' ? 'random' : 'sequence',
+        progress: Number.isSafeInteger(value?.progress) && value.progress >= 0 ? value.progress : 0,
+        remaining: Array.isArray(value?.remaining) ? [...new Set(value.remaining.filter(x => typeof x === 'string'))] : [],
+    };
+}
+
+function nextCycleImage(ids, current, config, random = Math.random) {
+    ids = [...new Set(ids)];
+    if (ids.length < 2) return null;
+    if (config.mode !== 'random') {
+        return { id: ids[(ids.indexOf(current) + 1) % ids.length], remaining: [] };
+    }
+    let remaining = config.remaining.filter(id => ids.includes(id));
+    if (!remaining.some(id => id !== current)) remaining = [...ids];
+    const choices = remaining.filter(id => id !== current);
+    const chosen = choices[Math.min(choices.length - 1, Math.floor(random() * choices.length))];
+    const index = remaining.indexOf(chosen);
+    const [id] = remaining.splice(index, 1);
+    return { id, remaining };
+}
+
+function chatIdentity(context) {
+    const id = context?.chatId;
+    if (typeof id !== 'string' || !id) return '';
+    const owner = context.groupId ? 'group:' + context.groupId : context.characters?.[context.characterId]?.avatar;
+    return owner ? JSON.stringify([owner, id]) : '';
+}
+
+const isNewReplyType = type => type === undefined || type === null || type === '' || type === 'normal';
+
+function createReplyTracker() {
+    let pending = null;
+    return {
+        start(context, type, dryRun) {
+            pending = null;
+            const identity = chatIdentity(context);
+            // Native group regeneration is re-emitted as normal generation by core.
+            // A multi-person character card is still a normal single-card chat.
+            if (dryRun || context?.groupId || !identity || !Array.isArray(context.chat) || !isNewReplyType(type)) return;
+            pending = { identity, chat: context.chat, length: context.chat.length, seen: new Set(context.chat) };
+        },
+        clear() { pending = null; },
+        end(context) {
+            // Core streaming unlocks the UI (GENERATION_ENDED) before final rendering.
+            const stream = context?.streamingProcessor;
+            if (!stream?.isFinished || stream.isStopped || stream.abortController?.signal?.aborted) pending = null;
+        },
+        accept(context, messageId, type) {
+            if (!pending || !isNewReplyType(type) || !Number.isInteger(messageId)
+                || chatIdentity(context) !== pending.identity || context.chat !== pending.chat
+                || messageId < pending.length) return null;
+            const message = context.chat[messageId];
+            const stream = context.streamingProcessor;
+            if (!message || pending.seen.has(message) || message.is_user !== false || message.is_system
+                || typeof message.mes !== 'string' || !message.mes.trim() || !message.gen_finished
+                || !Number.isFinite(new Date(message.gen_finished).getTime())
+                || stream?.isStopped || stream?.abortController?.signal?.aborted) return null;
+            const avatar = context.groupId ? message.original_avatar : context.characters?.[context.characterId]?.avatar;
+            if (typeof avatar !== 'string' || !avatar || avatar === 'none') return null;
+            // Group messages must identify an actual card; never match by display name.
+            if (context.groupId && !context.characters?.some(character => character.avatar === avatar)) return null;
+            const identity = pending.identity;
+            pending = null;
+            return { key: 'avatar:' + avatar, identity };
+        },
+    };
+}
+
+// Local portable archive; no network, dependencies, or secure-context requirement.
+const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+const TYPES = new Set(['image/png','image/jpeg','image/webp','image/gif','image/avif','image/bmp']);
+const supported = blob => TYPES.has(blob.type);
+function adjustment(position, saturation) {
+    const finite = (v,min,max) => typeof v==='number' && Number.isFinite(v) && v>=min && v<=max;
+    if(position != null && (!finite(position.x,0,100)||!finite(position.y,0,100)||!finite(position.zoom,50,300)||!finite(position.rotation,0,360)))throw new Error('备份内的取景参数无效。');
+    if(saturation != null && !finite(saturation,0,300))throw new Error('备份内的饱和度参数无效。');
+    return {position:position ? {x:position.x,y:position.y,zoom:position.zoom,rotation:position.rotation}:null,saturation:saturation ?? null};
+}
+
+
+// ZIP STORE: original compressed image bytes, no external library or filesystem extraction.
+const MAX_ARCHIVE = 2 * 1024 * 1024 * 1024;
+const table=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
+async function crc32(blob){
+ let crc=0xffffffff;
+ for(let p=0;p<blob.size;p+=1048576){const bytes=new Uint8Array(await blob.slice(p,p+1048576).arrayBuffer());for(const byte of bytes)crc=table[(crc^byte)&255]^(crc>>>8);}
+ return (crc^0xffffffff)>>>0;
+}
+function header(size){const bytes=new Uint8Array(size);return {bytes,view:new DataView(bytes.buffer)};}
+const safeName=name=>/^(manifest\.json|images\/[0-9]+\.bin)$/.test(name);
+async function writeZip(entries,progress=()=>{}){
+ if(entries.length>20001)throw new Error('最多备份 20000 张图片。');
+ let offset=0;const parts=[],central=[],names=new Set();
+ for(let i=0;i<entries.length;i++){
+  const {name,blob}=entries[i];if(!safeName(name)||names.has(name))throw new Error('备份路径无效。');names.add(name);
+  const n=new TextEncoder().encode(name),crc=await crc32(blob),h=header(30+n.length),v=h.view;
+  v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint32(14,crc,true);v.setUint32(18,blob.size,true);v.setUint32(22,blob.size,true);v.setUint16(26,n.length,true);h.bytes.set(n,30);
+  const c=header(46+n.length),w=c.view;w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint32(16,crc,true);w.setUint32(20,blob.size,true);w.setUint32(24,blob.size,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);c.bytes.set(n,46);
+  parts.push(h.bytes,blob);central.push(c.bytes);offset+=h.bytes.length+blob.size;
+  if(offset>MAX_ARCHIVE)throw new Error('总备份超过 2 GiB，请先精简图库。');progress(i+1,entries.length);
+ }
+ const centralSize=central.reduce((n,b)=>n+b.length,0),end=header(22),v=end.view;
+ v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);
+ if(offset+centralSize+22>MAX_ARCHIVE)throw new Error('总备份超过 2 GiB。');
+ return new Blob([...parts,...central,end.bytes],{type:'application/zip'});
+}
+async function readZip(file){
+ if(file.size<22||file.size>MAX_ARCHIVE)throw new Error('ZIP 为空、损坏或超过 2 GiB。');
+ const end=new DataView(await file.slice(-22).arrayBuffer());
+ if(end.getUint32(0,true)!==0x06054b50||end.getUint16(4,true)||end.getUint16(6,true)||end.getUint16(20,true))throw new Error('请选择此扩展导出的完整 ZIP 文件。');
+ const count=end.getUint16(10,true),size=end.getUint32(12,true),offset=end.getUint32(16,true);
+ if(!count||count>20001||size>4*1024*1024||offset+size!==file.size-22||end.getUint16(8,true)!==count)throw new Error('ZIP 索引无效。');
+ const bytes=new Uint8Array(await file.slice(offset,offset+size).arrayBuffer()),v=new DataView(bytes.buffer),entries=new Map();let p=0,expectedOffset=0;
+ for(let i=0;i<count;i++){
+  if(p+46>size||v.getUint32(p,true)!==0x02014b50)throw new Error('ZIP 索引损坏。');
+  const length=v.getUint16(p+28,true),extra=v.getUint16(p+30,true),comment=v.getUint16(p+32,true),start=v.getUint32(p+42,true),stored=v.getUint32(p+20,true);
+  if(p+46+length+extra+comment>size)throw new Error('ZIP 条目损坏。');
+  const name=new TextDecoder().decode(bytes.slice(p+46,p+46+length));
+  if(!safeName(name)||entries.has(name)||v.getUint16(p+8,true)!==0||v.getUint16(p+10,true)!==0||v.getUint16(p+34,true)!==0||stored!==v.getUint32(p+24,true)||start!==expectedOffset)throw new Error('不支持此 ZIP 的路径、加密或压缩方式。请勿重新压缩备份包。');
+  const local=new DataView(await file.slice(start,start+30).arrayBuffer());
+  if(local.byteLength!==30||local.getUint32(0,true)!==0x04034b50||local.getUint16(6,true)||local.getUint16(8,true)||local.getUint16(26,true)!==length||local.getUint16(28,true)||local.getUint32(18,true)!==stored||local.getUint32(22,true)!==stored||local.getUint32(14,true)!==v.getUint32(p+16,true))throw new Error('ZIP 图片索引不一致。');
+  const localName=new TextDecoder().decode(await file.slice(start+30,start+30+length).arrayBuffer());
+  expectedOffset=start+30+length+stored;if(localName!==name||expectedOffset>offset)throw new Error('ZIP 图片越界。');
+  const blob=file.slice(start+30+length,expectedOffset);entries.set(name,{blob,crc:v.getUint32(p+16,true)});p+=46+length+extra+comment;
+ }
+ if(p!==size||expectedOffset!==offset||!entries.has('manifest.json'))throw new Error('ZIP 内容不完整。');
+ return {async get(name){const entry=entries.get(name);if(!entry)throw new Error('备份缺少图片。');if(await crc32(entry.blob)!==entry.crc)throw new Error('备份校验失败，文件可能损坏。');return entry.blob;},entries};
+}
+
+
+
+
+function matchGroup(group,targets){
+ const matches=targets.filter(t=>t.key===group.key&&t.kind===group.kind&&t.label===group.label);
+ return matches.length===1?matches[0].key:null;
+}
+function cleanGroup(group){
+ if(!group||typeof group.key!=='string'||group.key.length>1000||!/^(avatar:|persona:)/.test(group.key)||group.key.includes('::library::')||typeof group.label!=='string'||group.label.length>240||!['character','persona'].includes(group.kind)||!Array.isArray(group.images))throw new Error('图库信息无效。');
+ if((group.kind==='character')!==group.key.startsWith('avatar:'))throw new Error('图库类型不一致。');
+ const cycle=normalizeCycle(group.cycle);
+ return {key:group.key,label:group.label,kind:group.kind,cycle:{enabled:cycle.enabled,every:cycle.every,mode:cycle.mode},base:adjustment(group.base?.position,group.base?.saturation),images:group.images};
+}
+async function packAll(groups,preferences,progress){
+ if(groups.length>5000)throw new Error('单个备份最多 5000 份图库。');
+ const entries=[],portable=[];let total=0;
+ for(const raw of groups){
+  const group=cleanGroup(raw),images=[];
+  for(const image of group.images){
+   if(!supported(image.blob)||!image.blob.size||image.blob.size>MAX_IMAGE_BYTES)throw new Error(`“${group.label}”含不支持或超过 16 MiB 的图片。`);
+   const file=`images/${entries.length}.bin`;total+=image.blob.size;
+   if(entries.length>=20000||total>2*1024**3)throw new Error('总备份超过 20000 张图片或 2 GiB。');
+   entries.push({name:file,blob:image.blob});images.push({file,name:String(image.name||'头像图片').slice(0,240),type:image.blob.type,...adjustment(image.position,image.saturation)});
+  }
+  portable.push({...group,images});
+ }
+ const manifest=new Blob([JSON.stringify({format:'stafe-all-libraries',version:1,groups:portable,preferences})]);
+ if(manifest.size>8*1024**2)throw new Error('图库清单超过大小限制。');
+ return writeZip([{name:'manifest.json',blob:manifest},...entries],progress);
+}
+async function unpackAll(file,progress=()=>{}){
+ const zip=await readZip(file);if(zip.entries.get('manifest.json').blob.size>8*1024**2)throw new Error('图库清单过大。');
+ let data;try{data=JSON.parse(await(await zip.get('manifest.json')).text())}catch{throw new Error('备份清单损坏。')}
+ if(data?.format!=='stafe-all-libraries'||data.version!==1||!Array.isArray(data.groups)||data.groups.length>5000)throw new Error('不是支持的全图库备份。');
+ const groups=[],paths=new Set();let count=0;
+ for(const raw of data.groups){
+  const group=cleanGroup(raw),images=[];
+  for(const image of group.images){
+   if(typeof image.file!=='string'||!/^images\/[0-9]+\.bin$/.test(image.file)||paths.has(image.file)||typeof image.name!=='string'||image.name.length>240||typeof image.type!=='string')throw new Error('图片索引无效。');
+   paths.add(image.file);const entry=zip.entries.get(image.file);
+   if(!entry||!entry.blob.size||entry.blob.size>MAX_IMAGE_BYTES)throw new Error('图片缺失或超过大小限制。');
+   const blob=(await zip.get(image.file)).slice(0,entry.blob.size,image.type);
+   if(!supported(blob))throw new Error('备份中包含不支持的图片格式。');
+   images.push({name:image.name,blob,...adjustment(image.position,image.saturation)});progress(++count,zip.entries.size-1);
+  }
+  groups.push({...group,images});
+ }
+ if(paths.size!==zip.entries.size-1)throw new Error('备份包含清单之外的文件。');
+ return {groups,preferences:data.preferences};
+}
+async function sameImage(a,b){
+ if(a.blob.size!==b.blob.size||a.blob.type!==b.blob.type||JSON.stringify(adjustment(a.position,a.saturation))!==JSON.stringify(adjustment(b.position,b.saturation)))return false;
+ if(await crc32(a.blob)!==await crc32(b.blob))return false;
+ // CRC only screens candidates. Compare actual bytes to avoid collision-based deduplication.
+ for(let p=0;p<a.blob.size;p+=1048576){const x=new Uint8Array(await a.blob.slice(p,p+1048576).arrayBuffer()),y=new Uint8Array(await b.blob.slice(p,p+1048576).arrayBuffer());if(x.some((v,i)=>v!==y[i]))return false;}
+ return true;
+}
+
+function installAllBackup(adapter){
+ const $=id=>document.getElementById(id);let busy=false,dialog=null;
+ const status=text=>{$('stafe_all_status').textContent=text;};
+ const setBusy=value=>{busy=value;for(const id of ['stafe_all_export','stafe_all_import','stafe_all_pending'])$(id).disabled=value;};
+ async function preview(data,pending=false){
+  if(dialog)return;const targets=adapter.targets(),previous=document.activeElement;
+  dialog=document.createElement('dialog');dialog.id='stafe_all_dialog';
+  dialog.innerHTML='<form method="dialog"><header><h3>确认图库导入</h3><button type="submit" aria-label="取消">取消</button></header><p class="stafe-all-summary"></p><div class="stafe-all-bulk"><button type="button" data-bulk="keep">未匹配：全部保留</button><button type="button" data-bulk="skip">未匹配：全部跳过</button></div><div class="stafe-all-rows"></div><label><input class="stafe-all-cycles" type="checkbox"> 用备份覆盖已有角色的轮换设置（计数重新开始）</label><label><input class="stafe-all-preferences" type="checkbox"> 恢复备份中的长按、三击、魔法棒及长按时间设置</label><p class="stafe-all-help">保留会存为待关联图库；跳过不改本地数据。不会创建角色或自动替换头像。</p><p class="stafe-all-result" role="status"></p><footer><button type="button" class="stafe-all-confirm">确认合并</button></footer></form>';
+  dialog.querySelector('h3').textContent=pending?'关联已保留的图库':'确认图库导入';
+  const rows=[];let unmatched=0;
+  for(const kind of ['character','persona']){
+   const list=document.createElement('datalist');list.id='stafe_all_targets_'+kind;
+   for(const t of targets.filter(t=>t.kind===kind)){const option=new Option(t.label+' — '+t.key,t.key);list.append(option);}
+   dialog.append(list);
+  }
+  for(const group of data.groups){
+   const match=matchGroup(group,targets);if(!match)unmatched++;
+   const row=document.createElement('label'),name=document.createElement('span'),select=document.createElement('select');row.className='stafe-all-row';
+   name.textContent=`${group.label} · ${group.images.length} 张 · ${group.kind==='character'?'角色':'用户'}\n${group.key}\n${match?'找到对应对象，请核对':'未找到确定对应对象'}`;
+   select.add(new Option('保留待关联','keep'));select.add(new Option('跳过（不改本地）','skip'));
+   if(match)select.add(new Option('关联：'+targets.find(t=>t.key===match).label+' — '+match,match));
+   select.add(new Option('手动选择接收角色 / 用户…','manual'));
+   const manual=document.createElement('input');manual.setAttribute('list','stafe_all_targets_'+group.kind);manual.placeholder='输入头像文件名选择对应对象';manual.setAttribute('aria-label','手动选择接收对象');manual.hidden=true;
+   select.onchange=()=>{manual.hidden=select.value!=='manual';};
+   select.value=match||'keep';row.append(name,select,manual);dialog.querySelector('.stafe-all-rows').append(row);rows.push({group,select,manual,unmatched:!match});
+  }
+  dialog.querySelector('.stafe-all-summary').textContent=`共 ${rows.length} 份图库，${unmatched} 份未匹配。请检查每行的接收对象，再确认合并。`;
+  for(const button of dialog.querySelectorAll('[data-bulk]'))button.onclick=()=>{for(const row of rows)if(row.unmatched){row.select.value=button.dataset.bulk;row.manual.hidden=true;}};
+  const close=()=>{dialog?.remove();dialog=null;previous?.focus?.();};
+  dialog.addEventListener('close',close,{once:true});
+  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  dialog.querySelector('.stafe-all-confirm').onclick=async()=>{
+   if(busy)return;setBusy(true);const result=dialog.querySelector('.stafe-all-result');
+   const overwrite=dialog.querySelector('.stafe-all-cycles').checked,preferences=dialog.querySelector('.stafe-all-preferences').checked;
+   for(const e of dialog.querySelectorAll('button,input,select'))e.disabled=true;
+   try{
+    const report=await adapter.merge(rows.map(r=>({group:r.group,choice:r.select.value==='manual'?r.manual.value.trim():r.select.value})),{overwrite,preferences:preferences?data.preferences:null},text=>{result.textContent=text;});
+    status(`完成：新增 ${report.added} 张，重复 ${report.duplicates} 张；保留待关联 ${report.kept} 份，跳过 ${report.skipped} 份。`);
+    dialog.close();
+   }catch(error){result.textContent='未完成：'+error.message;}
+   finally{setBusy(false);if(dialog)for(const e of dialog.querySelectorAll('button,input,select'))e.disabled=false;}
+  };
+  document.body.append(dialog);dialog.showModal();
+ }
+ $('stafe_all_export').onclick=async()=>{
+  if(busy||dialog)return;setBusy(true);status('正在读取全部图库……');
+  try{
+   const data=await adapter.snapshot();if(!data.groups.length)throw new Error('没有可导出的图库或调整。');
+   const blob=await packAll(data.groups,data.preferences,(n,total)=>status(`正在打包 ${n}/${total}……`));
+   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`头像库-全部-${Date.now()}.stafe.zip`;document.body.append(a);a.click();a.remove();
+   const cleanup=()=>{clearTimeout(timer);URL.revokeObjectURL(url);window.removeEventListener('pagehide',cleanup);};const timer=setTimeout(cleanup,60000);window.addEventListener('pagehide',cleanup,{once:true});
+   status(`已发起下载，共 ${data.groups.length} 份图库。请到浏览器下载列表确认。`);
+  }catch(error){status('导出失败：'+error.message);}finally{setBusy(false);}
+ };
+ $('stafe_all_import').onclick=()=>{if(!busy&&!dialog){$('stafe_all_file').value='';$('stafe_all_file').click();}};
+ $('stafe_all_file').onchange=async()=>{
+  const file=$('stafe_all_file').files?.[0];$('stafe_all_file').value='';if(!file||busy||dialog)return;
+  setBusy(true);status('正在检查备份……');
+  try{const data=await unpackAll(file,(n,total)=>status(`正在检查图片 ${n}/${total}……`));setBusy(false);await preview(data);status('等待确认，尚未导入。');}
+  catch(error){status('无法读取：'+error.message);}finally{setBusy(false);}
+ };
+ $('stafe_all_pending').onclick=async()=>{
+  if(busy||dialog)return;setBusy(true);
+  try{const data=await adapter.snapshot();data.groups=data.groups.filter(g=>g.pendingOwner);if(!data.groups.length){status('没有待关联图库。');return;}setBusy(false);await preview(data,true);}
+  catch(error){status(error.message);}finally{setBusy(false);}
+ };
+ return {isBusy:()=>busy||!!dialog};
+}
+
+// Refresh only resources that explicitly identify the changed avatar; never guess by message position.
+function resourceKey(source,base=location.href){
+ try{const u=new URL(source,base),type=u.searchParams.get('type'),file=u.searchParams.get('file')||u.searchParams.get('avatar');
+ if(file&&['avatar','persona'].includes(type))return type+':'+file;
+ const path=decodeURIComponent(u.pathname),match=path.match(/\/(characters|user[ _-]?avatars?|personas?)\/([^/]+)$/i);
+ return match?(match[1].toLowerCase()==='characters'?'avatar:':'persona:')+match[2]:'';}catch{return '';}
+}
+function setAvatarUrlRevision(url, stamp) {
+    url.searchParams.set('t', stamp);
+    if (!url.pathname.endsWith('/thumbnail')) return;
+    const name = url.searchParams.has('file') ? 'file' : 'avatar';
+    const file = url.searchParams.get(name);
+    if (!file) return;
+    // The native avatar popup reads the part after the final '=' as the filename.
+    url.searchParams.delete(name);
+    url.search += `&${name}=${encodeURIComponent(file)}`;
+}
+function refreshChatResources(key,stamp){
+ const rules=[],writes=[],pendingIds=new Map();
+ let style=document.getElementById('stafe_chat_refresh');
+ if(!style){style=document.createElement('style');style.id='stafe_chat_refresh';document.head.append(style);}
+ const replace=value=>value.replace(/url\(\s*(["']?)(.*?)\1\s*\)/gi,(whole,_q,src)=>{
+  if(resourceKey(src)!==key)return whole;
+  const url=new URL(src,location.href);setAvatarUrlRevision(url,stamp);return `url(${JSON.stringify(url.href)})`;
+ });
+ // Preserve earlier per-avatar rules while replacing this avatar's revision.
+ const saved=refreshChatResources.rules ||= new Map();
+ for(const element of document.querySelectorAll('#chat, #chat *')){
+  if(element instanceof HTMLImageElement){
+   for(const attr of ['src']){const value=element.getAttribute(attr);if(value&&resourceKey(value)===key){const u=new URL(value,location.href);setAvatarUrlRevision(u,stamp);if(value!==u.href)writes.push(()=>element.setAttribute(attr,u.href));}}
+   const srcset=element.getAttribute('srcset');
+   if(srcset){const next=srcset.replace(/(\S+)(\s+\d+(?:\.\d+)?[wx])?(\s*,|$)/g,(whole,url,descriptor='',comma='')=>{if(resourceKey(url)!==key)return whole;const u=new URL(url,location.href);setAvatarUrlRevision(u,stamp);return u.href+descriptor+comma;});if(next!==srcset)writes.push(()=>element.setAttribute('srcset',next));}
+  }
+  for(const pseudo of ['', '::before','::after']){
+   const computed=getComputedStyle(element,pseudo||null);
+   for(const property of ['background-image','content']){
+    const value=computed.getPropertyValue(property),next=replace(value);if(next===value)continue;
+    if(!pseudo)writes.push(()=>element.style.setProperty(property,next,'important'));
+    else{let id=element.dataset.stafeRefreshId||pendingIds.get(element);if(!id){id='r'+(++refreshChatResources.sequence);pendingIds.set(element,id);writes.push(()=>{element.dataset.stafeRefreshId=id});}rules.push(`[data-stafe-refresh-id="${id}"]${pseudo}{${property}:${next}!important}`);}
+   }
+  }
+ }
+ // Read all computed styles before writing. Interleaving caused repeated style/layout flushes.
+ for(const write of writes)write();
+ saved.set(key,rules.join('\n'));const css=[...saved.values()].join('\n');if(style.textContent!==css)style.textContent=css;
+ // Opt-in companion bridge. Do not touch another theme's layout or emit host edit events.
+ document.dispatchEvent(new CustomEvent('stafe:avatar-resource-updated', {detail:{key,stamp:String(stamp)}}));
+}
+refreshChatResources.sequence=0;
+
+const MODULE_NAME = 'sillytavern-avatar-focus';
+const AVATAR_SELECTOR = [
+    '#chat .mesAvatarWrapper img',
+    '#chat .mes [class*="avatar"] img',
+    '#rm_print_characters_block .character_select img',
+    '#user_avatar_block .avatar-container img',
+    '.avatars_inline img',
+].join(',');
+const ZOOMED_AVATAR_SELECTOR = '.zoomed_avatar[forChar] .zoomed_avatar_container > img';
+const AVATAR_HIT_REGION_SELECTOR = [
+    '.mesAvatarWrapper',
+    '.avatar:not(.avatar_collage)',
+    '.character_select',
+    '.avatar-container',
+    '.avatars_inline',
+    '[class*="avatar-frame"]',
+    '[class*="avatarFrame"]',
+    '[class*="avatar-mask"]',
+    '[class*="avatarMask"]',
+    '[class*="avatar-border"]',
+    '[class*="avatarBorder"]',
+].join(',');
+const DEFAULTS = Object.freeze({
+    enabled: true,
+    tripleClickEnabled: true,
+    showInWandMenu: true,
+    longPressMs: 450,
+    positions: {},
+    saturations: {},
+    libraryActive: {},
+});
+const TRIPLE_CLICK_WINDOW_MS = 420;
+const LMMW_AF_TPL = {"editor.html": "<div id=\"stafe_editor\" class=\"stafe-editor\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-action=\"cancel\"></div>\n  <section class=\"stafe-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_editor_title\">\n    <header class=\"stafe-dialog-header\">\n      <div>\n        <h2 id=\"stafe_editor_title\">调整头像取景与颜色</h2>\n        <p id=\"stafe_avatar_name\">当前头像</p>\n      </div>\n      <button class=\"stafe-icon-button\" data-stafe-action=\"cancel\" type=\"button\" aria-label=\"关闭\">\n        <i class=\"fa-solid fa-xmark\"></i>\n      </button>\n    </header>\n\n    <div class=\"stafe-dialog-content\">\n      <div class=\"stafe-preview-area\">\n        <div id=\"stafe_preview_frame\" class=\"stafe-preview-frame\">\n          <img id=\"stafe_preview_image\" alt=\"\">\n          <span class=\"stafe-grid stafe-grid-x\"></span>\n          <span class=\"stafe-grid stafe-grid-y\"></span>\n        </div>\n        <p class=\"stafe-drag-hint\"><i class=\"fa-solid fa-up-down-left-right\"></i> 按住图片拖动，调整到合适位置</p>\n      </div>\n\n      <div class=\"stafe-controls\">\n        <label>\n          <span>缩放 <output id=\"stafe_zoom_value\">100%</output></span>\n          <input id=\"stafe_zoom\" type=\"range\" min=\"50\" max=\"300\" step=\"5\" value=\"100\">\n        </label>\n        <label>\n          <span>\n            <span>饱和度 <output id=\"stafe_saturation_value\">100%</output></span>\n            <button class=\"stafe-inline-reset\" data-stafe-action=\"natural-color\" type=\"button\">原色 100%</button>\n          </span>\n          <input id=\"stafe_saturation\" type=\"range\" min=\"0\" max=\"300\" step=\"5\" value=\"100\">\n          <small>0% 为黑白，100% 为图片原色，继续提高可增强显色。</small>\n        </label>\n        <label>\n          <span>旋转 <output id=\"stafe_rotation_value\">0°</output></span>\n          <input id=\"stafe_rotation\" type=\"range\" min=\"0\" max=\"360\" step=\"1\" value=\"0\">\n        </label>\n        <button class=\"stafe-inline-reset\" data-stafe-action=\"reset-rotation\" type=\"button\">恢复角度 0°</button>\n        <label>\n          <span>取景：左 <output id=\"stafe_x_value\">50%</output> 右</span>\n          <input id=\"stafe_x_position\" type=\"range\" min=\"0\" max=\"100\" step=\"1\" value=\"50\">\n        </label>\n        <label>\n          <span>取景：上 <output id=\"stafe_y_value\">50%</output> 下</span>\n          <input id=\"stafe_y_position\" type=\"range\" min=\"0\" max=\"100\" step=\"1\" value=\"50\">\n        </label>\n      </div>\n    </div>\n\n    <footer class=\"stafe-dialog-actions\">\n      <button class=\"menu_button menu_button_icon\" data-stafe-action=\"center\" type=\"button\">\n        <i class=\"fa-solid fa-crosshairs\"></i>\n        <span>恢复居中</span>\n      </button>\n      <span class=\"stafe-action-spacer\"></span>\n      <button class=\"menu_button\" data-stafe-action=\"cancel\" type=\"button\">取消</button>\n      <button class=\"menu_button menu_button_icon stafe-save\" data-stafe-action=\"save\" type=\"button\">\n        <i class=\"fa-solid fa-check\"></i>\n        <span>保存</span>\n      </button>\n    </footer>\n  </section>\n</div>\n<input id=\"stafe_replace_input\" type=\"file\" accept=\"image/*\" multiple hidden aria-hidden=\"true\">\n", "gallery.html": "<div id=\"stafe_gallery\" class=\"stafe-editor stafe-gallery\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-gallery-action=\"close\"></div>\n  <section class=\"stafe-dialog stafe-gallery-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_gallery_title\">\n    <header class=\"stafe-dialog-header\">\n      <div>\n        <h2 id=\"stafe_gallery_title\">头像库</h2>\n        <p id=\"stafe_gallery_avatar_name\">当前头像</p>\n      </div>\n      <button class=\"stafe-icon-button\" data-stafe-gallery-action=\"close\" type=\"button\" aria-label=\"关闭\">\n        <i class=\"fa-solid fa-xmark\"></i>\n      </button>\n    </header>\n\n    <div class=\"stafe-gallery-content\">\n      <div class=\"stafe-gallery-toolbar\">\n        <button class=\"menu_button menu_button_icon\" data-stafe-gallery-action=\"import\" type=\"button\">\n          <i class=\"fa-solid fa-images\"></i>\n          <span>批量导入图片</span>\n        </button>\n        <button class=\"menu_button menu_button_icon\" data-stafe-gallery-action=\"delete\" type=\"button\">\n          <i class=\"fa-solid fa-trash\"></i>\n          <span>删除当前图片</span>\n        </button>\n      </div>\n      <p class=\"stafe-gallery-note\">用左右箭头翻看，找到后点“使用这张”。图片保存在这个浏览器里。</p>\n      <details id=\"stafe_cycle_settings\" class=\"stafe-cycle-settings\" hidden>\n        <summary>此角色的自动轮换</summary>\n        <label class=\"stafe-cycle-toggle\"><input id=\"stafe_cycle_enabled\" type=\"checkbox\"> 开启此角色的头像轮换</label>\n        <label class=\"stafe-cycle-row\" for=\"stafe_cycle_every\">每收到 <input id=\"stafe_cycle_every\" type=\"number\" min=\"1\" step=\"1\" value=\"3\" inputmode=\"numeric\"> 条角色新回复切换一次</label>\n        <label class=\"stafe-cycle-row\" for=\"stafe_cycle_mode\">轮换方式\n          <select id=\"stafe_cycle_mode\"><option value=\"sequence\">顺序循环</option><option value=\"random\">随机不重复</option></select>\n        </label>\n        <p id=\"stafe_cycle_status\" class=\"stafe-gallery-note\" role=\"status\"></p>\n        <p class=\"stafe-gallery-note\">修改立即保存并重新计数。重新生成、左右切换回复、续写不计数。调整面板打开时，轮换会等到关闭后再执行。</p>\n      </details>\n      <div id=\"stafe_gallery_carousel\" class=\"stafe-gallery-carousel\" aria-live=\"polite\">\n        <button class=\"stafe-gallery-arrow\" data-stafe-gallery-action=\"previous\" type=\"button\" aria-label=\"上一张\">\n          <i class=\"fa-solid fa-chevron-left\"></i>\n        </button>\n        <figure class=\"stafe-gallery-figure\">\n          <img id=\"stafe_gallery_preview\" alt=\"\">\n          <figcaption>\n            <span id=\"stafe_gallery_name\">头像图片</span>\n            <span id=\"stafe_gallery_count\" class=\"stafe-gallery-count\">0 / 0</span>\n          </figcaption>\n          <span id=\"stafe_gallery_active\" class=\"stafe-gallery-current-mark\" hidden>\n            <i class=\"fa-solid fa-check\"></i> 当前使用\n          </span>\n        </figure>\n        <button class=\"stafe-gallery-arrow\" data-stafe-gallery-action=\"next\" type=\"button\" aria-label=\"下一张\">\n          <i class=\"fa-solid fa-chevron-right\"></i>\n        </button>\n      </div>\n      <div id=\"stafe_gallery_empty\" class=\"stafe-gallery-empty\" hidden>\n        <i class=\"fa-regular fa-images\"></i>\n        <span>头像库还是空的，可以一次选择多张图片导入。</span>\n      </div>\n    </div>\n\n    <footer class=\"stafe-dialog-actions\">\n      <span class=\"stafe-action-spacer\"></span>\n      <button class=\"menu_button menu_button_icon stafe-save\" data-stafe-gallery-action=\"select\" type=\"button\">\n        <i class=\"fa-solid fa-check\"></i>\n        <span>使用这张</span>\n      </button>\n      <button class=\"menu_button\" data-stafe-gallery-action=\"close\" type=\"button\">完成</button>\n    </footer>\n  </section>\n</div>\n", "settings.html": "<div id=\"stafe_settings\" class=\"stafe-settings\">\n  <div class=\"inline-drawer\">\n    <div class=\"inline-drawer-toggle inline-drawer-header\">\n      <b>头像取景与头像库</b>\n      <div class=\"inline-drawer-icon fa-solid fa-circle-chevron-down down\"></div>\n    </div>\n    <div class=\"inline-drawer-content\">\n      <p class=\"stafe-note\">\n        长按聊天区或角色列表里的头像，打开大图后可调整取景、缩放、旋转和饱和度。\n        颜色调整按具体图片分别保存，不会修改图片文件或影响其它图片。\n      </p>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_enabled\" type=\"checkbox\">\n        <span>启用长按调整</span>\n      </label>\n      <small class=\"stafe-setting-help\">控制长按打开取景、缩放、旋转和颜色调整面板。关闭后已保存的头像效果继续生效。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_triple_click_enabled\" type=\"checkbox\">\n        <span>启用三击头像库</span>\n      </label>\n      <small class=\"stafe-setting-help\">独立控制三击打开头像库，可批量导入图片并左右切换；不受长按开关影响。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_show_in_wand_menu\" type=\"checkbox\" checked>\n        <span>在魔法棒菜单显示头像工具</span>\n      </label>\n      <small class=\"stafe-setting-help\">默认开启。取消勾选仅隐藏菜单入口，不影响长按、三击和已保存的头像效果。</small>\n\n      <label class=\"stafe-field\" for=\"stafe_long_press\">\n        <span>长按时间</span>\n        <select id=\"stafe_long_press\" class=\"text_pole\">\n          <option value=\"350\">较快（0.35 秒）</option>\n          <option value=\"450\">标准（0.45 秒）</option>\n          <option value=\"600\">较慢（0.6 秒）</option>\n        </select>\n      </label>\n\n      <div class=\"stafe-record-row\">\n        <span>已保存 <strong id=\"stafe_saved_count\">0</strong> 个头像设置</span>\n        <button id=\"stafe_clear_all\" class=\"menu_button menu_button_icon\" type=\"button\">\n          <i class=\"fa-solid fa-rotate-left\"></i>\n          <span>全部恢复默认</span>\n        </button>\n      </div>\n\n      <div class=\"stafe-all-controls\">\n        <b>全部图库备份</b>\n        <div class=\"stafe-gallery-toolbar\">\n          <button id=\"stafe_all_export\" class=\"menu_button\" type=\"button\">导出全部 ZIP</button>\n          <button id=\"stafe_all_import\" class=\"menu_button\" type=\"button\">导入全部 ZIP</button>\n          <button id=\"stafe_all_pending\" class=\"menu_button\" type=\"button\">管理待关联图库</button>\n        </div>\n        <input id=\"stafe_all_file\" type=\"file\" accept=\".zip,application/zip\" hidden>\n        <p id=\"stafe_all_status\" class=\"stafe-note\" role=\"status\">一次备份所有角色和用户图库。导入前可核对匹配、选择保留或跳过。</p>\n      </div>\n      <small>图库保存在当前浏览器中。备份只含本扩展数据，不含聊天正文或角色卡。</small>\n    </div>\n  </div>\n</div>\n", "tools.html": "<div id=\"stafe_tools\" class=\"stafe-editor\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-tools=\"close\"></div>\n  <section class=\"stafe-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_tools_title\">\n    <header class=\"stafe-dialog-header\">\n      <div><h2 id=\"stafe_tools_title\">头像工具</h2><p>选择当前聊天中的头像</p></div>\n      <button class=\"stafe-icon-button\" data-stafe-tools=\"close\" type=\"button\" aria-label=\"关闭\">×</button>\n    </header>\n    <div class=\"stafe-dialog-content\">\n      <div class=\"stafe-controls\">\n        <label for=\"stafe_tools_target\">要操作的头像</label>\n        <select id=\"stafe_tools_target\" class=\"text_pole\"></select>\n        <button class=\"menu_button\" data-stafe-tools=\"adjust\" type=\"button\">调整头像</button>\n        <button class=\"menu_button\" data-stafe-tools=\"gallery\" type=\"button\">头像库</button>\n        <small>头像被装饰挡住也可以从这里打开。关闭长按或三击开关后，这个入口仍然可用。</small>\n      </div>\n    </div>\n  </section>\n</div>\n"};
+const MIN_ZOOM = 50;
+const MAX_ZOOM = 300;
+const DEFAULT_ZOOM = 100;
+const MIN_SATURATION = 0;
+const MAX_SATURATION = 300;
+const DEFAULT_SATURATION = 100;
+const LIBRARY_DB_NAME = 'sillytavern-avatar-focus-library';
+const LIBRARY_STORE_NAME = 'images';
+const LIBRARY_DB_VERSION = 1;
+
+const originalObjectPositions = new WeakMap();
+const rotationFrames = new Map();
+const rotationFailures = new Set();
+const avatarResizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver((entries) => entries.forEach(({ target }) => queueMutationImage(target)))
+    : null;
+const zoomLibrarySources = new Map();
+const zoomLibrarySourcePromises = new Map();
+const replayedClicks = new WeakSet();
+let editorState = null;
+let pendingPress = null;
+let suppressClickUntil = 0;
+let suppressClickKey = '';
+let clickSequence = null;
+let replacementTarget = null;
+let galleryBusy = false;
+let allBackupUI = null;
+let galleryDatabasePromise = null;
+let settingsPanelInstalling = false;
+let settingsPanelUnavailable = false;
+let mutationFrame = 0;
+const mutationImages = new Set();
+const templateCache = new Map();
+const galleryEntries = new Map();
+const galleryRecordOrder = [];
+const galleryObjectUrls = [];
+let toolsTargets = new Map();
+let toolsReturnFocus = null;
+let toolsOpening = false;
+let galleryCursor = 0;
+let galleryPendingSelectionId = '';
+let cycleAvailable = false;
+let cycleBusy = false;
+let cycleQueue = Promise.resolve();
+let cycleCleanup = null;
+const cyclePending = new Map();
+const cycleRevisions = new Map();
+
+function isImageFile(file) {
+    return file instanceof Blob
+        && file.size > 0
+        && (String(file.type).startsWith('image/')
+            || /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i.test(String(file.name || '')));
+}
+
+async function loadOwnTemplate(name) {
+    if (templateCache.has(name)) {
+        return templateCache.get(name);
+    }
+
+    const templateUrl = new URL(`./${name}.html`, import.meta.url);
+    const response = await fetch(templateUrl);
+    if (!response.ok) {
+        throw new Error(`Unable to load ${name}.html (${response.status})`);
+    }
+
+    const html = await response.text();
+    if (!html.trim()) {
+        throw new Error(`${name}.html is empty`);
+    }
+
+    templateCache.set(name, html);
+    return html;
+}
+
+function openGalleryDatabase() {
+    if (galleryDatabasePromise) {
+        return galleryDatabasePromise;
+    }
+    if (!globalThis.indexedDB) {
+        return Promise.reject(new Error('当前浏览器不支持本地头像库。'));
+    }
+
+    galleryDatabasePromise = new Promise((resolve, reject) => {
+        const request = indexedDB.open(LIBRARY_DB_NAME, LIBRARY_DB_VERSION);
+        request.onupgradeneeded = () => {
+            const database = request.result;
+            if (!database.objectStoreNames.contains(LIBRARY_STORE_NAME)) {
+                const store = database.createObjectStore(LIBRARY_STORE_NAME, { keyPath: 'id' });
+                store.createIndex('ownerKey', 'ownerKey', { unique: false });
+            }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error('头像库数据库打开失败。'));
+        request.onblocked = () => reject(new Error('头像库正在被另一个页面占用，请关闭其它酒馆页面后重试。'));
+    }).catch((error) => {
+        galleryDatabasePromise = null;
+        throw error;
+    });
+    return galleryDatabasePromise;
+}
+
+async function getGalleryRecords(ownerKey) {
+    const database = await openGalleryDatabase();
+    return new Promise((resolve, reject) => {
+        const transaction = database.transaction(LIBRARY_STORE_NAME, 'readonly');
+        const request = transaction.objectStore(LIBRARY_STORE_NAME).index('ownerKey').getAll(ownerKey);
+        request.onsuccess = () => {
+            const records = Array.isArray(request.result) ? request.result : [];
+            records.sort((left, right) => Number(left.createdAt) - Number(right.createdAt));
+            resolve(records);
+        };
+        request.onerror = () => reject(request.error || new Error('头像库读取失败。'));
+    });
+}
+
+async function getGalleryRecord(id) {
+    if (!id) {
+        return null;
+    }
+    const database = await openGalleryDatabase();
+    return new Promise((resolve, reject) => {
+        const transaction = database.transaction(LIBRARY_STORE_NAME, 'readonly');
+        const request = transaction.objectStore(LIBRARY_STORE_NAME).get(id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error('头像原图读取失败。'));
+    });
+}
+
+function createGalleryRecord(ownerKey, file, options = {}) {
+    const fallbackId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    return {
+        id: globalThis.crypto?.randomUUID?.() || fallbackId,
+        ownerKey,
+        name: options.name || file.name || '头像图片',
+        type: file.type || 'image/png',
+        size: Number(file.size) || 0,
+        createdAt: Date.now() + Math.random(),
+        original: Boolean(options.original),
+        blob: file,
+    };
+}
+
+async function addGalleryRecords(ownerKey, files, options = {}) {
+    const validFiles = Array.from(files).filter(isImageFile);
+    if (!validFiles.length) {
+        return [];
+    }
+
+    const importedAt = Date.now();
+    const records = validFiles.map((file, index) => ({ ...createGalleryRecord(ownerKey, file, {
+        name: options.name && index === 0 ? options.name : file.name,
+        original: options.original && index === 0,
+    }), createdAt: importedAt + index / 1000 }));
+    const database = await openGalleryDatabase();
+    await new Promise((resolve, reject) => {
+        const transaction = database.transaction(LIBRARY_STORE_NAME, 'readwrite');
+        const store = transaction.objectStore(LIBRARY_STORE_NAME);
+        records.forEach((record) => store.put(record));
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error || new Error('头像图片保存失败。'));
+        transaction.onabort = () => reject(transaction.error || new Error('头像图片保存被浏览器中止。'));
+    });
+    return records;
+}
+
+async function deleteGalleryRecord(id) {
+    const database = await openGalleryDatabase();
+    await new Promise((resolve, reject) => {
+        const transaction = database.transaction(LIBRARY_STORE_NAME, 'readwrite');
+        transaction.objectStore(LIBRARY_STORE_NAME).delete(id);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error || new Error('头像图片删除失败。'));
+        transaction.onabort = () => reject(transaction.error || new Error('头像图片删除被浏览器中止。'));
+    });
+}
+
+function getSettings() {
+    if (!extension_settings[MODULE_NAME] || typeof extension_settings[MODULE_NAME] !== 'object') {
+        extension_settings[MODULE_NAME] = {};
+    }
+
+    const current = extension_settings[MODULE_NAME];
+    if (typeof current.enabled !== 'boolean') {
+        current.enabled = DEFAULTS.enabled;
+    }
+    if (typeof current.tripleClickEnabled !== 'boolean') {
+        current.tripleClickEnabled = DEFAULTS.tripleClickEnabled;
+    }
+    if (typeof current.showInWandMenu !== 'boolean') {
+        current.showInWandMenu = DEFAULTS.showInWandMenu;
+    }
+    if (![350, 450, 600].includes(Number(current.longPressMs))) {
+        current.longPressMs = DEFAULTS.longPressMs;
+    }
+    if (!current.positions || typeof current.positions !== 'object' || Array.isArray(current.positions)) {
+        current.positions = {};
+    }
+    if (!current.saturations || typeof current.saturations !== 'object' || Array.isArray(current.saturations)) {
+        current.saturations = {};
+    }
+    if (!current.libraryActive || typeof current.libraryActive !== 'object' || Array.isArray(current.libraryActive)) {
+        current.libraryActive = {};
+    }
+    if (!current.avatarRevisions || typeof current.avatarRevisions !== 'object' || Array.isArray(current.avatarRevisions)) {
+        current.avatarRevisions = {};
+    }
+    if (!current.cycles || typeof current.cycles !== 'object' || Array.isArray(current.cycles)) current.cycles = {};
+    if (migratePositions(current)) saveSettingsDebounced();
+    return current;
+}
+
+function getPositionKey(key) {
+    return adjustmentKey(key, getSettings().libraryActive[key]);
+}
+
+function resetCycleProgress(key) {
+    cycleRevisions.set(key, (cycleRevisions.get(key) || 0) + 1);
+    cyclePending.delete(key);
+    if (getSettings().cycles[key]) {
+        getSettings().cycles[key] = { ...normalizeCycle(getSettings().cycles[key]), progress: 0, remaining: [] };
+    }
+}
+
+function renderCycleSettings() {
+    const panel = document.getElementById('stafe_cycle_settings');
+    if (!panel) return;
+    const isCharacter = replacementTarget?.kind === 'character';
+    panel.hidden = !isCharacter;
+    if (!isCharacter) return;
+    const config = normalizeCycle(getSettings().cycles[replacementTarget.key]);
+    document.getElementById('stafe_cycle_enabled').checked = config.enabled;
+    document.getElementById('stafe_cycle_every').value = String(config.every);
+    document.getElementById('stafe_cycle_mode').value = config.mode;
+    document.getElementById('stafe_cycle_enabled').disabled = !cycleAvailable;
+    document.getElementById('stafe_cycle_status').textContent = !cycleAvailable
+        ? '当前酒馆缺少安全计数所需的事件，自动轮换暂不可用；手动换图不受影响。'
+        : getCycleContext()?.groupId
+            ? '原生群聊中暂停自动轮换，避免把群聊重新生成计为新回复。单张多人角色卡可正常使用。'
+        : galleryRecordOrder.length < 2
+            ? '至少需要两张图片才会轮换。设置只对这个角色生效。'
+            : config.enabled
+                ? `已计数 ${Math.min(config.progress, config.every)} / ${config.every}。使用本角色头像库中的全部图片。`
+                : '未开启。开启后仅轮换这个角色，user 头像不参与。';
+}
+
+function bindCycleSettings() {
+    const panel = document.getElementById('stafe_cycle_settings');
+    panel?.addEventListener('change', () => {
+        const target = replacementTarget;
+        if (target?.kind !== 'character') return;
+        const input = document.getElementById('stafe_cycle_every');
+        const every = Number(input.value);
+        if (!Number.isSafeInteger(every) || every < 1) {
+            input.setCustomValidity('请输入大于或等于 1 的整数。');
+            input.reportValidity();
+            return;
+        }
+        input.setCustomValidity('');
+        resetCycleProgress(target.key);
+        getSettings().cycles[target.key] = {
+            enabled: cycleAvailable && document.getElementById('stafe_cycle_enabled').checked,
+            every,
+            mode: document.getElementById('stafe_cycle_mode').value,
+            progress: 0,
+            remaining: [],
+        };
+        saveSettingsDebounced();
+        renderCycleSettings();
+    });
+    document.getElementById('stafe_cycle_every')?.addEventListener('input', event => event.target.setCustomValidity(''));
+}
+
+function getCycleContext() {
+    try { return globalThis.SillyTavern?.getContext?.() || null; } catch { return null; }
+}
+
+function cyclePanelOpen() {
+    return Boolean(editorState || galleryBusy || allBackupUI?.isBusy() || document.getElementById('stafe_gallery')?.hidden === false);
+}
+
+function enqueueCycle(key, identity) {
+    cyclePending.set(key, identity);
+    flushPendingCycles();
+}
+
+function flushPendingCycles() {
+    if (!cycleAvailable || cyclePanelOpen()) return;
+    for (const [key, identity] of cyclePending) {
+        cyclePending.delete(key);
+        const revision = cycleRevisions.get(key) || 0;
+        cycleQueue = cycleQueue.then(() => runCycle(key, identity, revision)).catch(error => {
+            console.warn('[Avatar Focus] Auto-cycle failed:', error);
+            notify('warning', '自动轮换未成功，已保留当前头像，可在头像库手动切换。');
+        });
+    }
+}
+
+async function runCycle(key, identity, revision) {
+    const valid = () => cycleAvailable && key.startsWith('avatar:')
+        && chatIdentity(getCycleContext()) === identity
+        && (cycleRevisions.get(key) || 0) === revision
+        && normalizeCycle(getSettings().cycles[key]).enabled;
+    if (!valid()) return;
+    if (cyclePanelOpen()) { cyclePending.set(key, identity); return; }
+    const config = normalizeCycle(getSettings().cycles[key]);
+    if (config.progress < config.every) return;
+    const records = await getGalleryRecords(key);
+    if (!valid()) return;
+    if (cyclePanelOpen()) { cyclePending.set(key, identity); return; }
+    const next = nextCycleImage(records.map(record => record.id), getSettings().libraryActive[key], config);
+    if (!next) {
+        getSettings().cycles[key] = { ...config, progress: 0, remaining: [] };
+        saveSettingsDebounced();
+        return;
+    }
+    const record = records.find(item => item.id === next.id);
+    const avatarId = key.slice('avatar:'.length);
+    const character = getCycleContext()?.characters?.find(item => item.avatar === avatarId);
+    if (!character) return;
+    cycleBusy = true;
+    try {
+        const file = new File([record.blob], record.name || 'avatar.png', { type: record.type || 'image/png' });
+        const success = await replaceCharacterAvatar(file, { kind: 'character', key, avatarId, label: character.name || '角色' }, { silent: true });
+        if (!success) return;
+        // The request targets an explicit card file, never whichever card is now open.
+        getSettings().libraryActive[key] = record.id;
+        const latest = normalizeCycle(getSettings().cycles[key]);
+        getSettings().cycles[key] = { ...latest, progress: Math.max(0, latest.progress - config.every), remaining: next.remaining };
+        saveSettingsDebounced();
+        applySavedAdjustmentsForImageKey(key);
+    } finally {
+        cycleBusy = false;
+    }
+}
+
+function installCycleEvents() {
+    cycleCleanup?.();
+    const context = getCycleContext();
+    const source = context?.eventSource;
+    const types = context?.eventTypes;
+    const required = ['GENERATION_STARTED', 'CHARACTER_MESSAGE_RENDERED', 'GENERATION_STOPPED', 'GENERATION_ENDED', 'CHAT_CHANGED'];
+    cycleAvailable = Boolean(source && typeof source.on === 'function' && typeof source.removeListener === 'function'
+        && required.every(name => typeof types?.[name] === 'string'));
+    if (!cycleAvailable) return;
+    const tracker = createReplyTracker();
+    const bindings = [];
+    const bind = (name, handler) => { source.on(types[name], handler); bindings.push([types[name], handler]); };
+    bind('GENERATION_STARTED', (type, _options, dryRun) => tracker.start(getCycleContext(), type, dryRun));
+    bind('CHARACTER_MESSAGE_RENDERED', (id, type) => {
+        const reply = tracker.accept(getCycleContext(), id, type);
+        if (!reply) return;
+        const config = normalizeCycle(getSettings().cycles[reply.key]);
+        if (!config.enabled) return;
+        // Saturate at the threshold while a panel is open; don't burst through images on close.
+        config.progress = Math.min(config.every, config.progress + 1);
+        getSettings().cycles[reply.key] = config;
+        saveSettingsDebounced();
+        if (replacementTarget?.key === reply.key) renderCycleSettings();
+        if (config.progress >= config.every) enqueueCycle(reply.key, reply.identity);
+    });
+    bind('GENERATION_STOPPED', () => tracker.clear());
+    bind('GENERATION_ENDED', () => tracker.end(getCycleContext()));
+    bind('CHAT_CHANGED', () => { tracker.clear(); cyclePending.clear(); });
+    const cleanup = () => {
+        tracker.clear();
+        cyclePending.clear();
+        bindings.forEach(([event, handler]) => source.removeListener(event, handler));
+        window.removeEventListener('pagehide', onPageHide);
+        cycleAvailable = false;
+    };
+    const onPageHide = event => { if (!event.persisted) cleanup(); };
+    window.addEventListener('pagehide', onPageHide);
+    cycleCleanup = cleanup;
+}
+
+function notify(level, message) {
+    const toast = globalThis.toastr?.[level];
+    if (typeof toast === 'function') {
+        toast(message, '头像取景与头像库');
+    } else {
+        console.info('[Avatar Focus] ' + message);
+    }
+}
+
+function clamp(value, minimum = 0, maximum = 100) {
+    return Math.min(maximum, Math.max(minimum, Number(value) || 0));
+}
+
+function cleanPosition(value) {
+    if (!value || typeof value !== 'object') {
+        return null;
+    }
+    const x = Number(value.x);
+    const y = Number(value.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return null;
+    }
+    const zoom = Number(value.zoom);
+    return {
+        x: clamp(x),
+        y: clamp(y),
+        zoom: Number.isFinite(zoom) ? clamp(zoom, MIN_ZOOM, MAX_ZOOM) : DEFAULT_ZOOM,
+        rotation: Math.round(clamp(value.rotation ?? 0, 0, 360)),
+    };
+}
+
+function roundPosition(value) {
+    return Math.round(clamp(value) * 10) / 10;
+}
+
+function roundZoom(value) {
+    return Math.round(clamp(value, MIN_ZOOM, MAX_ZOOM));
+}
+
+function cleanSaturation(value) {
+    const saturation = Number(value);
+    return Number.isFinite(saturation)
+        ? clamp(saturation, MIN_SATURATION, MAX_SATURATION)
+        : null;
+}
+
+function roundSaturation(value) {
+    return Math.round(clamp(value, MIN_SATURATION, MAX_SATURATION));
+}
+
+function getZoomClipPath(position) {
+    const zoom = roundZoom(position.zoom ?? DEFAULT_ZOOM);
+    if (zoom <= DEFAULT_ZOOM) {
+        return null;
+    }
+
+    const insetRange = 100 * (1 - DEFAULT_ZOOM / zoom);
+    const x = roundPosition(position.x) / 100;
+    const y = roundPosition(position.y) / 100;
+    const values = [
+        y * insetRange,
+        (1 - x) * insetRange,
+        (1 - y) * insetRange,
+        x * insetRange,
+    ].map((value) => Math.round(value * 1000) / 1000);
+    return `inset(${values[0]}% ${values[1]}% ${values[2]}% ${values[3]}%)`;
+}
+
+function safeDecode(value) {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+}
+
+function smallHash(value) {
+    let hash = 2166136261;
+    for (let index = 0; index < value.length; index += 1) {
+        hash ^= value.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+}
+
+function getImageKey(image) {
+    const source = image.getAttribute('src') || image.currentSrc || image.src || '';
+    if (!source) {
+        return '';
+    }
+    if (source.startsWith('data:') || source.startsWith('blob:')) {
+        return 'embedded:' + smallHash(source);
+    }
+
+    try {
+        const url = new URL(source, location.href);
+        const type = String(url.searchParams.get('type') || '').toLowerCase();
+        const file = url.searchParams.get('file') || url.searchParams.get('avatar');
+        if (file && (type === 'avatar' || type === 'persona')) {
+            return type + ':' + safeDecode(file);
+        }
+
+        const path = safeDecode(url.pathname);
+        const characterMatch = path.match(/\/characters\/([^/]+)$/i);
+        if (characterMatch) {
+            return 'avatar:' + characterMatch[1];
+        }
+        const personaMatch = path.match(/\/(?:user[ _-]?avatars?|personas?)\/([^/]+)$/i);
+        if (personaMatch) {
+            return 'persona:' + personaMatch[1];
+        }
+
+        const stableParams = new URLSearchParams();
+        const ignored = new Set(['_', 't', 'v', 'cache', 'cacheBust', 'cb']);
+        Array.from(url.searchParams.keys()).sort().forEach((name) => {
+            if (!ignored.has(name)) {
+                url.searchParams.getAll(name).forEach((value) => stableParams.append(name, value));
+            }
+        });
+        const query = stableParams.toString();
+        return 'url:' + url.pathname + (query ? '?' + query : '');
+    } catch {
+        return 'raw:' + smallHash(source);
+    }
+}
+
+function getLibrarySaturationKey(imageKey, recordId) {
+    return imageKey + '::library::' + recordId;
+}
+
+function getSaturationKey(image) {
+    const imageKey = getImageKey(image);
+    if (!imageKey) {
+        return '';
+    }
+    const activeLibraryId = getSettings().libraryActive[imageKey];
+    return activeLibraryId
+        ? getLibrarySaturationKey(imageKey, activeLibraryId)
+        : imageKey;
+}
+
+function avatarCandidateScore(image) {
+    if (!(image instanceof HTMLImageElement)
+        || !image.getAttribute('src')
+        || image.closest('.avatar_collage')) {
+        return -Infinity;
+    }
+
+    const source = image.getAttribute('src') || image.currentSrc || image.src || '';
+    const identity = [
+        image.id,
+        image.className,
+        image.alt,
+        image.parentElement?.id,
+        image.parentElement?.className,
+    ].join(' ').toLowerCase();
+    let score = 0;
+
+    if (/\/thumbnail\?.*type=(avatar|persona)|\/characters\/|user[ _-]?avatars?|\/personas?\//i.test(source)) {
+        score += 140;
+    }
+    if (image.closest('.avatar:not(.avatar_collage)')) {
+        score += 70;
+    }
+    if (image.closest('.mesAvatarWrapper')) {
+        score += 35;
+    }
+    if (/(avatar|portrait|profile|face|head)/i.test(identity)) {
+        score += 28;
+    }
+    if (getComputedStyle(image).objectFit === 'cover') {
+        score += 18;
+    }
+    const rect = image.getBoundingClientRect();
+    if (rect.width > 8 && rect.height > 8) {
+        score += 12;
+    }
+    if (/(frame|border|overlay|decor|ornament|badge|foreground)/i.test(identity)) {
+        score -= 120;
+    }
+    return score;
+}
+
+function isAvatarImage(image) {
+    return image instanceof HTMLImageElement
+        && image.matches(AVATAR_SELECTOR)
+        && avatarCandidateScore(image) >= 30;
+}
+
+function bestAvatarImage(images) {
+    return Array.from(images)
+        .filter((image) => image instanceof HTMLImageElement)
+        .map((image) => ({ image, score: avatarCandidateScore(image) }))
+        .filter((candidate) => candidate.score >= 30)
+        .sort((left, right) => right.score - left.score)[0]?.image || null;
+}
+
+function findAvatarFromTarget(target) {
+    if (!(target instanceof Element)) {
+        return null;
+    }
+    if (target instanceof HTMLImageElement && isAvatarImage(target)) {
+        return target;
+    }
+
+    const hitRegion = target.closest(AVATAR_HIT_REGION_SELECTOR);
+    if (!hitRegion) {
+        return null;
+    }
+
+    const message = target.closest('#chat .mes');
+    const messageAvatarWrapper = message?.querySelector('.mesAvatarWrapper');
+    const searchRegion = messageAvatarWrapper || hitRegion;
+    const candidates = [
+        ...searchRegion.querySelectorAll('img'),
+        ...(message && searchRegion !== message ? message.querySelectorAll('[class*="avatar"] img') : []),
+    ];
+    return bestAvatarImage(candidates);
+}
+
+function pointInsideRect(x, y, rect, padding = 0) {
+    return x >= rect.left - padding
+        && x <= rect.right + padding
+        && y >= rect.top - padding
+        && y <= rect.bottom + padding;
+}
+
+function findAvatarFromInteraction(target, clientX, clientY) {
+    const direct = findAvatarFromTarget(target);
+    const hasPointerLocation = Number.isFinite(clientX) && Number.isFinite(clientY);
+    if (direct && (!hasPointerLocation
+        || pointInsideRect(clientX, clientY, direct.getBoundingClientRect(), 8))) {
+        return direct;
+    }
+    if (!(target instanceof Element) || !hasPointerLocation) {
+        return null;
+    }
+
+    const message = target.closest('#chat .mes');
+    if (!message) {
+        return null;
+    }
+    const candidates = Array.from(message.querySelectorAll('img'))
+        .filter((image) => avatarCandidateScore(image) >= 30)
+        .map((image) => {
+            const rect = image.getBoundingClientRect();
+            return {
+                image,
+                rect,
+                score: avatarCandidateScore(image),
+                containsPoint: pointInsideRect(clientX, clientY, rect, 8),
+            };
+        })
+        .filter((candidate) => candidate.containsPoint)
+        .sort((left, right) => right.score - left.score);
+    if (candidates.length) {
+        return candidates[0].image;
+    }
+
+    return null;
+}
+
+function findAvatarFeedbackElement(target, image) {
+    const imageRegion = image?.closest('.mesAvatarWrapper, .avatar:not(.avatar_collage), .character_select, .avatar-container');
+    if (imageRegion) {
+        return imageRegion;
+    }
+    if (target instanceof Element) {
+        return target.closest(AVATAR_HIT_REGION_SELECTOR) || image;
+    }
+    return image;
+}
+
+function loadZoomLibrarySource(record) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(record.blob);
+        const probe = new Image();
+        probe.onload = () => resolve({
+            recordId: record.id,
+            url,
+            width: probe.naturalWidth,
+            height: probe.naturalHeight,
+            image: probe,
+        });
+        probe.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('无法读取头像库原图'));
+        };
+        probe.src = url;
+    });
+}
+
+function releaseZoomLibrarySource(key) {
+    const cached = zoomLibrarySources.get(key);
+    zoomLibrarySources.delete(key);
+    zoomLibrarySourcePromises.delete(key);
+    if (cached?.url) {
+        URL.revokeObjectURL(cached.url);
+    }
+}
+
+async function prepareZoomLibrarySource(key, preferredRecord = null) {
+    const activeId = getSettings().libraryActive[key] || '';
+    if (!activeId) {
+        releaseZoomLibrarySource(key);
+        return null;
+    }
+    const cached = zoomLibrarySources.get(key);
+    if (cached?.recordId === activeId) {
+        return cached;
+    }
+    const pending = zoomLibrarySourcePromises.get(key);
+    if (pending?.recordId === activeId) {
+        return pending.promise;
+    }
+
+    const promise = (async () => {
+        const record = preferredRecord?.id === activeId
+            ? preferredRecord
+            : await getGalleryRecord(activeId);
+        if (!record || record.ownerKey !== key || !(record.blob instanceof Blob)) {
+            return null;
+        }
+        const source = await loadZoomLibrarySource(record);
+        if (getSettings().libraryActive[key] !== activeId) {
+            URL.revokeObjectURL(source.url);
+            return null;
+        }
+        const previous = zoomLibrarySources.get(key);
+        zoomLibrarySources.set(key, source);
+        if (previous?.url && previous.url !== source.url) {
+            URL.revokeObjectURL(previous.url);
+        }
+        const livePosition = editorState?.key === key
+            ? editorState.draft
+            : cleanPosition(getSettings().positions[getPositionKey(key)]);
+        if (livePosition) {
+            applyPositionForKey(key, livePosition);
+            if (editorState?.key === key) renderEditorPosition(editorState.draft, false);
+        }
+        queueZoomedAvatars(key);
+        return source;
+    })().catch((error) => {
+        console.warn('[Avatar Focus] Could not prepare the full avatar image for zooming:', error);
+        return null;
+    }).finally(() => {
+        if (zoomLibrarySourcePromises.get(key)?.promise === promise) {
+            zoomLibrarySourcePromises.delete(key);
+        }
+    });
+    zoomLibrarySourcePromises.set(key, { recordId: activeId, promise });
+    return promise;
+}
+
+function getZoomSource(image) {
+    if (image.id === 'stafe_preview_image' && editorState) return getZoomSource(editorState.image);
+    const key = getImageKey(image);
+    const activeId = getSettings().libraryActive[key] || '';
+    const cached = zoomLibrarySources.get(key);
+    if (activeId) {
+        if (cached?.recordId === activeId) {
+            return cached;
+        }
+        void prepareZoomLibrarySource(key);
+    }
+    return {
+        recordId: '',
+        url: image.currentSrc || image.getAttribute('src') || image.src || '',
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        image,
+    };
+}
+
+function stripThemeSaturation(filterValue) {
+    const filtered = String(filterValue || '')
+        .replace(/\b(?:saturate|grayscale)\([^)]*\)/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return filtered === 'none' ? '' : filtered;
+}
+
+function rememberOriginalPosition(image) {
+    if (!originalObjectPositions.has(image)) {
+        if (image.id !== 'stafe_preview_image') avatarResizeObserver?.observe(image);
+        const computedFilter = getComputedStyle(image).filter;
+        originalObjectPositions.set(image, {
+            value: image.style.getPropertyValue('object-position'),
+            priority: image.style.getPropertyPriority('object-position'),
+            scaleValue: image.style.getPropertyValue('scale'),
+            scalePriority: image.style.getPropertyPriority('scale'),
+            originValue: image.style.getPropertyValue('transform-origin'),
+            originPriority: image.style.getPropertyPriority('transform-origin'),
+            clipValue: image.style.getPropertyValue('clip-path'),
+            clipPriority: image.style.getPropertyPriority('clip-path'),
+            aspectRatioValue: image.style.getPropertyValue('aspect-ratio'),
+            aspectRatioPriority: image.style.getPropertyPriority('aspect-ratio'),
+            fitValue: image.style.getPropertyValue('object-fit'),
+            fitPriority: image.style.getPropertyPriority('object-fit'),
+            computedFit: getComputedStyle(image).objectFit,
+            backgroundImageValue: image.style.getPropertyValue('background-image'),
+            backgroundImagePriority: image.style.getPropertyPriority('background-image'),
+            backgroundSizeValue: image.style.getPropertyValue('background-size'),
+            backgroundSizePriority: image.style.getPropertyPriority('background-size'),
+            backgroundPositionValue: image.style.getPropertyValue('background-position'),
+            backgroundPositionPriority: image.style.getPropertyPriority('background-position'),
+            backgroundRepeatValue: image.style.getPropertyValue('background-repeat'),
+            backgroundRepeatPriority: image.style.getPropertyPriority('background-repeat'),
+            filterValue: image.style.getPropertyValue('filter'),
+            filterPriority: image.style.getPropertyPriority('filter'),
+            filterWithoutSaturation: stripThemeSaturation(computedFilter),
+        });
+    }
+}
+
+function restoreOriginalProperty(image, name, value, priority) {
+    if (value) {
+        image.style.setProperty(name, value, priority);
+    } else {
+        image.style.removeProperty(name);
+    }
+}
+
+function restoreImagePosition(image) {
+    rememberOriginalPosition(image);
+    const original = originalObjectPositions.get(image);
+    restoreOriginalProperty(image, 'object-position', original.value, original.priority);
+    restoreOriginalProperty(image, 'scale', original.scaleValue, original.scalePriority);
+    restoreOriginalProperty(image, 'transform-origin', original.originValue, original.originPriority);
+    restoreOriginalProperty(image, 'clip-path', original.clipValue, original.clipPriority);
+    restoreOriginalProperty(image, 'object-fit', original.fitValue, original.fitPriority);
+    restoreOriginalProperty(image, 'background-image', original.backgroundImageValue, original.backgroundImagePriority);
+    restoreOriginalProperty(image, 'background-size', original.backgroundSizeValue, original.backgroundSizePriority);
+    restoreOriginalProperty(image, 'background-position', original.backgroundPositionValue, original.backgroundPositionPriority);
+    restoreOriginalProperty(image, 'background-repeat', original.backgroundRepeatValue, original.backgroundRepeatPriority);
+}
+
+function restoreImageSaturation(image) {
+    rememberOriginalPosition(image);
+    const original = originalObjectPositions.get(image);
+    restoreOriginalProperty(image, 'filter', original.filterValue, original.filterPriority);
+}
+
+function setImageSaturation(image, saturation) {
+    rememberOriginalPosition(image);
+    const original = originalObjectPositions.get(image);
+    const filter = [
+        original.filterWithoutSaturation,
+        `saturate(${roundSaturation(saturation)}%)`,
+    ].filter(Boolean).join(' ');
+    image.style.setProperty('filter', filter, 'important');
+}
+
+function zoomCssUrl(source) {
+    const escaped = String(source)
+        .replace(/\\/g, '\\\\')
+        .replace(/"/g, '\\"')
+        .replace(/[\n\r\f]/g, '');
+    return `url("${escaped}")`;
+}
+
+function getAvatarRendering(image, zoom, sourceImage = image) {
+    const source = getZoomSource(sourceImage);
+    const width = image.clientWidth;
+    const height = image.clientHeight;
+    if (!source.url || !source.width || !source.height || !width || !height) return null;
+
+    const contain = Math.min(width / source.width, height / source.height);
+    const cover = Math.max(width / source.width, height / source.height);
+    if (zoom < DEFAULT_ZOOM) {
+        const progress = (zoom - MIN_ZOOM) / (DEFAULT_ZOOM - MIN_ZOOM);
+        const scale = contain + (cover - contain) * progress;
+        return { source, width, height, drawWidth: source.width * scale, drawHeight: source.height * scale };
+    }
+
+    const fit = source.recordId ? 'cover' : originalObjectPositions.get(sourceImage)?.computedFit || getComputedStyle(sourceImage).objectFit;
+    const zoomScale = zoom / DEFAULT_ZOOM;
+    if (fit === 'fill') return { source, width, height, drawWidth: width * zoomScale, drawHeight: height * zoomScale };
+    let scale = cover;
+    if (fit === 'contain') scale = contain;
+    else if (fit === 'none') scale = 1;
+    else if (fit === 'scale-down') scale = Math.min(1, contain);
+    return { source, width, height, drawWidth: source.width * scale * zoomScale, drawHeight: source.height * scale * zoomScale };
+}
+
+function setBackgroundRendering(image, position, original, url, size) {
+    if (!image.matches(ZOOMED_AVATAR_SELECTOR)) {
+        restoreOriginalProperty(image, 'scale', original.scaleValue, original.scalePriority);
+        restoreOriginalProperty(image, 'transform-origin', original.originValue, original.originPriority);
+        restoreOriginalProperty(image, 'clip-path', original.clipValue, original.clipPriority);
+    }
+    image.style.setProperty('object-fit', 'none', 'important');
+    image.style.setProperty('object-position', '-100000px -100000px', 'important');
+    image.style.setProperty('background-image', zoomCssUrl(url), 'important');
+    image.style.setProperty('background-size', size, 'important');
+    image.style.setProperty('background-position', `${roundPosition(position.x)}% ${roundPosition(position.y)}%`, 'important');
+    image.style.setProperty('background-repeat', 'no-repeat', 'important');
+}
+
+function setRotatedRendering(image, position, original, rendering) {
+    const angle = Math.round(clamp(position.rotation ?? 0, 0, 360)) % 360;
+    if (!angle) return false;
+    const { source, width, height, drawWidth, drawHeight } = rendering;
+    if (!source.image?.complete) return false;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2, 1024 / Math.max(width, height));
+    const x = roundPosition(position.x) / 100;
+    const y = roundPosition(position.y) / 100;
+    const key = JSON.stringify([source.url, width, height, ratio, drawWidth, drawHeight, x, y, angle]);
+    let url = rotationFrames.get(key);
+    if (!url) {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * ratio));
+        canvas.height = Math.max(1, Math.round(height * ratio));
+        const context = canvas.getContext('2d');
+        if (!context) return false;
+        context.scale(canvas.width / width, canvas.height / height);
+        context.translate(width / 2, height / 2);
+        context.rotate(angle * Math.PI / 180);
+        try {
+            context.drawImage(source.image, (width - drawWidth) * x - width / 2, (height - drawHeight) * y - height / 2, drawWidth, drawHeight);
+            url = canvas.toDataURL('image/png');
+        } catch (error) {
+            if (!rotationFailures.has(source.url)) {
+                rotationFailures.add(source.url);
+                console.warn('[Avatar Focus] Rotation unavailable:', error);
+                notify('warning', '这张图片暂时无法旋转，请导入头像库后再试。');
+            }
+            return false;
+        }
+        rotationFrames.set(key, url);
+        if (rotationFrames.size > 24) rotationFrames.delete(rotationFrames.keys().next().value);
+    }
+    setBackgroundRendering(image, { x: 50, y: 50 }, original, url, '100% 100%');
+    return true;
+}
+
+function setImagePosition(image, position, sourceImage = image) {
+    rememberOriginalPosition(image);
+    const zoom = roundZoom(position.zoom ?? DEFAULT_ZOOM);
+    const original = originalObjectPositions.get(image);
+    const rendering = getAvatarRendering(image, zoom, sourceImage);
+    if (rendering && setRotatedRendering(image, position, original, rendering)) return;
+    if (rendering && (zoom !== DEFAULT_ZOOM || rendering.source.recordId || sourceImage !== image)) {
+        const { source, drawWidth, drawHeight } = rendering;
+        setBackgroundRendering(image, position, original, source.url, `${drawWidth}px ${drawHeight}px`);
+        return;
+    }
+
+    restoreImagePosition(image);
+    image.style.setProperty(
+        'object-position',
+        roundPosition(position.x) + '% ' + roundPosition(position.y) + '%',
+        'important',
+    );
+}
+
+function applySavedPosition(image) {
+    if (!isAvatarImage(image)) {
+        return;
+    }
+    syncAvatarRevision(image);
+    const settings = getSettings();
+    const position = editorState?.key === getImageKey(image)
+        ? editorState.draft
+        : cleanPosition(settings.positions[getPositionKey(getImageKey(image))]);
+    if (position) {
+        setImagePosition(image, position);
+    } else {
+        restoreImagePosition(image);
+    }
+    const saturation = editorState?.saturationKey === getSaturationKey(image)
+        ? editorState.draft.saturation
+        : cleanSaturation(settings.saturations[getSaturationKey(image)]);
+    if (saturation === null) {
+        restoreImageSaturation(image);
+    } else {
+        setImageSaturation(image, saturation);
+    }
+}
+
+function forEachAvatar(callback) {
+    document.querySelectorAll(AVATAR_SELECTOR).forEach((image) => {
+        if (isAvatarImage(image)) {
+            callback(image);
+        }
+    });
+}
+
+function applyAllSavedPositions() {
+    forEachAvatar(applySavedPosition);
+    queueZoomedAvatars();
+}
+
+function restoreAllPositions() {
+    forEachAvatar((image) => {
+        restoreImagePosition(image);
+        restoreImageSaturation(image);
+    });
+    queueZoomedAvatars();
+}
+
+function applyPositionForKey(key, position) {
+    forEachAvatar((image) => {
+        if (getImageKey(image) !== key) {
+            return;
+        }
+        if (position) {
+            setImagePosition(image, position);
+        } else {
+            restoreImagePosition(image);
+        }
+    });
+}
+
+function applySaturationForKey(key, saturation) {
+    forEachAvatar((image) => {
+        if (getSaturationKey(image) !== key) {
+            return;
+        }
+        if (saturation === null) {
+            restoreImageSaturation(image);
+        } else {
+            setImageSaturation(image, saturation);
+        }
+    });
+}
+
+function applySavedAdjustmentsForImageKey(key) {
+    forEachAvatar((image) => {
+        if (getImageKey(image) === key) {
+            applySavedPosition(image);
+        }
+    });
+    queueZoomedAvatars(key);
+}
+
+function parsePositionToken(token, axis) {
+    const normalized = String(token || '').trim().toLowerCase();
+    const keywords = {
+        left: 0,
+        top: 0,
+        center: 50,
+        right: 100,
+        bottom: 100,
+    };
+    if (Object.hasOwn(keywords, normalized)) {
+        return keywords[normalized];
+    }
+    const percentage = normalized.match(/^(-?\d+(?:\.\d+)?)%$/);
+    if (percentage) {
+        return clamp(Number(percentage[1]));
+    }
+    return axis === 'x' || axis === 'y' ? 50 : 50;
+}
+
+function readComputedPosition(image) {
+    const tokens = getComputedStyle(image).objectPosition.trim().split(/\s+/);
+    if (tokens.length === 1) {
+        const value = parsePositionToken(tokens[0], 'x');
+        return { x: value, y: value, zoom: DEFAULT_ZOOM };
+    }
+    return {
+        x: parsePositionToken(tokens[0], 'x'),
+        y: parsePositionToken(tokens[1], 'y'),
+        zoom: DEFAULT_ZOOM,
+    };
+}
+
+function getAvatarLabel(image) {
+    const messageName = image.closest('.mes')?.getAttribute('ch_name');
+    if (messageName) {
+        return messageName;
+    }
+    const character = image.closest('.character_select, .avatar-container');
+    const characterName = character?.querySelector('.ch_name, .name_text')?.textContent?.trim();
+    return characterName || image.alt || image.title || '当前头像';
+}
+
+function getReplacementDescriptor(image) {
+    const key = getImageKey(image);
+    if (key.startsWith('avatar:')) {
+        return {
+            kind: 'character',
+            key,
+            avatarId: key.slice('avatar:'.length),
+            label: getAvatarLabel(image),
+            imageSource: image.currentSrc || image.src,
+        };
+    }
+    if (key.startsWith('persona:')) {
+        return {
+            kind: 'persona',
+            key,
+            avatarId: key.slice('persona:'.length),
+            label: getAvatarLabel(image),
+            imageSource: image.currentSrc || image.src,
+        };
+    }
+    return null;
+}
+
+function syncAvatarRevision(image) {
+    const key = getImageKey(image);
+    if (!key.startsWith('avatar:') && !key.startsWith('persona:')) return;
+    const settings = getSettings();
+    let revision = settings.avatarRevisions[key];
+    // Upgrade existing selections once, not on every message or frame.
+    if (!revision && settings.libraryActive[key]) {
+        revision = settings.avatarRevisions[key] = String(Date.now());
+        saveSettingsDebounced();
+    }
+    if (!revision) return;
+    const revise = (source) => {
+        try {
+            const url = new URL(source, location.href);
+            if (!['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin) return source;
+            setAvatarUrlRevision(url, revision);
+            return url.href;
+        } catch { return source; }
+    };
+    const src = image.getAttribute('src');
+    if (src) { const next = revise(src); if (next !== src) image.setAttribute('src', next); }
+    // Only refresh alternate candidates identifying the same avatar, never decorative sources.
+    const srcset = image.getAttribute('srcset');
+    if (srcset) {
+        const next = srcset.replace(/(\S+)(\s+\d+(?:\.\d+)?[wx])?(\s*,|$)/g, (whole, url, descriptor = '', comma = '') => {
+            const probe = document.createElement('img'); probe.setAttribute('src', url);
+            return getImageKey(probe) === key ? revise(url) + descriptor + comma : whole;
+        });
+        if (next !== srcset) image.setAttribute('srcset', next);
+    }
+}
+
+function bustVisibleAvatarCache(key) {
+    const stamp = String(Date.now());
+    getSettings().avatarRevisions[key] = stamp;
+    saveSettingsDebounced();
+    refreshChatResources(key,stamp);
+    forEachAvatar((image) => {
+        if (getImageKey(image) !== key) {
+            return;
+        }
+        try {
+            const url = new URL(image.getAttribute('src') || image.src, location.href);
+            if (url.protocol === 'http:' || url.protocol === 'https:') {
+                setAvatarUrlRevision(url, stamp);
+                if (image.getAttribute('src') !== url.href) image.src = url.href;
+            }
+        } catch {
+            // The core refresh already handled non-URL image sources.
+        }
+    });
+}
+
+function chooseAvatarReplacement(image) {
+    if(allBackupUI?.isBusy()){notify('info','请先完成或取消全部图库备份操作。');return;}
+    if (cycleBusy) { notify('info', '头像正在切换，请稍后再打开。'); return; }
+    const descriptor = getReplacementDescriptor(image);
+    if (!descriptor) {
+        notify('warning', '这个头像不是角色或用户头像，无法使用头像库。');
+        return;
+    }
+    replacementTarget = descriptor;
+    void openAvatarGallery();
+}
+
+async function replaceCharacterAvatar(file, target = replacementTarget, { silent = false } = {}) {
+    if (!target || target.kind !== 'character') {
+        return false;
+    }
+
+    const input = document.getElementById('stafe_replace_input');
+    if (input instanceof HTMLInputElement) {
+        input.disabled = true;
+    }
+    if (!silent) notify('info', '正在替换“' + target.label + '”的头像……');
+
+    try {
+        const formData = new FormData();
+        formData.append('avatar', file, file.name || 'avatar.png');
+        formData.append('avatar_url', target.avatarId);
+        const response = await fetch('/api/characters/edit-avatar', {
+            method: 'POST',
+            headers: getRequestHeaders({ omitContentType: true }),
+            body: formData,
+        });
+        if (!response.ok) {
+            const details = await response.text();
+            throw new Error(details || 'HTTP ' + response.status);
+        }
+
+        bustVisibleAvatarCache(target.key);
+
+        const formAvatar = document.querySelector('#form_create [name="avatar_url"]');
+        if (formAvatar instanceof HTMLInputElement && formAvatar.value === target.avatarId) {
+            const preview = document.getElementById('avatar_load_preview');
+            if (preview instanceof HTMLImageElement) {
+                preview.src = '/characters/' + encodeURIComponent(target.avatarId) + '?t=' + Date.now();
+            }
+        }
+        if (!silent) notify('success', '“' + target.label + '”的头像已替换；需要时可再长按微调取景。');
+        return true;
+    } catch (error) {
+        console.error('[Avatar Focus] Character avatar replacement failed:', error);
+        notify('error', '头像替换失败：' + (error instanceof Error ? error.message : String(error)));
+        return false;
+    } finally {
+        if (input instanceof HTMLInputElement) {
+            input.disabled = false;
+            input.value = '';
+        }
+    }
+}
+
+function loadPersonaSourceImage(file) {
+    return new Promise((resolve, reject) => {
+        const objectUrl = URL.createObjectURL(file);
+        const image = new Image();
+        image.onload = () => resolve({ image, objectUrl });
+        image.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error('无法读取这张头像图片'));
+        };
+        image.src = objectUrl;
+    });
+}
+
+function personaCanvasToFile(canvas) {
+    return new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+            if (!blob) {
+                reject(new Error('头像图片处理失败'));
+                return;
+            }
+            resolve(new File([blob], 'avatar.png', {
+                type: 'image/png',
+                lastModified: Date.now(),
+            }));
+        }, 'image/png');
+    });
+}
+
+async function preparePersonaCoverFile(file) {
+    const { image, objectUrl } = await loadPersonaSourceImage(file);
+    try {
+        const sourceWidth = image.naturalWidth;
+        const sourceHeight = image.naturalHeight;
+        if (!sourceWidth || !sourceHeight) {
+            throw new Error('无法读取头像尺寸');
+        }
+
+        // Persona files are forced to 400 x 600 by the backend. Produce a
+        // proportional 2:3 cover first so the default 100% view fills its
+        // frame without stretching. The uncut source remains in IndexedDB and
+        // is used when applying gallery framing.
+        const canvas = document.createElement('canvas');
+        canvas.width = 800;
+        canvas.height = 1200;
+        const context = canvas.getContext('2d');
+        if (!context) {
+            throw new Error('当前浏览器无法处理头像');
+        }
+        const scale = Math.max(canvas.width / sourceWidth, canvas.height / sourceHeight);
+        const width = sourceWidth * scale;
+        const height = sourceHeight * scale;
+        context.drawImage(
+            image,
+            (canvas.width - width) / 2,
+            (canvas.height - height) / 2,
+            width,
+            height,
+        );
+        return await personaCanvasToFile(canvas);
+    } finally {
+        URL.revokeObjectURL(objectUrl);
+    }
+}
+
+async function replacePersonaAvatar(file, target = replacementTarget) {
+    if (!target || target.kind !== 'persona') {
+        return false;
+    }
+
+    try {
+        const preparedFile = await preparePersonaCoverFile(file);
+        const formData = new FormData();
+        formData.append('avatar', preparedFile, preparedFile.name);
+        formData.append('overwrite_name', target.avatarId);
+        const response = await fetch('/api/avatars/upload', {
+            method: 'POST',
+            headers: getRequestHeaders({ omitContentType: true }),
+            cache: 'no-cache',
+            body: formData,
+        });
+        if (!response.ok) {
+            const details = await response.text();
+            throw new Error(details || 'HTTP ' + response.status);
+        }
+
+        bustVisibleAvatarCache(target.key);
+        notify('success', '“' + target.label + '”的头像已切换。');
+        return true;
+    } catch (error) {
+        console.error('[Avatar Focus] Persona avatar replacement failed:', error);
+        notify('error', '用户头像替换失败：' + (error instanceof Error ? error.message : String(error)));
+        return false;
+    }
+}
+
+function revokeGalleryObjectUrls() {
+    galleryObjectUrls.splice(0).forEach((url) => URL.revokeObjectURL(url));
+}
+
+function setGalleryBusy(busy) {
+    galleryBusy = busy;
+    const gallery = document.getElementById('stafe_gallery');
+    gallery?.classList.toggle('stafe-gallery-busy', busy);
+    updateGalleryControlStates();
+}
+
+function getCurrentGalleryRecord() {
+    return galleryRecordOrder[galleryCursor] || null;
+}
+
+function updateGalleryControlStates() {
+    const gallery = document.getElementById('stafe_gallery');
+    if (!gallery) {
+        return;
+    }
+    const hasRecords = galleryRecordOrder.length > 0;
+    const hasSeveral = galleryRecordOrder.length > 1;
+    gallery.querySelectorAll('button').forEach((button) => {
+        const action = button.dataset.stafeGalleryAction;
+        if (galleryBusy) {
+            button.disabled = true;
+        } else if (action === 'previous' || action === 'next') {
+            button.disabled = !hasSeveral;
+        } else if (action === 'select' || action === 'delete') {
+            button.disabled = !hasRecords;
+        } else {
+            button.disabled = false;
+        }
+    });
+}
+
+function renderGalleryCarousel() {
+    const carousel = document.getElementById('stafe_gallery_carousel');
+    const preview = document.getElementById('stafe_gallery_preview');
+    const name = document.getElementById('stafe_gallery_name');
+    const count = document.getElementById('stafe_gallery_count');
+    const active = document.getElementById('stafe_gallery_active');
+    const empty = document.getElementById('stafe_gallery_empty');
+    if (!carousel || !(preview instanceof HTMLImageElement) || !name || !count || !active || !empty) {
+        return;
+    }
+
+    revokeGalleryObjectUrls();
+    const record = getCurrentGalleryRecord();
+    carousel.hidden = !record;
+    empty.hidden = Boolean(record);
+    if (!record) {
+        preview.removeAttribute('src');
+        preview.alt = '';
+        name.textContent = '头像图片';
+        count.textContent = '0 / 0';
+        active.hidden = true;
+        updateGalleryControlStates();
+        return;
+    }
+
+    const objectUrl = URL.createObjectURL(record.blob);
+    galleryObjectUrls.push(objectUrl);
+    preview.src = objectUrl;
+    preview.alt = record.name || '头像图片';
+    name.textContent = record.name || '头像图片';
+    count.textContent = (galleryCursor + 1) + ' / ' + galleryRecordOrder.length;
+    active.hidden = getSettings().libraryActive[replacementTarget?.key] !== record.id;
+    updateGalleryControlStates();
+}
+
+async function renderAvatarGallery() {
+    if (!replacementTarget) {
+        return;
+    }
+    const previousRecord = getCurrentGalleryRecord();
+    galleryEntries.clear();
+    galleryRecordOrder.splice(0);
+    const records = await getGalleryRecords(replacementTarget.key);
+    records.forEach((record) => {
+        galleryEntries.set(record.id, record);
+        galleryRecordOrder.push(record);
+    });
+    const activeId = getSettings().libraryActive[replacementTarget.key] || '';
+    const preferredId = galleryPendingSelectionId || previousRecord?.id || activeId;
+    galleryPendingSelectionId = '';
+    const preferredIndex = records.findIndex((record) => record.id === preferredId);
+    galleryCursor = records.length ? (preferredIndex >= 0 ? preferredIndex : 0) : 0;
+    renderGalleryCarousel();
+    renderCycleSettings();
+}
+
+function moveGalleryCursor(direction) {
+    if (galleryBusy || galleryRecordOrder.length < 2) {
+        return;
+    }
+    galleryCursor = (galleryCursor + direction + galleryRecordOrder.length) % galleryRecordOrder.length;
+    renderGalleryCarousel();
+}
+
+async function saveCurrentAvatarIfLibraryEmpty() {
+    if (!replacementTarget?.imageSource) {
+        return;
+    }
+    const records = await getGalleryRecords(replacementTarget.key);
+    if (records.length) {
+        return;
+    }
+
+    try {
+        const response = await fetch(replacementTarget.imageSource, { cache: 'no-store' });
+        if (!response.ok) {
+            return;
+        }
+        const blob = await response.blob();
+        const sourceLooksLikeImage = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|webp)(?:[?#]|$)/i.test(replacementTarget.imageSource);
+        if (!blob.size || (!String(blob.type).startsWith('image/') && !sourceLooksLikeImage)) {
+            return;
+        }
+        const extension = String(blob.type).split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+        const file = new File([blob], '原头像.' + extension, { type: blob.type || 'image/png' });
+        const [record] = await addGalleryRecords(replacementTarget.key, [file], {
+            name: '原头像',
+            original: true,
+        });
+        if (record) {
+            const settings = getSettings();
+            const existingSaturation = cleanSaturation(settings.saturations[replacementTarget.key]);
+            const recordSaturationKey = getLibrarySaturationKey(replacementTarget.key, record.id);
+            if (existingSaturation !== null && !Object.hasOwn(settings.saturations, recordSaturationKey)) {
+                settings.saturations[recordSaturationKey] = existingSaturation;
+                delete settings.saturations[replacementTarget.key];
+            }
+            getSettings().libraryActive[replacementTarget.key] = record.id;
+            saveSettingsDebounced();
+            applySavedAdjustmentsForImageKey(replacementTarget.key);
+            if (replacementTarget.kind === 'persona') {
+                void prepareZoomLibrarySource(replacementTarget.key, record);
+            }
+        }
+    } catch (error) {
+        console.warn('[Avatar Focus] Could not preserve the current avatar in the library:', error);
+    }
+}
+
+async function openAvatarGallery() {
+    const gallery = document.getElementById('stafe_gallery');
+    if (!replacementTarget || !gallery) {
+        notify('error', '头像库没有加载成功，请刷新酒馆后再试。');
+        return;
+    }
+
+    document.getElementById('stafe_gallery_avatar_name').textContent = replacementTarget.label;
+    gallery.hidden = false;
+    gallery.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('stafe-modal-open');
+    updateEditorViewportHeight();
+    setGalleryBusy(true);
+    try {
+        await saveCurrentAvatarIfLibraryEmpty();
+        await renderAvatarGallery();
+    } catch (error) {
+        console.error('[Avatar Focus] Avatar library failed to open:', error);
+        notify('error', '头像库打开失败：' + (error instanceof Error ? error.message : String(error)));
+    } finally {
+        setGalleryBusy(false);
+    }
+}
+
+function closeAvatarGallery() {
+    if (galleryBusy) {
+        return;
+    }
+    const gallery = document.getElementById('stafe_gallery');
+    if (gallery) {
+        gallery.hidden = true;
+        gallery.setAttribute('aria-hidden', 'true');
+    }
+    document.body.classList.remove('stafe-modal-open');
+    revokeGalleryObjectUrls();
+    galleryEntries.clear();
+    galleryRecordOrder.splice(0);
+    galleryCursor = 0;
+    galleryPendingSelectionId = '';
+    replacementTarget = null;
+    flushPendingCycles();
+    const input = document.getElementById('stafe_replace_input');
+    if (input instanceof HTMLInputElement) {
+        input.value = '';
+    }
+}
+
+async function importGalleryFiles(files) {
+    if (!replacementTarget) {
+        return;
+    }
+    const validFiles = Array.from(files).filter(isImageFile);
+    if (!validFiles.length) {
+        notify('warning', '请选择图片文件。');
+        return;
+    }
+
+    setGalleryBusy(true);
+    try {
+        const records = await addGalleryRecords(replacementTarget.key, validFiles);
+        galleryPendingSelectionId = records[0]?.id || '';
+        await renderAvatarGallery();
+        notify('success', '已导入 ' + records.length + ' 张头像图片。');
+    } catch (error) {
+        console.error('[Avatar Focus] Avatar library import failed:', error);
+        notify('error', '导入失败：' + (error instanceof Error ? error.message : String(error)));
+    } finally {
+        setGalleryBusy(false);
+    }
+}
+
+async function selectGalleryRecord(id = getCurrentGalleryRecord()?.id) {
+    const record = galleryEntries.get(id);
+    const target = replacementTarget;
+    if (!record || !target) {
+        return;
+    }
+
+    setGalleryBusy(true);
+    try {
+        const file = new File([record.blob], record.name || 'avatar.png', { type: record.type || record.blob.type || 'image/png' });
+        const success = target.kind === 'persona'
+            ? await replacePersonaAvatar(file, target)
+            : await replaceCharacterAvatar(file, target);
+        if (success) {
+            getSettings().libraryActive[target.key] = record.id;
+            resetCycleProgress(target.key);
+            saveSettingsDebounced();
+            applySavedAdjustmentsForImageKey(target.key);
+            if (target.kind === 'persona') {
+                void prepareZoomLibrarySource(target.key, record);
+            }
+            await renderAvatarGallery();
+        }
+    } finally {
+        setGalleryBusy(false);
+    }
+}
+
+async function removeGalleryRecord(id = getCurrentGalleryRecord()?.id) {
+    const record = galleryEntries.get(id);
+    const target = replacementTarget;
+    if (!record || !target) {
+        return;
+    }
+    if (!window.confirm('确定从头像库删除“' + (record.name || '这张图片') + '”吗？当前已经显示的头像不会被还原。')) {
+        return;
+    }
+
+    setGalleryBusy(true);
+    try {
+        const nextRecord = galleryRecordOrder.length > 1
+            ? (galleryRecordOrder[galleryCursor + 1] || galleryRecordOrder[galleryCursor - 1])
+            : null;
+        galleryPendingSelectionId = nextRecord?.id || '';
+        await deleteGalleryRecord(id);
+        const settings = getSettings();
+        const adjustment = adjustmentKey(target.key, id);
+        if (settings.libraryActive[target.key] === id) {
+            // Deleting the library record must not change the current displayed crop/color.
+            if (settings.positions[adjustment]) settings.positions[target.key] = { ...settings.positions[adjustment] };
+            if (Object.hasOwn(settings.saturations, adjustment)) settings.saturations[target.key] = settings.saturations[adjustment];
+            delete settings.libraryActive[target.key];
+            releaseZoomLibrarySource(target.key);
+            applySavedAdjustmentsForImageKey(target.key);
+        }
+        delete settings.saturations[adjustment];
+        delete settings.positions[adjustment];
+        resetCycleProgress(target.key);
+        saveSettingsDebounced();
+        await renderAvatarGallery();
+    } catch (error) {
+        console.error('[Avatar Focus] Avatar library delete failed:', error);
+        notify('error', '删除失败：' + (error instanceof Error ? error.message : String(error)));
+    } finally {
+        setGalleryBusy(false);
+    }
+}
+
+function replayBufferedClick(sequence) {
+    if (!sequence?.target?.isConnected) {
+        return;
+    }
+    const click = new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: window,
+        button: 0,
+        buttons: 0,
+        clientX: sequence.clientX,
+        clientY: sequence.clientY,
+        screenX: sequence.screenX,
+        screenY: sequence.screenY,
+        ctrlKey: sequence.ctrlKey,
+        shiftKey: sequence.shiftKey,
+        altKey: sequence.altKey,
+        metaKey: sequence.metaKey,
+        detail: 1,
+    });
+    replayedClicks.add(click);
+    sequence.target.dispatchEvent(click);
+}
+
+function finishClickSequence(replay = true) {
+    if (!clickSequence) {
+        return;
+    }
+    const sequence = clickSequence;
+    clickSequence = null;
+    clearTimeout(sequence.timer);
+    if (replay) {
+        replayBufferedClick(sequence);
+    }
+}
+
+function handleAvatarClickSequence(event) {
+    if (replayedClicks.has(event)
+        || !getSettings().tripleClickEnabled
+        || editorState) {
+        return;
+    }
+
+    const image = findAvatarFromInteraction(event.target, event.clientX, event.clientY);
+    const descriptor = image ? getReplacementDescriptor(image) : null;
+    if (!image || !descriptor) {
+        return;
+    }
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const now = Date.now();
+    const isContinuation = clickSequence
+        && clickSequence.key === descriptor.key
+        && now - clickSequence.lastAt <= TRIPLE_CLICK_WINDOW_MS;
+
+    if (!isContinuation) {
+        finishClickSequence(true);
+        clickSequence = {
+            key: descriptor.key,
+            image,
+            target: event.target,
+            count: 1,
+            lastAt: now,
+            timer: 0,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            screenX: event.screenX,
+            screenY: event.screenY,
+            ctrlKey: event.ctrlKey,
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            metaKey: event.metaKey,
+        };
+    } else {
+        clickSequence.count += 1;
+        clickSequence.lastAt = now;
+        clickSequence.image = image;
+        clearTimeout(clickSequence.timer);
+    }
+
+    if (clickSequence.count >= 3) {
+        const selectedImage = clickSequence.image;
+        finishClickSequence(false);
+        chooseAvatarReplacement(selectedImage);
+        return;
+    }
+
+    clickSequence.timer = window.setTimeout(
+        () => finishClickSequence(true),
+        TRIPLE_CLICK_WINDOW_MS,
+    );
+}
+
+function copyFrameAppearance(source, preview, frame) {
+    const imageStyle = getComputedStyle(source);
+    const holderStyle = source.parentElement ? getComputedStyle(source.parentElement) : imageStyle;
+    const sourceFit = originalObjectPositions.get(source)?.computedFit || imageStyle.objectFit;
+    const objectFit = ['cover', 'contain', 'fill', 'none', 'scale-down'].includes(sourceFit)
+        ? sourceFit
+        : 'cover';
+    preview.style.objectFit = objectFit;
+    preview.style.borderRadius = imageStyle.borderRadius;
+    frame.style.borderRadius = holderStyle.borderRadius || imageStyle.borderRadius;
+
+    const imageProperties = [
+        ['clipPath', 'clipPath'],
+        ['webkitClipPath', 'webkitClipPath'],
+        ['maskImage', 'maskImage'],
+        ['webkitMaskImage', 'webkitMaskImage'],
+        ['maskSize', 'maskSize'],
+        ['webkitMaskSize', 'webkitMaskSize'],
+        ['maskPosition', 'maskPosition'],
+        ['webkitMaskPosition', 'webkitMaskPosition'],
+        ['maskRepeat', 'maskRepeat'],
+        ['webkitMaskRepeat', 'webkitMaskRepeat'],
+    ];
+    imageProperties.forEach(([targetName, sourceName]) => {
+        const value = imageStyle[sourceName];
+        if (value && value !== 'none') {
+            preview.style[targetName] = value;
+        } else {
+            preview.style[targetName] = '';
+        }
+    });
+
+    const holderClip = holderStyle.clipPath || holderStyle.webkitClipPath;
+    frame.style.clipPath = holderClip && holderClip !== 'none' ? holderClip : '';
+}
+
+function sizePreviewFrame(source, frame) {
+    const rect = source.getBoundingClientRect();
+    const naturalRatio = source.naturalWidth > 0 && source.naturalHeight > 0
+        ? source.naturalWidth / source.naturalHeight
+        : 1;
+    const ratio = rect.width > 1 && rect.height > 1 ? rect.width / rect.height : naturalRatio;
+    const maxWidth = Math.min(window.innerWidth * 0.76, 320);
+    const viewportHeight = window.visualViewport?.height || window.innerHeight;
+    const mobileHeightFactor = window.matchMedia('(max-width: 520px)').matches ? 0.36 : 0.45;
+    const maxHeight = Math.min(viewportHeight * mobileHeightFactor, 360);
+    let width = maxWidth;
+    let height = width / Math.max(0.2, ratio);
+    if (height > maxHeight) {
+        height = maxHeight;
+        width = height * ratio;
+    }
+    frame.style.width = Math.max(120, width) + 'px';
+    frame.style.height = Math.max(120, height) + 'px';
+}
+
+function updateEditorViewportHeight() {
+    const viewport = window.visualViewport;
+    const viewportHeight = Math.max(
+        1,
+        Math.floor(viewport?.height || window.innerHeight || 0),
+    );
+    const viewportWidth = Math.max(1, Math.floor(viewport?.width || window.innerWidth || 0));
+    const viewportTop = Math.max(0, Math.floor(viewport?.offsetTop || 0));
+    const viewportLeft = Math.max(0, Math.floor(viewport?.offsetLeft || 0));
+    const root = document.documentElement;
+
+    root.style.setProperty('--stafe-viewport-width', viewportWidth + 'px');
+    document.documentElement.style.setProperty('--stafe-viewport-height', viewportHeight + 'px');
+    root.style.setProperty('--stafe-viewport-top', viewportTop + 'px');
+    root.style.setProperty('--stafe-viewport-left', viewportLeft + 'px');
+    root.classList.toggle(
+        'stafe-compact-viewport',
+        viewportWidth <= 700 || window.matchMedia('(pointer: coarse)').matches,
+    );
+}
+
+function renderEditorPosition(position, applyLive = true) {
+    if (!editorState) {
+        return;
+    }
+    const clean = {
+        x: roundPosition(position.x),
+        y: roundPosition(position.y),
+        zoom: roundZoom(position.zoom ?? DEFAULT_ZOOM),
+        rotation: Math.round(clamp(position.rotation ?? editorState.draft?.rotation ?? 0, 0, 360)),
+        saturation: roundSaturation(
+            position.saturation ?? editorState.draft?.saturation ?? DEFAULT_SATURATION,
+        ),
+    };
+    editorState.draft = clean;
+    const preview = document.getElementById('stafe_preview_image');
+    const xInput = document.getElementById('stafe_x_position');
+    const yInput = document.getElementById('stafe_y_position');
+    const zoomInput = document.getElementById('stafe_zoom');
+    const saturationInput = document.getElementById('stafe_saturation');
+    const xValue = document.getElementById('stafe_x_value');
+    const yValue = document.getElementById('stafe_y_value');
+    const zoomValue = document.getElementById('stafe_zoom_value');
+    const saturationValue = document.getElementById('stafe_saturation_value');
+    setImagePosition(preview, clean);
+    preview.style.setProperty(
+        'filter',
+        [editorState.filterWithoutSaturation, `saturate(${clean.saturation}%)`].filter(Boolean).join(' '),
+        'important',
+    );
+    xInput.value = String(clean.x);
+    yInput.value = String(clean.y);
+    zoomInput.value = String(clean.zoom);
+    saturationInput.value = String(clean.saturation);
+    xValue.textContent = Math.round(clean.x) + '%';
+    yValue.textContent = Math.round(clean.y) + '%';
+    zoomValue.textContent = clean.zoom + '%';
+    saturationValue.textContent = clean.saturation + '%';
+    document.getElementById('stafe_rotation').value = String(clean.rotation);
+    document.getElementById('stafe_rotation_value').textContent = clean.rotation + '°';
+    if (applyLive) {
+        applyPositionForKey(editorState.key, clean);
+        applySaturationForKey(editorState.saturationKey, clean.saturation);
+    }
+}
+
+function openEditor(image) {
+    if(allBackupUI?.isBusy()){notify('info','请先完成或取消全部图库备份操作。');return;}
+    if (cycleBusy) { notify('info', '头像正在切换，请稍后再调整。'); return; }
+    const editor = document.getElementById('stafe_editor');
+    const preview = document.getElementById('stafe_preview_image');
+    const frame = document.getElementById('stafe_preview_frame');
+    if (!editor || !preview || !frame) {
+        notify('error', '调整窗口没有加载成功，请刷新酒馆后再试。');
+        return;
+    }
+
+    const key = getImageKey(image);
+    if (!key) {
+        notify('warning', '这个头像没有可识别的图片地址。');
+        return;
+    }
+    const positionKey = getPositionKey(key);
+    const saved = cleanPosition(getSettings().positions[positionKey]);
+    const saturationKey = getSaturationKey(image);
+    const savedSaturation = cleanSaturation(getSettings().saturations[saturationKey]);
+    const start = {
+        ...(saved || readComputedPosition(image)),
+        saturation: savedSaturation ?? DEFAULT_SATURATION,
+    };
+    rememberOriginalPosition(image);
+    const original = originalObjectPositions.get(image);
+    editorState = {
+        image,
+        key,
+        saturationKey,
+        positionKey,
+        initialSaved: saved ? { ...saved } : null,
+        initialSaturation: savedSaturation,
+        filterWithoutSaturation: original.filterWithoutSaturation,
+        draft: { ...start },
+        drag: null,
+    };
+
+    if (originalObjectPositions.has(preview)) {
+        restoreImagePosition(preview);
+        originalObjectPositions.delete(preview);
+    }
+    preview.src = image.currentSrc || image.src;
+    preview.alt = getAvatarLabel(image);
+    document.getElementById('stafe_avatar_name').textContent = getAvatarLabel(image);
+    copyFrameAppearance(image, preview, frame);
+    updateEditorViewportHeight();
+    sizePreviewFrame(image, frame);
+    renderEditorPosition(start, true);
+
+    editor.hidden = false;
+    editor.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('stafe-modal-open');
+    const content = editor.querySelector('.stafe-dialog-content');
+    if (content instanceof HTMLElement) {
+        content.scrollTop = 0;
+    }
+    requestAnimationFrame(() => {
+        updateEditorViewportHeight();
+        sizePreviewFrame(image, frame);
+        if (editorState?.image === image) renderEditorPosition(editorState.draft, false);
+        editor.querySelector('[data-stafe-action="save"]')?.focus();
+    });
+}
+
+function closeEditor(commit) {
+    if (!editorState) {
+        return;
+    }
+    const state = editorState;
+    if (commit) {
+        getSettings().positions[state.positionKey] = {
+            x: roundPosition(state.draft.x),
+            y: roundPosition(state.draft.y),
+            zoom: roundZoom(state.draft.zoom),
+            rotation: state.draft.rotation,
+        };
+        getSettings().saturations[state.saturationKey] = roundSaturation(state.draft.saturation);
+        applyPositionForKey(state.key, state.draft);
+        applySaturationForKey(state.saturationKey, state.draft.saturation);
+        saveSettingsDebounced();
+        updateSavedCount();
+        queueZoomedAvatars(state.key);
+        notify('success', '头像位置、缩放、旋转与饱和度已保存。');
+    } else {
+        applyPositionForKey(state.key, state.initialSaved);
+        applySaturationForKey(state.saturationKey, state.initialSaturation);
+    }
+
+    const editor = document.getElementById('stafe_editor');
+    editor.hidden = true;
+    editor.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('stafe-modal-open');
+    document.getElementById('stafe_preview_frame')?.classList.remove('stafe-dragging');
+    editorState = null;
+    flushPendingCycles();
+}
+
+function dragPosition(start, delta, travel, frameSize) {
+    if (Math.abs(travel) <= 0.5) return start;
+    // The percentage runs in the opposite direction when the image is smaller than its frame.
+    const distance = Math.max(Math.abs(travel), frameSize * 0.32);
+    return start - Math.sign(travel) * delta / distance * 100;
+}
+
+function bindEditor() {
+    const editor = document.getElementById('stafe_editor');
+    const frame = document.getElementById('stafe_preview_frame');
+    const preview = document.getElementById('stafe_preview_image');
+    const xInput = document.getElementById('stafe_x_position');
+    const yInput = document.getElementById('stafe_y_position');
+    const zoomInput = document.getElementById('stafe_zoom');
+    const saturationInput = document.getElementById('stafe_saturation');
+    if (!editor || !frame || !preview || !xInput || !yInput || !zoomInput || !saturationInput) {
+        return;
+    }
+    preview.addEventListener('load', () => {
+        if (editorState) renderEditorPosition(editorState.draft, false);
+    });
+    document.getElementById('stafe_rotation').addEventListener('input', (event) => {
+        if (editorState) renderEditorPosition({ ...editorState.draft, rotation: Number(event.target.value) });
+    });
+
+    editor.addEventListener('click', (event) => {
+        const action = event.target.closest('[data-stafe-action]')?.dataset.stafeAction;
+        if (action === 'save') {
+            closeEditor(true);
+        } else if (action === 'cancel') {
+            closeEditor(false);
+        } else if (action === 'center') {
+            renderEditorPosition({ x: 50, y: 50, zoom: editorState.draft.zoom });
+        } else if (action === 'reset-rotation' && editorState) {
+            renderEditorPosition({ ...editorState.draft, rotation: 0 });
+        } else if (action === 'natural-color') {
+            renderEditorPosition({
+                x: editorState.draft.x,
+                y: editorState.draft.y,
+                zoom: editorState.draft.zoom,
+                saturation: DEFAULT_SATURATION,
+            });
+        }
+    });
+
+    xInput.addEventListener('input', () => {
+        if (editorState) {
+            renderEditorPosition({
+                x: Number(xInput.value),
+                y: editorState.draft.y,
+                zoom: editorState.draft.zoom,
+            });
+        }
+    });
+    yInput.addEventListener('input', () => {
+        if (editorState) {
+            renderEditorPosition({
+                x: editorState.draft.x,
+                y: Number(yInput.value),
+                zoom: editorState.draft.zoom,
+            });
+        }
+    });
+    zoomInput.addEventListener('input', () => {
+        if (editorState) {
+            renderEditorPosition({
+                x: editorState.draft.x,
+                y: editorState.draft.y,
+                zoom: Number(zoomInput.value),
+            });
+        }
+    });
+    saturationInput.addEventListener('input', () => {
+        if (editorState) {
+            renderEditorPosition({
+                x: editorState.draft.x,
+                y: editorState.draft.y,
+                zoom: editorState.draft.zoom,
+                saturation: Number(saturationInput.value),
+            });
+        }
+    });
+
+    frame.addEventListener('pointerdown', (event) => {
+        if (!editorState || (event.pointerType === 'mouse' && event.button !== 0)) {
+            return;
+        }
+        event.preventDefault();
+        const rendering = getAvatarRendering(preview, editorState.draft.zoom);
+        if (!rendering) return;
+        editorState.drag = {
+            pointerId: event.pointerId,
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            startX: editorState.draft.x,
+            startY: editorState.draft.y,
+            rendering,
+        };
+        frame.classList.add('stafe-dragging');
+        frame.setPointerCapture(event.pointerId);
+    });
+
+    frame.addEventListener('pointermove', (event) => {
+        const drag = editorState?.drag;
+        if (!drag || drag.pointerId !== event.pointerId) {
+            return;
+        }
+        event.preventDefault();
+        const screenDeltaX = event.clientX - drag.startClientX;
+        const screenDeltaY = event.clientY - drag.startClientY;
+        const angle = (editorState.draft.rotation || 0) * Math.PI / 180;
+        const deltaX = screenDeltaX * Math.cos(angle) + screenDeltaY * Math.sin(angle);
+        const deltaY = -screenDeltaX * Math.sin(angle) + screenDeltaY * Math.cos(angle);
+        const { width, height, drawWidth, drawHeight } = drag.rendering;
+        const next = {
+            x: dragPosition(drag.startX, deltaX, drawWidth - width, width),
+            y: dragPosition(drag.startY, deltaY, drawHeight - height, height),
+            zoom: editorState.draft.zoom,
+        };
+        renderEditorPosition(next);
+    });
+
+    const finishDrag = (event) => {
+        if (!editorState?.drag || editorState.drag.pointerId !== event.pointerId) {
+            return;
+        }
+        editorState.drag = null;
+        frame.classList.remove('stafe-dragging');
+        if (frame.hasPointerCapture(event.pointerId)) {
+            frame.releasePointerCapture(event.pointerId);
+        }
+    };
+    frame.addEventListener('pointerup', finishDrag);
+    frame.addEventListener('pointercancel', finishDrag);
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && editorState) {
+            closeEditor(false);
+        }
+    });
+}
+
+function clearPendingPress() {
+    if (!pendingPress) {
+        return;
+    }
+    clearTimeout(pendingPress.timer);
+    clearTimeout(pendingPress.hintTimer);
+    pendingPress.image.classList.remove('stafe-holding');
+    pendingPress.feedbackElement?.classList.remove('stafe-holding-target');
+    pendingPress.feedbackElement?.classList.remove('stafe-gesture-surface');
+    pendingPress = null;
+}
+
+function beginLongPress(event) {
+    if (!getSettings().enabled || editorState || event.isPrimary === false) {
+        return;
+    }
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+        return;
+    }
+    const image = findAvatarFromInteraction(event.target, event.clientX, event.clientY);
+    if (!image) {
+        return;
+    }
+
+    clearPendingPress();
+    const key = getImageKey(image);
+    const press = {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        image,
+        feedbackElement: findAvatarFeedbackElement(event.target, image),
+        key,
+        startX: event.clientX,
+        startY: event.clientY,
+        timer: 0,
+        hintTimer: 0,
+    };
+    press.feedbackElement?.classList.add('stafe-gesture-surface');
+    press.hintTimer = window.setTimeout(() => {
+        image.classList.add('stafe-holding');
+        press.feedbackElement?.classList.add('stafe-holding-target');
+    }, 140);
+    press.timer = window.setTimeout(() => {
+        if (pendingPress !== press) {
+            return;
+        }
+        image.classList.remove('stafe-holding');
+        press.feedbackElement?.classList.remove('stafe-holding-target');
+        press.feedbackElement?.classList.remove('stafe-gesture-surface');
+        pendingPress = null;
+        suppressClickUntil = Date.now() + 900;
+        suppressClickKey = key;
+        try {
+            navigator.vibrate?.(18);
+        } catch {
+            // Vibration is optional and may be blocked by the host.
+        }
+        openEditor(image);
+    }, Number(getSettings().longPressMs));
+    pendingPress = press;
+}
+
+function moveLongPress(event) {
+    if (!pendingPress || pendingPress.pointerId !== event.pointerId) {
+        return;
+    }
+    const distance = Math.hypot(
+        event.clientX - pendingPress.startX,
+        event.clientY - pendingPress.startY,
+    );
+    const cancelDistance = pendingPress.pointerType === 'touch' ? 20 : 12;
+    if (distance > cancelDistance) {
+        clearPendingPress();
+    }
+}
+
+function bindLongPress() {
+    document.addEventListener('pointerdown', beginLongPress, true);
+    document.addEventListener('pointermove', moveLongPress, true);
+    document.addEventListener('pointerup', clearPendingPress, true);
+    document.addEventListener('pointercancel', clearPendingPress, true);
+    document.addEventListener('scroll', clearPendingPress, true);
+    document.addEventListener('contextmenu', (event) => {
+        const image = findAvatarFromInteraction(event.target, event.clientX, event.clientY);
+        const shouldSuppress = image && (
+            pendingPress?.image === image
+            || (Date.now() < suppressClickUntil && getImageKey(image) === suppressClickKey)
+        );
+        if (shouldSuppress) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+    document.addEventListener('click', (event) => {
+        if (Date.now() >= suppressClickUntil) {
+            return;
+        }
+        const image = findAvatarFromInteraction(event.target, event.clientX, event.clientY);
+        if (image && getImageKey(image) === suppressClickKey) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+    document.addEventListener('dragstart', (event) => {
+        if (pendingPress && findAvatarFromInteraction(event.target, event.clientX, event.clientY) === pendingPress.image) {
+            event.preventDefault();
+        }
+    }, true);
+
+    if (!('PointerEvent' in window)) {
+        document.addEventListener('touchstart', (event) => {
+            if (event.touches.length !== 1 || pendingPress) {
+                return;
+            }
+            const touch = event.touches[0];
+            beginLongPress({
+                target: event.target,
+                isPrimary: true,
+                pointerType: 'touch',
+                button: 0,
+                pointerId: 'touch-' + touch.identifier,
+                clientX: touch.clientX,
+                clientY: touch.clientY,
+            });
+        }, { capture: true, passive: true });
+        document.addEventListener('touchmove', (event) => {
+            const touch = Array.from(event.touches).find(
+                (item) => 'touch-' + item.identifier === pendingPress?.pointerId,
+            );
+            if (touch) {
+                moveLongPress({
+                    pointerId: pendingPress.pointerId,
+                    clientX: touch.clientX,
+                    clientY: touch.clientY,
+                });
+            }
+        }, { capture: true, passive: true });
+        document.addEventListener('touchend', clearPendingPress, true);
+        document.addEventListener('touchcancel', clearPendingPress, true);
+    }
+}
+
+function bindTripleClickReplacement() {
+    document.addEventListener('click', handleAvatarClickSequence, true);
+    const input = document.getElementById('stafe_replace_input');
+    input?.addEventListener('change', (event) => {
+        const files = Array.from(event.target.files || []);
+        if (!files.length) {
+            return;
+        }
+        void importGalleryFiles(files).finally(() => {
+            event.target.value = '';
+        });
+    });
+}
+
+function backupProfile(key, record) {
+    const id = adjustmentKey(key, record.id), settings = getSettings();
+    return { position: cleanPosition(settings.positions[id]), saturation: cleanSaturation(settings.saturations[id]) };
+}
+
+function bindAvatarGallery() {
+    bindCycleSettings();
+    const gallery = document.getElementById('stafe_gallery');
+    const input = document.getElementById('stafe_replace_input');
+    const carousel = document.getElementById('stafe_gallery_carousel');
+    if (!gallery || !(input instanceof HTMLInputElement)) {
+        return;
+    }
+
+    let swipeStart = null;
+
+    gallery.addEventListener('click', (event) => {
+        const actionTarget = event.target instanceof Element
+            ? event.target.closest('[data-stafe-gallery-action]')
+            : null;
+        const action = actionTarget?.dataset.stafeGalleryAction;
+        if (!action) {
+            return;
+        }
+        if(galleryBusy)return;
+        if (action === 'close') {
+            closeAvatarGallery();
+        } else if (action === 'import') {
+            input.value = '';
+            input.click();
+        } else if (action === 'previous') {
+            moveGalleryCursor(-1);
+        } else if (action === 'next') {
+            moveGalleryCursor(1);
+        } else if (action === 'select') {
+            void selectGalleryRecord();
+        } else if (action === 'delete') {
+            void removeGalleryRecord();
+        }
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (gallery.hidden) {
+            return;
+        }
+        if (event.key === 'Escape') {
+            closeAvatarGallery();
+        } else if (event.key === 'ArrowLeft') {
+            moveGalleryCursor(-1);
+        } else if (event.key === 'ArrowRight') {
+            moveGalleryCursor(1);
+        }
+    });
+
+    carousel?.addEventListener('pointerdown', (event) => {
+        if (event.target instanceof Element && event.target.closest('button')) {
+            return;
+        }
+        swipeStart = {
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+        };
+    });
+    carousel?.addEventListener('pointerup', (event) => {
+        if (!swipeStart || swipeStart.pointerId !== event.pointerId) {
+            return;
+        }
+        const deltaX = event.clientX - swipeStart.x;
+        const deltaY = event.clientY - swipeStart.y;
+        swipeStart = null;
+        if (Math.abs(deltaX) >= 44 && Math.abs(deltaX) > Math.abs(deltaY)) {
+            moveGalleryCursor(deltaX < 0 ? 1 : -1);
+        }
+    });
+    carousel?.addEventListener('pointercancel', () => {
+        swipeStart = null;
+    });
+}
+
+function applyZoomedAvatar(image) {
+    const key = getImageKey(image);
+    const settings = getSettings();
+    const position = cleanPosition(settings.positions[getPositionKey(key)]);
+    const saturation = cleanSaturation(settings.saturations[getSaturationKey(image)]);
+    const avatar = position && Array.from(document.querySelectorAll('#chat .mes .avatar img'))
+        .find(candidate => getImageKey(candidate) === key && isAvatarImage(candidate) && candidate.clientWidth && candidate.clientHeight);
+
+    if (avatar) {
+        rememberOriginalPosition(image);
+        image.style.setProperty('aspect-ratio', `${avatar.clientWidth} / ${avatar.clientHeight}`);
+        setImagePosition(image, position, avatar);
+    } else if (originalObjectPositions.has(image)) {
+        const original = originalObjectPositions.get(image);
+        restoreImagePosition(image);
+        restoreOriginalProperty(image, 'aspect-ratio', original.aspectRatioValue, original.aspectRatioPriority);
+    }
+
+    if (saturation !== null) setImageSaturation(image, saturation);
+    else if (originalObjectPositions.has(image)) restoreImageSaturation(image);
+}
+
+function queueZoomedAvatars(key) {
+    document.querySelectorAll(ZOOMED_AVATAR_SELECTOR).forEach(image => {
+        if (!key || getImageKey(image) === key) queueMutationImage(image);
+    });
+}
+
+function queueMutationImage(image) {
+    if (!image.matches?.(ZOOMED_AVATAR_SELECTOR) && !isAvatarImage(image)) return;
+    mutationImages.add(image);
+    if (mutationFrame) {
+        return;
+    }
+    mutationFrame = requestAnimationFrame(() => {
+        mutationFrame = 0;
+        mutationImages.forEach(image => {
+            if (image.matches(ZOOMED_AVATAR_SELECTOR)) applyZoomedAvatar(image);
+            else applySavedPosition(image);
+        });
+        mutationImages.clear();
+    });
+}
+
+function observeAvatars() {
+    document.addEventListener('load', (event) => {
+        if (event.target instanceof HTMLImageElement) queueMutationImage(event.target);
+    }, true);
+    const observer = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+            if (mutation.type === 'attributes') {
+                queueMutationImage(mutation.target);
+                continue;
+            }
+            mutation.addedNodes.forEach((node) => {
+                if (!(node instanceof Element)) {
+                    return;
+                }
+                if (node instanceof HTMLImageElement) {
+                    queueMutationImage(node);
+                }
+                node.querySelectorAll(`${AVATAR_SELECTOR},${ZOOMED_AVATAR_SELECTOR}`).forEach(queueMutationImage);
+            });
+        }
+        if (!document.getElementById('stafe_settings')) {
+            void installSettingsPanel();
+        }
+        installToolsMenuEntry();
+    });
+    observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['src', 'srcset'],
+    });
+}
+
+function updateSavedCount() {
+    const target = document.getElementById('stafe_saved_count');
+    if (target) {
+        const settings = getSettings();
+        const saturationKeys = Object.keys(settings.saturations);
+        const savedImages = new Set(saturationKeys);
+        Object.keys(settings.positions).forEach((positionKey) => {
+            if (!saturationKeys.some((key) => key === positionKey || key.startsWith(positionKey + '::library::'))) {
+                savedImages.add(positionKey);
+            }
+        });
+        target.textContent = String(savedImages.size);
+    }
+}
+
+function clearAllSavedPositions() {
+    const settings = getSettings();
+    const count = Object.keys(settings.positions).length + Object.keys(settings.saturations).length;
+    if (!count) {
+        notify('info', '还没有保存过头像调整。');
+        return;
+    }
+    if (!window.confirm('确定要让全部头像恢复主题默认的取景、缩放和颜色吗？')) {
+        return;
+    }
+    settings.positions = {};
+    settings.saturations = {};
+    restoreAllPositions();
+    saveSettingsDebounced();
+    updateSavedCount();
+    notify('success', '全部头像已恢复主题默认显示。');
+}
+
+async function installSettingsPanel() {
+    if (settingsPanelInstalling || settingsPanelUnavailable || document.getElementById('stafe_settings')) {
+        return;
+    }
+    const target = document.querySelector('#extensions_settings2, #extensions_settings');
+    if (!target) {
+        return;
+    }
+    settingsPanelInstalling = true;
+    try {
+        const html = await loadOwnTemplate('settings');
+        target.insertAdjacentHTML('beforeend', html);
+        const enabled = document.getElementById('stafe_enabled');
+        const tripleClickEnabled = document.getElementById('stafe_triple_click_enabled');
+        const showInWandMenu = document.getElementById('stafe_show_in_wand_menu');
+        showInWandMenu.checked = getSettings().showInWandMenu;
+        showInWandMenu.addEventListener('change', () => {
+            getSettings().showInWandMenu = showInWandMenu.checked;
+            installToolsMenuEntry();
+            saveSettingsDebounced();
+        });
+        const longPress = document.getElementById('stafe_long_press');
+        enabled.checked = getSettings().enabled;
+        tripleClickEnabled.checked = getSettings().tripleClickEnabled;
+        longPress.value = String(getSettings().longPressMs);
+        enabled.addEventListener('change', () => {
+            getSettings().enabled = enabled.checked;
+            if (enabled.checked) {
+                notify('success', '长按调整已启用。');
+            } else {
+                clearPendingPress();
+                suppressClickUntil = 0;
+                suppressClickKey = '';
+                if (editorState) {
+                    closeEditor(false);
+                }
+                notify('success', '长按调整已关闭，已保存的头像效果保持不变。');
+            }
+            saveSettingsDebounced();
+        });
+        tripleClickEnabled.addEventListener('change', () => {
+            getSettings().tripleClickEnabled = tripleClickEnabled.checked;
+            if (!tripleClickEnabled.checked) {
+                finishClickSequence(true);
+                closeAvatarGallery();
+            }
+            saveSettingsDebounced();
+        });
+        longPress.addEventListener('change', () => {
+            getSettings().longPressMs = Number(longPress.value);
+            saveSettingsDebounced();
+        });
+        document.getElementById('stafe_clear_all')?.addEventListener('click', clearAllSavedPositions);
+        updateSavedCount();
+        installAllBackupPanel();
+    } catch (error) {
+        settingsPanelUnavailable = true;
+        console.error('[Avatar Focus] Failed to install settings panel:', error);
+    } finally {
+        settingsPanelInstalling = false;
+    }
+}
+
+function allBackupTargets() {
+    const targets=new Map();
+    for(const character of getCycleContext()?.characters || []){
+        if(character?.avatar)targets.set('avatar:'+character.avatar,{key:'avatar:'+character.avatar,kind:'character',label:String(character.name||character.avatar).slice(0,240)});
+    }
+    forEachAvatar(image=>{const d=getReplacementDescriptor(image);if(d&&!targets.has(d.key))targets.set(d.key,{key:d.key,kind:d.kind,label:String(d.label).slice(0,240)});});
+    return [...targets.values()];
+}
+
+async function allBackupRecords(){
+    const db=await openGalleryDatabase();
+    return new Promise((resolve,reject)=>{const req=db.transaction(LIBRARY_STORE_NAME,'readonly').objectStore(LIBRARY_STORE_NAME).getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(new Error('读取图库失败。'));});
+}
+
+async function allBackupSnapshot(){
+    if(galleryBusy||cycleBusy||editorState)throw new Error('请等头像操作完成并关闭调整面板后重试。');
+    const records=await allBackupRecords(),settings=getSettings(),targets=new Map(allBackupTargets().map(t=>[t.key,t]));
+    const owners=new Set(records.map(r=>r.ownerKey));
+    for(const key of [...Object.keys(settings.positions),...Object.keys(settings.saturations),...Object.keys(settings.cycles||{}),...Object.keys(settings.pendingLibraries||{})]){
+        const owner=key.split('::library::')[0];if(/^(avatar:|persona:|pending:)/.test(owner))owners.add(owner);
+    }
+    const groups=[];
+    for(const owner of [...owners].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))){
+        const pending=settings.pendingLibraries?.[owner];
+        const target=targets.get(owner),key=pending?.sourceKey||owner;
+        if(!/^(avatar:|persona:)/.test(key))throw new Error('待关联图库信息缺失，请保留原备份并联系作者。');
+        const images=records.filter(r=>r.ownerKey===owner).sort((a,b)=>a.createdAt-b.createdAt).map(r=>({...r,...backupProfile(owner,r)}));
+        groups.push({key,label:pending?.label||target?.label||key.slice(key.indexOf(':')+1),kind:key.startsWith('avatar:')?'character':'persona',cycle:normalizeCycle(settings.cycles?.[owner]),base:{position:cleanPosition(settings.positions[owner]),saturation:cleanSaturation(settings.saturations[owner])},images,...(pending?{pendingOwner:owner}:{})});
+    }
+    const preferences={};for(const key of ['enabled','tripleClickEnabled','showInWandMenu','longPressMs'])preferences[key]=settings[key];
+    return {groups,preferences};
+}
+
+async function validateBackupImage(blob){
+    const url=URL.createObjectURL(blob);
+    try{await new Promise((resolve,reject)=>{
+        const image=new Image();const done=error=>{clearTimeout(timer);image.onload=null;image.onerror=null;image.src='';error?reject(error):resolve();};
+        const timer=setTimeout(()=>done(new Error('图片解码超时，未导入。')),20000);
+        image.onload=()=>done();image.onerror=()=>done(new Error('存在无法显示的图片，未导入。'));image.src=url;
+    });}finally{URL.revokeObjectURL(url);}
+}
+
+async function mergeAllBackup(plans,options,progress){
+    if(galleryBusy||cycleBusy||editorState)throw new Error('请先关闭调整面板并等待头像操作完成。');
+    const settings=getSettings(),all=await allBackupRecords(),targets=new Map(allBackupTargets().map(t=>[t.key,t]));
+    const pending={...(settings.pendingLibraries||{})},staged=[],moves=new Set(),updates=[];
+    const cache=new Map();const report={added:0,duplicates:0,kept:0,skipped:0};
+    let createdAt=Math.max(Date.now(),...all.map(r=>Number(r.createdAt)||0))+1;
+    for(let n=0;n<plans.length;n++){
+        const {group,choice}=plans[n];progress(`准备导入 ${n+1}/${plans.length}：${group.label}`);
+        if(choice==='skip'){report.skipped++;continue;}
+        let owner=choice;
+        if(choice==='keep'){
+            owner=group.pendingOwner || Object.keys(pending).find(k=>pending[k].sourceKey===group.key&&pending[k].label===group.label);
+            if(!owner)owner='pending:'+createGalleryRecord('',new Blob()).id;
+            pending[owner]={sourceKey:group.key,label:group.label,kind:group.kind};report.kept++;
+        }else if(!targets.has(owner)||targets.get(owner).kind!==group.kind)throw new Error('接收角色已变化，请取消并重新导入。');
+        if(group.pendingOwner===owner)continue;
+        if(!cache.has(owner))cache.set(owner,all.filter(r=>r.ownerKey===owner).map(r=>({...r,...backupProfile(owner,r)})));
+        const current=cache.get(owner);
+        for(const entry of group.images){
+            let duplicate=false;for(const old of current)if(await sameImage(entry,old)){duplicate=true;break;}
+            if(duplicate){report.duplicates++;continue;}
+            await validateBackupImage(entry.blob);
+            const record={...createGalleryRecord(owner,entry.blob,{name:entry.name}),createdAt:createdAt++,backupPosition:entry.position,backupSaturation:entry.saturation};
+            staged.push(record);current.push({...record,position:entry.position,saturation:entry.saturation});report.added++;
+        }
+        updates.push({owner,group});
+        if(group.pendingOwner&&group.pendingOwner!==owner)moves.add(group.pendingOwner);
+    }
+    // One transaction for every selected library. No database changes before validation finishes.
+    const db=await openGalleryDatabase();
+    await new Promise((resolve,reject)=>{
+        const tx=db.transaction(LIBRARY_STORE_NAME,'readwrite'),store=tx.objectStore(LIBRARY_STORE_NAME);
+        for(const r of staged)store.add(r);
+        for(const r of all)if(moves.has(r.ownerKey))store.delete(r.id);
+        tx.oncomplete=resolve;tx.onerror=()=>reject(new Error('写入失败，请检查浏览器剩余空间。'));tx.onabort=()=>reject(new Error('导入事务中止，未完成写入。'));
+    });
+    for(const r of staged){const key=adjustmentKey(r.ownerKey,r.id);if(r.backupPosition)settings.positions[key]=r.backupPosition;if(r.backupSaturation!=null)settings.saturations[key]=r.backupSaturation;}
+    for(const {owner,group} of updates){
+        if(owner.startsWith('avatar:')||owner.startsWith('pending:')){
+            if(options.overwrite||!Object.hasOwn(settings.cycles,owner)){settings.cycles[owner]={...normalizeCycle(group.cycle),progress:0,remaining:[]};cyclePending.delete(owner);cycleRevisions.set(owner,(cycleRevisions.get(owner)||0)+1);}
+        }
+        if(!settings.libraryActive[owner]){
+            if(!Object.hasOwn(settings.positions,owner)&&group.base.position)settings.positions[owner]=group.base.position;
+            if(!Object.hasOwn(settings.saturations,owner)&&group.base.saturation!=null)settings.saturations[owner]=group.base.saturation;
+        }
+    }
+    for(const owner of moves){delete pending[owner];delete settings.cycles[owner];delete settings.positions[owner];delete settings.saturations[owner];for(const r of all)if(r.ownerKey===owner){delete settings.positions[adjustmentKey(owner,r.id)];delete settings.saturations[adjustmentKey(owner,r.id)];}}
+    settings.pendingLibraries=pending;
+    const prefs=options.preferences;
+    if(prefs&&typeof prefs==='object'){
+        for(const key of ['enabled','tripleClickEnabled','showInWandMenu'])if(typeof prefs[key]==='boolean')settings[key]=prefs[key];
+        if([350,450,600].includes(prefs.longPressMs))settings.longPressMs=prefs.longPressMs;
+        document.getElementById('stafe_enabled').checked=settings.enabled;document.getElementById('stafe_triple_click_enabled').checked=settings.tripleClickEnabled;document.getElementById('stafe_show_in_wand_menu').checked=settings.showInWandMenu;document.getElementById('stafe_long_press').value=String(settings.longPressMs);installToolsMenuEntry();
+    }
+    saveSettingsDebounced();updateSavedCount();
+    for(const {owner} of updates)if(!owner.startsWith('pending:'))applySavedAdjustmentsForImageKey(owner);
+    return report;
+}
+
+function installAllBackupPanel(){
+    if(!allBackupUI)allBackupUI=installAllBackup({snapshot:allBackupSnapshot,targets:allBackupTargets,merge:mergeAllBackup});
+}
+
+async function installEditor() {
+    if (document.getElementById('stafe_editor')) {
+        return;
+    }
+    const html = await loadOwnTemplate('editor');
+    document.body.insertAdjacentHTML('beforeend', html);
+    bindEditor();
+}
+
+async function installAvatarGallery() {
+    if (document.getElementById('stafe_gallery')) {
+        return;
+    }
+    const html = await loadOwnTemplate('gallery');
+    document.body.insertAdjacentHTML('beforeend', html);
+    bindAvatarGallery();
+}
+
+function collectToolsTargets() {
+    const targets = new Map();
+    // Use real chat avatar elements even when a decorative overlay receives clicks.
+    const images = Array.from(document.querySelectorAll('#chat .mes img')).reverse();
+    for (const image of images) {
+        if (!isAvatarImage(image)) continue;
+        const key = getImageKey(image);
+        if (key && !targets.has(key)) targets.set(key, image);
+    }
+    return targets;
+}
+
+function closeToolsPanel(restoreFocus = true) {
+    const panel = document.getElementById('stafe_tools');
+    if (panel) {
+        panel.hidden = true;
+        panel.setAttribute('aria-hidden', 'true');
+    }
+    toolsTargets.clear();
+    if (!editorState && document.getElementById('stafe_gallery')?.hidden !== false) {
+        document.body.classList.remove('stafe-modal-open');
+    }
+    if (restoreFocus) toolsReturnFocus?.focus();
+}
+
+async function openToolsPanel() {
+    if (toolsOpening || galleryBusy) return;
+    toolsOpening = true;
+    try {
+        await installEditor();
+        await installAvatarGallery();
+        if (editorState) closeEditor(false);
+        closeAvatarGallery();
+        let panel = document.getElementById('stafe_tools');
+        if (!panel) {
+            document.body.insertAdjacentHTML('beforeend', await loadOwnTemplate('tools'));
+            panel = document.getElementById('stafe_tools');
+            panel.addEventListener('click', (event) => {
+                const action = event.target.closest('[data-stafe-tools]')?.dataset.stafeTools;
+                if (!action) return;
+                if (action === 'close') return closeToolsPanel();
+                const key = document.getElementById('stafe_tools_target').value;
+                const image = toolsTargets.get(key);
+                if (!image?.isConnected || getImageKey(image) !== key) {
+                    notify('info', '聊天头像已变化，请重新打开头像工具选择。');
+                    return closeToolsPanel();
+                }
+                closeToolsPanel(false);
+                if (action === 'adjust') openEditor(image);
+                if (action === 'gallery') chooseAvatarReplacement(image);
+            });
+            panel.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeToolsPanel();
+                } else if (event.key === 'Tab') {
+                    const items = Array.from(panel.querySelectorAll('button, select')).filter((el) => !el.disabled);
+                    const first = items[0], last = items[items.length - 1];
+                    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+                    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+                }
+            });
+        }
+        toolsTargets = collectToolsTargets();
+        if (!toolsTargets.size) {
+            notify('info', '当前聊天还没有可识别的头像，请打开有消息的聊天后再试。');
+            return;
+        }
+        const select = document.getElementById('stafe_tools_target');
+        select.replaceChildren();
+        for (const [key, image] of toolsTargets) {
+            const option = document.createElement('option');
+            option.value = key;
+            const type = image.closest('.mes')?.getAttribute('is_user') === 'true' ? '用户' : '角色';
+            option.textContent = `${type} · ${getAvatarLabel(image)}`;
+            select.append(option);
+        }
+        const updateGalleryButton = () => {
+            panel.querySelector('[data-stafe-tools="gallery"]').disabled = !getReplacementDescriptor(toolsTargets.get(select.value));
+        };
+        select.onchange = updateGalleryButton;
+        updateGalleryButton();
+        toolsReturnFocus = document.getElementById('extensionsMenuButton');
+        updateEditorViewportHeight();
+        panel.hidden = false;
+        panel.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('stafe-modal-open');
+        select.focus();
+    } catch (error) {
+        console.error('[Avatar Focus] Tools menu failed:', error);
+        notify('error', '头像工具加载失败，请更新全部扩展文件并刷新页面。');
+    } finally {
+        toolsOpening = false;
+    }
+}
+
+function installToolsMenuEntry() {
+    document.getElementById('stafe_tools_menu')?.remove();
+    window.lmmwOpenAvatarTools = () => openToolsPanel();
+}
+
+async function initialize() {
+    getSettings();
+    installCycleEvents();
+    updateEditorViewportHeight();
+    window.addEventListener('resize', updateEditorViewportHeight, { passive: true });
+    window.visualViewport?.addEventListener('resize', updateEditorViewportHeight, { passive: true });
+    window.visualViewport?.addEventListener('scroll', updateEditorViewportHeight, { passive: true });
+    try {
+        await installEditor();
+        await installAvatarGallery();
+        await installSettingsPanel();
+    } catch (error) {
+        console.error('[Avatar Focus] UI initialization failed:', error);
+    }
+    applyAllSavedPositions();
+    bindLongPress();
+    bindTripleClickReplacement();
+    observeAvatars();
+    installToolsMenuEntry();
+    console.info('[Avatar Focus] Ready. Long-press to adjust; triple-click to open avatar library.');
+}
+
+void initialize();
+return () => {
+    try {
+        document.querySelectorAll('#stafe_editor, #stafe_gallery, #stafe_settings, #stafe_tools, #stafe_replace_input, #stafe_tools_menu, #stafe_chat_refresh').forEach(el => el.remove());
+    } catch {}
+};
+
+                })();
+            };
+            unmountAvatarFocus = () => {
                 if (stopFn) { try { stopFn(); } catch {} stopFn = null; }
             };
         })();
@@ -26229,6 +29303,10 @@ async function it() {
                         <span>图床修复</span>
                         <input type="checkbox" id="lmmw-toggle-img-fix" ${pluginSettings.imgFixEnabled ? 'checked' : ''} />
                     </label>
+                    <label class="lmmw-setting-row">
+                        <span>头像取景</span>
+                        <input type="checkbox" id="lmmw-toggle-avatar-focus" ${pluginSettings.avatarFocusEnabled ? 'checked' : ''} />
+                    </label>
                 </div>
             </div>
         `);
@@ -26299,10 +29377,17 @@ async function it() {
             if (pluginSettings.imgFixEnabled) mountImgFix();
             else unmountImgFix();
         });
+        $panel.on('change.lmmw', '#lmmw-toggle-avatar-focus', (e) => {
+            pluginSettings.avatarFocusEnabled = Boolean(e.target.checked);
+            savePluginSettings();
+            if (pluginSettings.avatarFocusEnabled) mountAvatarFocus();
+            else unmountAvatarFocus();
+        });
 
         $(container).append($panel);
     }
 
+    let mountRetryCount = 0;
     async function mountAll() {
         if (isMounting) return;
         isMounting = true;
@@ -26317,6 +29402,14 @@ async function it() {
             mountPersonaTweaker();
             mountRepoRedaction();
             mountCharManager();
+            mountAvatarFocus();
+
+            const hasSettings = Boolean(document.getElementById('extensions_settings') || document.getElementById('extensions_settings2'));
+            const hasWand = Boolean(document.getElementById('extensionsMenu') || document.getElementById('extensions_menu'));
+            if ((!hasSettings || !hasWand) && mountRetryCount < 25) {
+                mountRetryCount++;
+                setTimeout(() => { void mountAll(); }, 500);
+            }
         } finally {
             isMounting = false;
         }
