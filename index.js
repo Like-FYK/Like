@@ -14574,7 +14574,7 @@ async function it() {
                 if (!pluginSettings.charManagerEnabled) { unmountCharManager(); return; }
                 if (stopFn) return;
                 stopFn = (() => {
-let doc = document;
+    let doc = document;
     let parentWin = window;
 
     try {
@@ -16742,7 +16742,8 @@ let doc = document;
             }
             await scan(true);
 
-            const realChar = 
+            const realChar = (function() {
+
                 const byOldFile = state.characters.filter(c => c.fileName === oldFileName && c.name === newName);
                 if (byOldFile.length === 1) return byOldFile[0];
 
@@ -18107,7 +18108,8 @@ let doc = document;
                     if (h) state.imageHashes[c.fileName] = h;
                     state.hashComputing.delete(c.fileName);
                 });
-            })).then
+            })).then(function() {
+
                 const prevDupCount = state.duplicateGroups.length;
                 findDuplicates();
                 updateStats();
@@ -21577,7 +21579,8 @@ let doc = document;
         cleanup.event(doc, 'keydown', escHandler);
 
         if (state.isPC) {
-            setTimeout                var input = modal.querySelector('#cm-global-search-input');
+            setTimeout(function() {
+                var input = modal.querySelector('#cm-global-search-input');
                 if (input) input.focus();
             }, 150);
         }
@@ -22480,7 +22483,8 @@ let doc = document;
         });
 
         if (doc.fonts && doc.fonts.ready && typeof doc.fonts.ready.then === 'function') {
-            doc.fonts.ready.then                if (!highlightEl) return;
+            doc.fonts.ready.then(function() {
+                if (!highlightEl) return;
                 if (mirrorStyled) syncMirrorStyle();
                 renderHighlights();
             }).catch(function() {});
@@ -22594,7 +22598,8 @@ let doc = document;
             }
         };
 
-        setTimeout            if (state.isPC) {
+        setTimeout(function() {
+            if (state.isPC) {
                 textarea.focus({ preventScroll: true });
                 textarea.setSelectionRange(0, 0);
             }
@@ -24266,162 +24271,20 @@ let doc = document;
         };
     }
 
+    async function getCharHistoryCount(char) {
+        try {
+            const getHistory = parentWin.getChatHistoryBrief || window.getChatHistoryBrief;
+            if (typeof getHistory !== 'function') return 0;
+            const avatarId = char.fileName.replace(/\.[^/.]+$/, "");
+            const history = await getHistory(avatarId, true);
+            return Array.isArray(history) ? history.length : 0;
+        } catch (e) { return 0; }
+    }
 
     function parseISODate(str) {
         if (!str || typeof str !== 'string' || !str.trim()) return null;
         const d = new Date(str.trim() + 'T00:00:00');
         return isNaN(d.getTime()) ? null : d.getTime();
-    }
-
-    function pushRandomHistory(char) {
-        if (!Array.isArray(state.randomHistory)) { state.randomHistory = []; state.randomHistoryIdx = -1; }
-
-        state.randomHistory = state.randomHistory.slice(0, state.randomHistoryIdx + 1);
-        state.randomHistory.push(char.fileName);
-        if (state.randomHistory.length > 100) state.randomHistory.shift();
-        state.randomHistoryIdx = state.randomHistory.length - 1;
-    }
-
-    function navigateRandomHistory(dir) {
-        const hist = Array.isArray(state.randomHistory) ? state.randomHistory : [];
-        if (dir < 0) {
-            let idx = (typeof state.randomHistoryIdx === 'number' ? state.randomHistoryIdx : hist.length - 1) - 1;
-            while (idx >= 0) {
-                const char = state.characters.find(c => c.fileName === hist[idx]);
-                if (char) {
-                    state.randomHistoryIdx = idx;
-                    state.isRandomSession = true;
-                    showDetail(char);
-                    return;
-                }
-                idx--;
-            }
-            notify('没有更早的抽卡记录', 'info');
-        } else {
-            let idx = (typeof state.randomHistoryIdx === 'number' ? state.randomHistoryIdx : -1) + 1;
-            while (idx < hist.length) {
-                const char = state.characters.find(c => c.fileName === hist[idx]);
-                if (char) {
-                    state.randomHistoryIdx = idx;
-                    state.isRandomSession = true;
-                    showDetail(char);
-                    return;
-                }
-                idx++;
-            }
-            executeRandomPick();
-        }
-    }
-
-    async function executeRandomPick() {
-
-        if (!state.isRandomSession) {
-            state.randomHistory = [];
-            state.randomHistoryIdx = -1;
-        }
-        const cfg = state.randomConfig || { scope: 'current', customFav: false, customUntagged: false, customTagIds: [], noChatOnly: false, dateStart: null, dateEnd: null };
-        let pool;
-
-        if (cfg.scope === 'all') {
-            pool = state.characters;
-        } else if (cfg.scope === 'current') {
-            pool = getFilteredList();
-        } else if (cfg.scope === 'custom') {
-            let sets = [];
-            if (cfg.customFav && typeof getFavChars === 'function') sets.push(getFavChars());
-            if (cfg.customUntagged && typeof getUntaggedChars === 'function') sets.push(getUntaggedChars());
-            (cfg.customTagIds || []).forEach(tid => {
-                if (typeof getCharsByTag === 'function') {
-                    const chars = getCharsByTag(tid);
-                    if (chars && chars.length) sets.push(chars);
-                }
-            });
-            if (sets.length === 0) return notify('自定义范围未选择任何条件', 'warning');
-            const seen = new Set();
-            pool = [];
-            sets.forEach(arr => {
-                if (arr) arr.forEach(c => { if (!seen.has(c.fileName)) { seen.add(c.fileName); pool.push(c); } });
-            });
-        } else {
-            pool = state.characters;
-        }
-        if (!pool || pool.length === 0) return notify('当前列表为空', 'warning');
-
-        const dateStart = parseISODate(cfg.dateStart);
-        const dateEnd = parseISODate(cfg.dateEnd);
-        if (dateStart !== null || dateEnd !== null) {
-            pool = pool.filter(c => {
-                if (!c.date_added) return false;
-                const ts = parseInt(c.date_added);
-                if (dateStart !== null && ts < dateStart) return false;
-                if (dateEnd !== null) { const endOfDay = dateEnd + 86400000 - 1; if (ts > endOfDay) return false; }
-                return true;
-            });
-            if (pool.length === 0) return notify('没有符合导入时间范围的角色', 'warning');
-        }
-
-        const dice = doc.getElementById('cmRandomDice');
-        if (dice) {
-            dice.style.transition = 'transform 0.5s';
-            dice.style.transform = 'translateY(-50%) rotate(360deg)';
-            setTimeout(() => dice.style.transform = 'translateY(-50%)', 500);
-        }
-
-        const detailOv = doc.querySelector('.cm-detail-overlay');
-        if (detailOv) {
-            const diceAnim = doc.createElement('div');
-            diceAnim.className = 'cm-dice-anim';
-            diceAnim.innerHTML = '🎲';
-            detailOv.appendChild(diceAnim);
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => diceAnim.classList.add('active'));
-            });
-            setTimeout(() => {
-                if (diceAnim.parentNode) {
-                    diceAnim.classList.remove('active');
-                    setTimeout(() => { if (diceAnim.parentNode) diceAnim.remove(); }, 300);
-                }
-            }, 500);
-        }
-
-        const pickRandom = () => pool[Math.floor(Math.random() * pool.length)];
-
-        if (cfg.noChatOnly) {
-            for (let i = 0; i < 50; i++) {
-                const char = pickRandom();
-                const count = await getCharHistoryCount(char);
-                if (count === 0) {
-                    state.isRandomSession = true;
-                    pushRandomHistory(char);
-                    showDetail(char);
-                    return;
-                }
-            }
-            notify('未找到无聊天记录的角色 (已尝试50次)', 'warning');
-        } else {
-            const char = pickRandom();
-            state.isRandomSession = true;
-            pushRandomHistory(char);
-            showDetail(char);
-        }
-    }
-
-    function buildCustomSummaryHtml(cfg) {
-        const parts = [];
-        if (cfg.customFav) parts.push('<span class="cm-random-sum-item">' + cmIcon('star') + '<span>收藏</span></span>');
-        if (cfg.customUntagged) parts.push('<span class="cm-random-sum-item">' + cmIcon('tag') + '<span>未分类</span></span>');
-        (cfg.customTagIds || []).forEach(tid => {
-            const tag = state.tags.find(t => t.id === tid);
-            if (tag) parts.push('<span class="cm-random-sum-item" style="--dot:' + (tag.color || '#888') + '"><span class="cm-random-sum-dot"></span><span>' + escapeHtml(tag.name) + '</span></span>');
-        });
-        if (parts.length === 0) return '<span class="cm-random-sum-empty">未选择任何条件</span>';
-        return parts.join('');
-    }
-
-
-
-    function saveRandomConfig(cfg) {
-        localStorage.setItem('cm_random_config', JSON.stringify(cfg));
     }
 
     function showSortMenu() {
@@ -24485,36 +24348,38 @@ let doc = document;
         } catch (e) { return []; }
     }
 
-    function saveSearchPresets(presets) {
-        localStorage.setItem('cm_search_presets', JSON.stringify(presets));
-    }
+    async function getCharChatHistory(char) {
+        try {
+            const response = await authFetch('/api/characters/chats', {
+                method: 'POST',
+                body: JSON.stringify({ avatar_url: char.fileName })
+            });
+            if (!response.ok) return [];
+            const data = await response.json();
+            const chats = Object.entries(data).map(([key, value]) => ({
+                ...value,
+                file_name: value.file_name || key
+            }));
 
+            const seen = new Set();
+            const unique = [];
+            for (const chat of chats) {
+                let name = chat.file_name || '';
+                name = name.replace(/\.jsonl$/i, '');
+                if (!seen.has(name)) {
+                    seen.add(name);
+                    unique.push({ ...chat, file_name: name });
+                }
+            }
 
-
-    function getVisibleCharTags(fileName) {
-        const allTags = getCharTags(fileName);
-        if (!state.subTagEnabled) return allTags;
-        if (state.subTagDisplayMode === 'main_only') {
-            return allTags.filter(t => !t.category || t.category === 'main');
+            return unique
+                .filter(chat => (chat.chat_items || 0) > 0)
+                .sort((a, b) => (b.last_mes || 0) - (a.last_mes || 0));
+        } catch (e) {
+            console.warn('[CharManager] getCharChatHistory error:', e);
+            return [];
         }
-        if (state.subTagDisplayMode === 'sub_only') {
-            return allTags.filter(t => t.category === 'sub');
-        }
-        return allTags;
     }
-
-    function setTagCategory(tagId, category) {
-        const tag = state.tags.find(t => t.id === tagId);
-        if (!tag) return false;
-        tag.category = category;
-        saveTags();
-        return true;
-    }
-
-
-
-
-
 
     function toChatFileArg(name) {
         return /\.jsonl$/i.test(name || '') ? name : (name || '') + '.jsonl';
@@ -24598,7 +24463,8 @@ let doc = document;
         sortBtn.style.borderColor = 'var(--cm-border)';
         doc.body.appendChild(menu);
 
-        setTimeout            doc.addEventListener('click', function closeMenu(e) {
+        setTimeout(function() {
+            doc.addEventListener('click', function closeMenu(e) {
                 if (!menu.contains(e.target) && e.target !== sortBtn) {
                     menu.remove();
                     sortBtn.style.opacity = '0.5';
@@ -25055,6 +24921,1152 @@ let doc = document;
         }
     }
 
+    function createModal() {
+        if (doc.getElementById(MODAL_ID)) return;
+        const m = doc.createElement('div');
+        m.id = MODAL_ID;
+        m.className = 'cm-theme-' + state.themeMode + (state.isWindowMode ? ' cm-window-mode' : '') + (!state.isPC && !state.isTablet ? ' cm-mobile' : '') + ' cm-tagstyle-' + state.cardTagStyle;
+        m.style.setProperty('--cm-font-scale', state.fontSizeScale);
+        m.style.setProperty('--cm-sidebar-font-scale', state.sidebarFontScale);
+        m.style.setProperty('--cm-settings-ui-scale', state.settingsUIScale);
+        m.style.setProperty('--cm-detail-ui-scale', state.detailUIScale);
+        m.style.setProperty('--cm-detail-info-font-scale', state.detailInfoFontScale);
+        m.style.setProperty('--cm-detail-body-font-scale', state.detailBodyFontScale);
+        m.style.setProperty('--cm-detail-font-scale', state.detailBodyFontScale);
+        m.style.setProperty('--cm-detail-meta-mobile-cols', state.detailMetaMobileCols);
+        m.style.setProperty('--cm-header-btn-scale', state.headerBtnScale);
+
+        if (state.isPC || state.isTablet) {
+            if (state.winW > 100 || state.winW < 20) state.winW = 80;
+            if (state.winH > 100 || state.winH < 20) state.winH = 80;
+
+            if (!state.isWindowLocked) {
+                const maxW = parentWin.innerWidth || window.innerWidth;
+                const maxH = parentWin.innerHeight || window.innerHeight;
+                if (!state.isWindowLocked) {
+                    if (state.winX < -maxW + 100 || state.winX > maxW - 100) state.winX = 100;
+                    if (state.winY < 0 || state.winY > maxH - 50) state.winY = 50;
+                }
+            }
+        }
+
+        if (state.winState === 0) {
+            const ww = parentWin.innerWidth || window.innerWidth, wh = parentWin.innerHeight || window.innerHeight;
+            const pxW = ww * (state.winW / 100);
+            const pxH = wh * (state.winH / 100);
+            state.winX = Math.max(0, (ww - pxW) / 2);
+            state.winY = Math.max(0, (wh - pxH) / 2);
+            state.winState = 1;
+            localStorage.setItem('cm2_win_state', 1);
+            localStorage.setItem('cm2_win_x', state.winX);
+            localStorage.setItem('cm2_win_y', state.winY);
+        }
+        m.style.setProperty('--cm-win-w', state.winW + '%');
+        m.style.setProperty('--cm-win-h', state.winH + '%');
+        m.style.left = state.winX + 'px';
+        m.style.top = state.winY + 'px';
+
+        let pcBtns = '';
+        if (state.isPC || state.isTablet) {
+            pcBtns = '<button class="cm-header-btn" id="cmLockBtn" title="' + (state.isWindowLocked ? '解锁位置' : '锁定位置') + '">' + (state.isWindowLocked ? cmIcon('lock') : cmIcon('unlock')) + '</button><button class="cm-header-btn" id="cmWinToggleBtn" title="切换窗口">' + cmIcon('window') + '</button>';
+        }
+
+        m.innerHTML = '<div class="cm-dialog">'
+            + '<div class="cm-header">'
+            + '<div class="cm-header-left">'
+            + '<span id="cmSfwToggle" class="cm-brand-btn" title="长按切换 SFW 隐私模式">' + cmIcon('card') + '</span>'
+            + '<div class="cm-brand-meta"><span class="cm-brand-title">角色卡管理</span><span id="cmHeaderStats" class="cm-header-stats">0 张</span></div>'
+            + '</div>'
+            + '<div class="cm-header-actions">'
+            + '<button type="button" class="cm-header-btn" id="cmThemeQuickBtn" title="切换浅色 / 深色"></button>'
+            + pcBtns
+            + '<button type="button" class="cm-header-btn" id="cmScanBtn" title="短按增量刷新 · 长按强制全量刷新"><span class="cm-scan-icon">↻</span></button>'
+            + '<button type="button" class="cm-header-btn cm-settings-btn" id="cmOpenSettings" title="设置">' + cmIcon('settings') + '</button>'
+            + '<button type="button" class="cm-close" title="关闭">×</button>'
+            + '</div></div>'
+            + '<div class="cm-nav-wrap"><div class="cm-nav-bar" id="cmNavBar">'
+            + '<button type="button" class="cm-nav-btn active" data-nav="cards" id="cmNavCards">' + cmIconText('grid', '角色卡') + '</button>'
+            + '<button type="button" class="cm-nav-btn" data-nav="tagManager" id="cmOpenTagManager">' + cmIconText('tag', '标签') + '</button>'
+            + '<button type="button" class="cm-nav-btn" data-nav="worldBook" id="cmOpenWorldBook">' + cmIconText('book', '世界书') + '</button>'
+            + '</div></div>'
+            + '<div class="cm-toolbar"><div class="cm-toolbar-row">'
+            + '<div class="cm-search-wrap">'
+            + '<button type="button" class="cm-search-icon" id="cmRandomDice" title="随机抽取 (长按设置条件)">' + cmIcon('dice') + '</button>'
+            + '<input type="text" class="cm-search-input" id="cmSearchInput" placeholder="搜索角色、作者、标签…">'
+            + '<button type="button" class="cm-search-clear" id="cmSearchClear" title="清空">×</button>'
+            + '<button type="button" class="cm-search-preset-inline" id="cmSearchPresetBtn" title="搜索预设">' + cmIcon('bookmark') + '</button>'
+            + '</div>'
+            + '<div class="cm-tool-actions">'
+            + '<button type="button" class="cm-btn cm-btn-secondary cm-tool-btn" id="cmSortMenuBtn" title="排序方式">⇅</button>'
+            + '<button type="button" class="cm-btn cm-btn-secondary cm-tool-btn" id="cmImportBtn" title="短按文件导入 · 长按链接导入">' + cmIcon('upload') + '</button>'
+            + '<button type="button" class="cm-btn cm-btn-secondary cm-tool-btn" id="cmBtnSelectMode" title="批量多选模式">' + cmIcon('select') + '</button>'
+            + '</div></div></div>'
+            + '<div class="cm-batch" id="cmBatchBar"><div class="cm-batch-group"><span>已选 <strong id="cmSelectedCount">0</strong></span><div class="cm-divider-v"></div>'
+            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmSelectAll">全选</button>'
+            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmInverseSel">反选</button>'
+            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmClearSel">取消</button>'
+            + '</div><div class="cm-batch-group">'
+            + '<button type="button" class="cm-btn cm-btn-primary" id="cmBatchTag">标签</button>'
+            + '<button type="button" class="cm-btn cm-btn-primary" id="cmBatchAuthor" title="批量修改作者">作者</button>'
+            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmBatchFav" title="批量收藏">' + ICONS.star + '</button>'
+            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmBackupSel" title="批量打包导出">' + ICONS.download + '</button>'
+            + '<button type="button" class="cm-btn cm-btn-danger" id="cmDelSel" title="批量删除">' + ICONS.trash + '</button>'
+            + '</div></div>'
+            + '<div class="cm-main"><div class="cm-sidebar" id="cmTagSidebar"></div>'
+            + '<div class="cm-body" id="cmBody">' + renderEmptyState('folder', '还没有角色卡', '点击下方按钮加载角色列表', '<button type="button" class="cm-btn cm-btn-primary" id="cmEmptyScanBtn">' + cmIconText('refresh', '加载角色列表') + '</button>') + '</div>'
+            + '<div class="cm-body" id="cmSettingsBody" style="display:none"></div>'
+            + '<div class="cm-body" id="cmTagManagerBody" style="display:none"></div>'
+            + '<div class="cm-body" id="cmWorldBookBody" style="display:none"></div>'
+            + '</div></div>';
+
+        const themeBtnInit = m.querySelector('#cmThemeQuickBtn');
+        if (themeBtnInit) themeBtnInit.innerHTML = state.isDarkMode ? cmIcon('sun') : cmIcon('moon');
+        const emptyScanBtn = m.querySelector('#cmEmptyScanBtn');
+        if (emptyScanBtn) emptyScanBtn.onclick = function() { scan(); };
+
+        m.querySelector('.cm-close').onclick = closeModal;
+        const themeQuickBtn = m.querySelector('#cmThemeQuickBtn');
+        if (themeQuickBtn) {
+            themeQuickBtn.title = state.isDarkMode ? '切换为浅色模式' : '切换为深色模式';
+            themeQuickBtn.onclick = () => toggleThemeDayNight();
+        }
+
+        const sfwToggle = m.querySelector('#cmSfwToggle');
+        if (sfwToggle) {
+            bindLongPress(sfwToggle, () => {
+                state.isSfwMode = !state.isSfwMode;
+                localStorage.setItem('cm_sfw_mode', state.isSfwMode ? 'true' : 'false');
+                if (state.isSfwMode) {
+                    doc.body.classList.add('cm-sfw-mode');
+                    notify('SFW 模式已开启', 'success');
+                } else {
+                    doc.body.classList.remove('cm-sfw-mode');
+                    notify('SFW 模式已关闭', 'info');
+                }
+            }, null, { preventDefault: true, stopPropagation: true });
+        }
+
+        if (state.isPC || state.isTablet) {
+
+            const winBtn = m.querySelector('#cmWinToggleBtn');
+            if (winBtn) {
+                winBtn.onclick = () => {
+                    state.isWindowMode = !state.isWindowMode;
+                    saveWindowState();
+                    updateWindowStyle();
+                };
+            }
+
+            const lockBtn = m.querySelector('#cmLockBtn');
+            if (lockBtn) {
+                lockBtn.onclick = () => {
+                    state.isWindowLocked = !state.isWindowLocked;
+                    localStorage.setItem('cm2_window_locked', state.isWindowLocked);
+                    lockBtn.innerHTML = state.isWindowLocked ? cmIcon('lock') : cmIcon('unlock');
+                    lockBtn.title = state.isWindowLocked ? '解锁位置' : '锁定位置';
+                    notify(state.isWindowLocked ? '窗口位置已锁定' : '窗口位置已解锁', 'info');
+                };
+            }
+
+            const header = m.querySelector('.cm-header');
+
+            const bindDrag = (target, moveTarget) => {
+                let startX = 0, startY = 0;
+                let initLeft = 0, initTop = 0;
+                let isDragging = false;
+                let hasMoved = false;
+
+                const onMouseDown = (e) => {
+                    if (!state.isWindowMode || state.isWindowLocked) return;
+                    if (e.target.closest('.cm-header-btn') || e.target.closest('.cm-close')) return;
+                    if (e.button !== 0) return;
+
+                    e.preventDefault(); e.stopPropagation();
+                    startDrag(e.clientX, e.clientY);
+                    doc.addEventListener('mousemove', onMouseMove);
+                    doc.addEventListener('mouseup', onMouseUp);
+                };
+
+                const onMouseMove = (e) => {
+                    if (!isDragging) return;
+                    e.preventDefault();
+                    moveDrag(e.clientX, e.clientY);
+                };
+
+                const onMouseUp = (e) => {
+                    if (!isDragging) return;
+                    endDrag(e);
+                    doc.removeEventListener('mousemove', onMouseMove);
+                    doc.removeEventListener('mouseup', onMouseUp);
+                };
+
+                const onTouchStart = (e) => {
+                    if (!state.isWindowMode || state.isWindowLocked) return;
+                    if (e.target.closest('.cm-header-btn') || e.target.closest('.cm-close')) return;
+
+                    if (e.cancelable) e.preventDefault(); e.stopPropagation();
+                    startDrag(e.touches[0].clientX, e.touches[0].clientY);
+                    doc.addEventListener('touchmove', onTouchMove, { passive: false });
+                    doc.addEventListener('touchend', onTouchEnd, { passive: false });
+                    doc.addEventListener('touchcancel', onTouchEnd, { passive: false });
+                };
+
+                const onTouchMove = (e) => {
+                    if (!isDragging) return;
+                    if (e.cancelable) e.preventDefault(); e.stopPropagation();
+                    moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+                };
+
+                const onTouchEnd = (e) => {
+
+                    doc.removeEventListener('touchmove', onTouchMove);
+                    doc.removeEventListener('touchend', onTouchEnd);
+                    doc.removeEventListener('touchcancel', onTouchEnd);
+                    if (!isDragging) return;
+                    endDrag(e);
+                };
+
+                const startDrag = (x, y) => {
+                    const rect = moveTarget.getBoundingClientRect();
+                    initLeft = rect.left; initTop = rect.top;
+
+                    moveTarget.style.right = 'auto'; moveTarget.style.bottom = 'auto';
+                    moveTarget.style.left = initLeft + 'px'; moveTarget.style.top = initTop + 'px';
+                    moveTarget.style.width = state.winW + '%'; moveTarget.style.height = state.winH + '%';
+                    moveTarget.style.transition = 'none';
+
+                    startX = x; startY = y;
+                    isDragging = true; hasMoved = false;
+                };
+
+                const moveDrag = (x, y) => {
+                    const dx = x - startX; const dy = y - startY;
+                    if (!hasMoved && Math.hypot(dx, dy) > 5) {
+                        hasMoved = true;
+                    }
+
+                    if (hasMoved) {
+                        let nl = initLeft + dx; let nt = initTop + dy;
+                        const maxW = parentWin.innerWidth || window.innerWidth;
+                        const maxH = parentWin.innerHeight || window.innerHeight;
+                        const rect = moveTarget.getBoundingClientRect();
+
+                        if (nl < -rect.width + 30) nl = -rect.width + 30;
+                        if (nl > maxW - 30) nl = maxW - 30;
+                        if (nt < 0) nt = 0;
+                        if (nt > maxH - 30) nt = maxH - 30;
+
+                        moveTarget.style.left = nl + 'px'; moveTarget.style.top = nt + 'px';
+                    }
+                };
+
+                const endDrag = (e) => {
+                    isDragging = false;
+                    moveTarget.style.transition = '';
+
+                    if (hasMoved) {
+                        state.winX = parseFloat(moveTarget.style.left);
+                        state.winY = parseFloat(moveTarget.style.top);
+                        saveWindowState();
+                    }
+                };
+
+                target.addEventListener('mousedown', onMouseDown);
+                target.addEventListener('touchstart', onTouchStart, { passive: false });
+            };
+
+            bindDrag(header, m);
+        }
+
+        const scanBtn = m.querySelector('#cmScanBtn');
+        if (scanBtn) {
+            bindLongPress(scanBtn, async () => {
+                if (state.isScanning) return;
+                if (!await showConfirm('确定强制全量刷新？\n这将清空当前缓存并重新拉取所有角色卡。')) return;
+                state.characters = [];
+                invalidateCharacterCaches();
+                await scan();
+            }, () => { scan(); }, { preventDefault: true, stopPropagation: true });
+        }
+
+        const importBtn = m.querySelector('#cmImportBtn');
+        bindLongPress(importBtn, () => showUrlImportModal(), async (e) => {
+            const btn = parentWin.document.getElementById('character_import_button');
+            const input = parentWin.document.getElementById('character_import_file');
+
+            if (btn && input) {
+                input.setAttribute('multiple', 'multiple');
+                if (parentWin.getCharacters) await parentWin.getCharacters();
+                const oldLen = getSTCharacters().length;
+
+                const handleChange = () => {
+                    monitorImportProgress(oldLen);
+                };
+
+                input.addEventListener('change', handleChange, { once: true });
+                btn.click();
+            } else {
+                notify('未找到导入功能', 'error');
+            }
+        });
+
+        const cmBody = m.querySelector('#cmBody');
+        let dragCounter = 0;
+
+        m.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dragCounter++;
+            m.classList.add('cm-drag-over');
+        });
+
+        m.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dragCounter--;
+            if (dragCounter === 0) {
+                m.classList.remove('cm-drag-over');
+            }
+        });
+
+        m.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+        });
+
+        m.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            m.classList.remove('cm-drag-over');
+            dragCounter = 0;
+
+            if (!e.dataTransfer.types.includes('Files')) return;
+
+            const files = Array.from(e.dataTransfer.files);
+            if (!files.length) return;
+
+            const validFiles = files.filter(f =>
+                f.type === 'image/png' ||
+                f.type === 'application/json' ||
+                f.type === 'application/x-zip-compressed' ||
+                f.name.endsWith('.png') ||
+                f.name.endsWith('.json') ||
+                f.name.endsWith('.zip')
+            );
+
+            if (validFiles.length === 0) {
+                notify('仅支持 PNG / JSON / ZIP 文件', 'warning');
+                return;
+            }
+
+            const input = parentWin.document.getElementById('character_import_file');
+            if (input) {
+                if (parentWin.getCharacters) await parentWin.getCharacters();
+                const startCount = getSTCharacters().length;
+
+                const dt = new DataTransfer();
+                validFiles.forEach(file => dt.items.add(file));
+                input.files = dt.files;
+
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+
+                notify(`正在处理 ${validFiles.length} 个文件...`, 'info');
+
+                monitorImportProgress(startCount);
+            } else {
+                notify('未找到导入接口，无法拖拽导入', 'error');
+            }
+        });
+
+        m.addEventListener('paste', async (e) => {
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+            const text = (e.clipboardData || window.clipboardData).getData('text');
+            if (!text) return;
+
+            const urls = text.match(/https?:\/\/(?:(?!https?:\/\/)[^\s"'])+/g);
+            if (urls && urls.length > 0) {
+                e.preventDefault();
+                if (await showConfirm(`检测到 ${urls.length} 个链接，是否尝试导入？`)) {
+                    importFromUrls(urls);
+                }
+            }
+        });
+
+        const sidebar = m.querySelector('#cmTagSidebar');
+        let lastHoverTag = null;
+
+        let startW = 0;
+        let startX = 0;
+        let rafId = null;
+
+        const mainContent = sidebar.nextElementSibling || sidebar.parentElement.querySelector('.cm-main');
+
+        const bindSidebarResize = (container) => {
+            let startX = 0;
+            let startW = 0;
+            let isResizing = false;
+
+            let pressTimer = null;
+
+            const onMove = (e) => {
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                if (!isResizing) {
+                    if (Math.abs(clientX - startX) > 10) {
+                        clearTimeout(pressTimer);
+                    }
+                    return;
+                }
+                e.preventDefault();
+
+                const nw = Math.max(40, Math.min(500, startW + (clientX - startX)));
+                state.sidebarWidth = nw;
+                container.style.width = nw + 'px';
+
+                const fs = Math.max(12, Math.min(20, 13 + (nw - 150) / 40));
+                container.style.setProperty('--sb-fs', fs.toFixed(1) + 'px');
+
+                if (nw < 75) {
+                    if (!container.classList.contains('sys-compact')) container.classList.add('sys-compact');
+                } else {
+                    container.classList.remove('sys-compact');
+                    const checkEl = container.querySelector('.cm-tag-item[data-tag="untagged"] .cm-tag-name') ||
+                                    container.querySelector('.cm-tag-item[data-tag="all"] .cm-tag-name');
+                    if (checkEl && checkEl.scrollWidth > checkEl.clientWidth) {
+                        container.classList.add('sys-compact');
+                    }
+                }
+            };
+
+            const onUp = () => {
+                clearTimeout(pressTimer);
+
+                doc.removeEventListener('mousemove', onMove);
+                doc.removeEventListener('mouseup', onUp);
+                doc.removeEventListener('touchmove', onMove);
+                doc.removeEventListener('touchend', onUp);
+                doc.removeEventListener('touchcancel', onUp);
+                if (!isResizing) return;
+                isResizing = false;
+
+                container.classList.remove('resizing');
+                doc.getElementById('cmBody').classList.remove('resizing');
+
+                if (mainContent) {
+                    mainContent.classList.remove('layout-locked');
+                    mainContent.style.minHeight = '';
+                }
+
+                localStorage.setItem('cm_sidebar_width', state.sidebarWidth);
+            };
+
+            const start = (e) => {
+                if (!e.target.classList.contains('cm-sidebar-resize-handle')) return;
+                if (e.type === 'mousedown' && e.button !== 0) return;
+
+                e.preventDefault();
+                e.stopPropagation();
+
+                startX = e.touches ? e.touches[0].clientX : e.clientX;
+                startW = container.offsetWidth;
+
+                const beginDrag = () => {
+                    isResizing = true;
+
+                    container.classList.add('resizing');
+                    doc.getElementById('cmBody').classList.add('resizing');
+
+                    if (mainContent) {
+                        mainContent.classList.add('layout-locked');
+                        mainContent.style.minHeight = mainContent.offsetHeight + 'px';
+                    }
+                };
+
+                if (e.type === 'touchstart') {
+                    pressTimer = setTimeout(beginDrag, 200);
+                } else {
+                    beginDrag();
+                }
+
+                doc.addEventListener('mousemove', onMove);
+                doc.addEventListener('mouseup', onUp);
+                doc.addEventListener('touchmove', onMove, { passive: false });
+                doc.addEventListener('touchend', onUp);
+                doc.addEventListener('touchcancel', onUp);
+            };
+
+            container.addEventListener('mousedown', start);
+            container.addEventListener('touchstart', start, { passive: false });
+        };
+
+        bindSidebarResize(sidebar);
+
+        const selectModeBtn = m.querySelector('#cmBtnSelectMode');
+        if (selectModeBtn) {
+            selectModeBtn.onclick = function() {
+                if (state.isBatchSelectMode || state.selectedCards.size > 0) {
+                    state.isBatchSelectMode = false;
+                    state.selectedCards.clear();
+                } else {
+                    state.isBatchSelectMode = true;
+                }
+                updateBatchBar();
+            };
+        }
+
+        const isPanelView = (view) => view === 'settings' || view === 'tagManager' || view === 'worldBook';
+        const clearPanelButtons = () => {
+            ['cmOpenSettings', 'cmOpenTagManager', 'cmOpenWorldBook'].forEach(id => {
+                const btn = m.querySelector('#' + id);
+                if (btn) btn.classList.remove('active');
+            });
+        };
+        const restoreLastListView = () => {
+            if (state.lastView && !isPanelView(state.lastView)) {
+                state.currentView = state.lastView;
+                state.currentTag = state.lastTag;
+            } else {
+                state.currentView = 'all';
+                state.currentTag = null;
+                if (state.activeTags) state.activeTags.clear();
+            }
+            clearPanelButtons();
+        };
+        const openPanelView = (viewName, button) => {
+            const body = doc.getElementById('cmBody');
+            state.skipSaveScroll = true;
+            if (state.currentView === viewName) {
+                restoreLastListView();
+            } else {
+                if (body && !isPanelView(state.currentView)) {
+                    state.scrollHistory[state.currentView] = body.scrollTop;
+                    state.lastView = state.currentView;
+                    state.lastTag = state.currentTag;
+                }
+                state.scrollHistory[viewName] = 0;
+                state.currentView = viewName;
+                clearPanelButtons();
+                if (button) button.classList.add('active');
+            }
+            renderView();
+            renderTagSidebar();
+        };
+        window._cmReturnToListView = () => {
+            state.skipSaveScroll = true;
+            restoreLastListView();
+            renderView();
+            renderTagSidebar();
+        };
+
+        const navCardsBtn = m.querySelector('#cmNavCards');
+        if (navCardsBtn) {
+            navCardsBtn.onclick = function() {
+                if (isPanelView(state.currentView)) {
+                    restoreLastListView();
+                    renderView();
+                    renderTagSidebar();
+                } else {
+                    const b = doc.getElementById('cmBody');
+                    if (b) b.scrollTop = 0;
+                }
+            };
+        }
+
+        m.querySelector('#cmOpenSettings').onclick = function() {
+            openPanelView('settings', this);
+        };
+
+        m.querySelector('#cmOpenTagManager').onclick = function() {
+            openPanelView('tagManager', this);
+        };
+
+        m.querySelector('#cmOpenWorldBook').onclick = function() {
+            openPanelView('worldBook', this);
+        };
+
+        m.querySelector('#cmSortMenuBtn').onclick = showSortMenu;
+
+        const presetBtn = m.querySelector('#cmSearchPresetBtn');
+        if (presetBtn) presetBtn.onclick = function() { showSearchPresetMenu(this); };
+
+        const diceBtn = m.querySelector('#cmRandomDice');
+        if (diceBtn) {
+            bindLongPress(diceBtn, () => showRandomModeMenu(diceBtn), () => executeRandomPick());
+        }
+
+        const searchInput = m.querySelector('#cmSearchInput');
+        const searchClear = m.querySelector('#cmSearchClear');
+        let searchTimeout;
+
+        const toggleClearBtn = () => {
+            searchClear.style.display = searchInput.value.length > 0 ? 'block' : 'none';
+        };
+
+        searchInput.oninput = function() {
+            toggleClearBtn();
+            clearTimeout(searchTimeout);
+            searchTimeout = setTimeout(() => {
+                state.searchQuery = this.value.trim();
+                renderView();
+                renderTagSidebar();
+            }, 300);
+        };
+
+        searchClear.onclick = function() {
+            searchInput.value = '';
+            toggleClearBtn();
+            state.searchQuery = '';
+            renderView();
+            renderTagSidebar();
+            searchInput.focus();
+        };
+
+        function updateSelectionUI() {
+            const body = doc.getElementById('cmBody');
+            if (!body) return;
+            const items = body.querySelectorAll('.cm-card, .cm-list-item');
+            items.forEach(el => {
+                const fn = el.dataset.file;
+                if (fn) {
+                    if (state.selectedCards.has(fn)) el.classList.add('cm-sel');
+                    else el.classList.remove('cm-sel');
+                }
+            });
+        }
+
+        m.querySelector('#cmSelectAll').onclick = function() {
+            const currentList = getFilteredList();
+            currentList.forEach(c => state.selectedCards.add(c.fileName));
+            updateSelectionUI();
+            updateBatchBar();
+        };
+
+        m.querySelector('#cmInverseSel').onclick = function() {
+            const currentList = getFilteredList();
+            currentList.forEach(c => {
+                if (state.selectedCards.has(c.fileName)) state.selectedCards.delete(c.fileName);
+                else state.selectedCards.add(c.fileName);
+            });
+            updateSelectionUI();
+            updateBatchBar();
+        };
+
+        m.querySelector('#cmClearSel').onclick = function() {
+            state.isBatchSelectMode = false;
+            state.selectedCards.clear();
+            updateSelectionUI();
+            updateBatchBar();
+        };
+
+        m.querySelector('#cmBatchTag').onclick = showBatchTagDialog;
+
+        const batchAuthorBtn = m.querySelector('#cmBatchAuthor');
+        if (batchAuthorBtn) batchAuthorBtn.onclick = showBatchAuthorDialog;
+
+        m.querySelector('#cmBatchFav').onclick = async function() {
+            if (!state.selectedCards.size) return;
+            const files = Array.from(state.selectedCards);
+            const selectedChars = files.map(fn => state.characters.find(c => c.fileName === fn)).filter(Boolean);
+            const allFaved = selectedChars.length > 0 && selectedChars.every(c => !!c.fav);
+            const doFav = !allFaved;
+            const actionLabel = doFav ? '收藏' : '取消收藏';
+            if (!await showConfirm(`确定批量${actionLabel}已选中的 ${files.length} 张角色卡？`)) return;
+            await runWithConcurrency(files, 4, async (fn) => {
+                const c = state.characters.find(x => x.fileName === fn);
+                if (c && !!c.fav !== doFav) {
+                    await toggleFavorite(fn, !doFav);
+                }
+            });
+            state.isBatchSelectMode = false;
+            state.selectedCards.clear();
+            updateBatchBar();
+            renderView();
+            renderTagSidebar();
+            notify(`已完成批量${actionLabel}`, 'success');
+        };
+
+        m.querySelector('#cmDelSel').onclick = async function() {
+            if (!state.selectedCards.size) return;
+
+            const avatarList = Array.from(state.selectedCards).filter(Boolean);
+            const selectedSet = new Set(avatarList);
+            const selectedChars = avatarList
+                .map(fn => state.characters.find(c => c.fileName === fn))
+                .filter(Boolean);
+
+            if (!avatarList.length || !selectedChars.length) return;
+
+            const verifyWorldBooks = async (deletableWorldInfos) => {
+                const verifiedWorldBooks = new Set();
+                if (deletableWorldInfos.length > 0) {
+                    await runWithConcurrency(deletableWorldInfos, 4, async (wi) => {
+                        try {
+                            await getWorldBookCached(wi);
+                            verifiedWorldBooks.add(wi);
+                        } catch(e) {
+                            console.warn('[CharManager] 批量删除前校验：世界书不存在或无法访问', wi, e);
+                        }
+                    });
+                }
+                return deletableWorldInfos.filter(wi => verifiedWorldBooks.has(wi));
+            };
+
+            const candidateWorldInfos = [];
+            for (const wi of new Set(selectedChars.map(c => c.character_book).filter(Boolean))) {
+                const isSharedWithRemaining = state.characters.some(c => !selectedSet.has(c.fileName) && c.character_book === wi);
+                if (!isSharedWithRemaining) {
+                    candidateWorldInfos.push(wi);
+                }
+            }
+
+            const confirmRes = await showDeleteConfirm(selectedChars[0], {
+                bulk: true,
+                total: avatarList.length,
+                worldInfoCount: candidateWorldInfos.length,
+                worldInfoNames: candidateWorldInfos,
+            });
+            if (!confirmRes || !confirmRes.confirm) return;
+
+            const { delChats, delWi } = confirmRes;
+
+            try {
+                const toastrApi = parentWin.toastr || window.toastr;
+                const showLoaderFn = parentWin.showLoader || window.showLoader;
+                const hideLoaderFn = parentWin.hideLoader || window.hideLoader;
+                let toast = null;
+
+                if (typeof showLoaderFn === 'function') showLoaderFn();
+                if (toastrApi && typeof toastrApi.info === 'function') {
+                    toast = toastrApi.info('正在批量删除角色，请稍候...', '处理中');
+                }
+
+                let deletedCount = 0;
+                const deletedAvatars = [];
+                let deletedWorldInfoCount = 0;
+
+                const verifiedWorldBooksPromise = (delWi && candidateWorldInfos.length > 0)
+                    ? verifyWorldBooks(candidateWorldInfos)
+                    : null;
+
+                await closeChatIfDeletingCurrent(selectedSet);
+                try {
+                    await runWithConcurrency(avatarList, 4, async (avatarUrl) => {
+                        try {
+                            const res = await authFetch('/api/characters/delete', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    avatar_url: avatarUrl,
+                                    delete_chats: !!delChats
+                                })
+                            });
+                            if (res.ok) {
+                                deletedCount++;
+                                deletedAvatars.push(avatarUrl);
+                            } else {
+                                console.warn('[CharManager] Failed to delete ' + avatarUrl);
+                            }
+                        } catch (err) {
+                            console.error('[CharManager] Error deleting ' + avatarUrl, err);
+                        }
+                    });
+                } finally {
+                    if (toastrApi && toast && typeof toastrApi.clear === 'function') toastrApi.clear(toast);
+                    if (typeof hideLoaderFn === 'function') await hideLoaderFn();
+                }
+
+                if (deletedCount === 0 && avatarList.length > 0) {
+                    throw new Error('全部删除失败');
+                }
+
+                if (verifiedWorldBooksPromise) {
+                    try {
+                        const deletableWorldInfos = await verifiedWorldBooksPromise;
+                        await runWithConcurrency(deletableWorldInfos, 4, async (wi) => {
+                            try {
+                                await authFetch('/api/worldinfo/delete', {
+                                    method: 'POST',
+                                    body: JSON.stringify({ name: wi })
+                                });
+                                invalidateWorldBookCache(wi);
+                                deletedWorldInfoCount++;
+                            } catch (e) {
+                                console.error('[CharManager] 删除世界书失败', e);
+                            }
+                        });
+                    } catch (e) {
+                        console.warn('[CharManager] 世界书清理异常', e);
+                    }
+                }
+
+                if (deletedWorldInfoCount > 0) {
+                    try {
+                        if (parentWin.SillyTavern && parentWin.SillyTavern.getContext) {
+                            const context = parentWin.SillyTavern.getContext();
+                            if (typeof context.updateWorldInfoList === 'function') {
+                                await context.updateWorldInfoList();
+                            }
+                        }
+                    } catch (e) { }
+
+                    notify('已清理 ' + deletedWorldInfoCount + ' 个关联世界书', 'info');
+                }
+
+                const deletedSet = new Set(deletedAvatars);
+                state.characters = state.characters.filter(c => !deletedSet.has(c.fileName));
+                invalidateCharacterCaches();
+
+                cleanupDeletedCharTraces(deletedAvatars);
+
+                if (parentWin.characters && Array.isArray(parentWin.characters)) {
+                    parentWin.characters = parentWin.characters.filter(c => !deletedSet.has(c.avatar));
+                }
+
+                if (state.currentDetailChar && deletedSet.has(state.currentDetailChar.fileName)) {
+                    const detailOverlay = doc.querySelector('.cm-detail-overlay');
+                    if (detailOverlay) {
+                        detailOverlay.remove();
+                    }
+                    state.currentDetailChar = null;
+                }
+
+                state.isBatchSelectMode = false;
+                state.selectedCards.clear();
+                findDuplicates();
+                updateStats();
+                updateBatchBar();
+                renderTagSidebar();
+                renderView();
+                notify('已删除 ' + deletedCount + ' 个角色', 'success');
+                if (deletedCount < avatarList.length) {
+                    notify((avatarList.length - deletedCount) + ' 个角色删除失败', 'warning');
+                }
+                saveCache();
+
+                setTimeout(() => {
+                    try {
+                        const p = parentWin.SillyTavern && parentWin.SillyTavern.getContext
+                            ? parentWin.SillyTavern.getContext().getCharacters()
+                            : (typeof parentWin.getCharacters === 'function' ? parentWin.getCharacters() : null);
+                        if (p && typeof p.catch === 'function') p.catch(() => {});
+                    } catch (e) { }
+                }, 0);
+            } catch (e) {
+                console.error('[CharManager] Batch delete error', e);
+                notify('批量删除失败: ' + e.message, 'error');
+            }
+        };
+
+        let zipLibPromise = null;
+
+        function getJSZip() {
+            if (window.JSZip) return Promise.resolve(window.JSZip);
+            if (parentWin.JSZip) return Promise.resolve(parentWin.JSZip);
+            if (!zipLibPromise) {
+                zipLibPromise = import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm')
+                    .then(function(mod) {
+                        if (!window.JSZip) window.JSZip = mod.default;
+                        return mod.default;
+                    })
+                    .catch(function(e) { zipLibPromise = null; throw e; });
+            }
+            return zipLibPromise;
+        }
+
+        m.querySelector('#cmBackupSel').onclick = async function() {
+            const files = Array.from(state.selectedCards);
+            if (!files.length) return;
+
+            const btn = this;
+            const originalText = btn.innerHTML;
+            btn.disabled = true;
+
+            try {
+                let JSZip = window.JSZip || parentWin.JSZip;
+                if (!JSZip) {
+                    notify('正在加载压缩库...', 'info');
+                    JSZip = await getJSZip();
+                }
+                const zip = new JSZip();
+                const folder = zip.folder("characters");
+
+                let processed = 0;
+                let failed = 0;
+
+                const BATCH = 20;
+                const MAX_RETRY = 2;
+                const queue = files.slice();
+                let sliceStart = 0;
+                while (sliceStart < queue.length) {
+                    const slice = queue.slice(sliceStart, sliceStart + BATCH);
+                    sliceStart += BATCH;
+                    const fresh = await runWithConcurrency(slice, BATCH, async (fn) => {
+                        for (let attempt = 1; attempt <= MAX_RETRY; attempt++) {
+                            try {
+                                const r = await authFetch('/characters/' + encodeURIComponent(fn));
+                                if (r.ok) {
+                                    const blob = await r.blob();
+                                    if (blob.size > 0) {
+                                        folder.file(fn, blob);
+                                        return { ok: true };
+                                    }
+                                }
+                            } catch (err) {   }
+                            if (attempt < MAX_RETRY) await new Promise(res => setTimeout(res, 400 * attempt));
+                        }
+                        return { ok: false, fn: fn };
+                    });
+                    processed += fresh.length;
+                    btn.innerHTML = cmIconText('box', processed + '/' + files.length);
+                    const failedNames = fresh.filter(x => !x.ok).map(x => x.fn);
+                    if (failedNames.length && sliceStart < queue.length) {
+                        queue.push.apply(queue, failedNames);
+                    } else {
+                        failed += failedNames.length;
+                    }
+                    await new Promise(res => setTimeout(res, 0));
+                }
+
+                if (failed === files.length) throw new Error('所有角色卡获取失败，请检查网络后重试');
+
+                btn.innerHTML = cmIconText('box', '0%');
+                await new Promise(r => setTimeout(r, 50));
+
+                const content = await zip.generateAsync({
+                    type: "blob",
+                    compression: "STORE"
+                }, (meta) => {
+                    btn.innerHTML = cmIconText('box', meta.percent.toFixed(0) + '%');
+                });
+
+                const zipName = `characters_export_${new Date().toISOString().slice(0,10)}.zip`;
+                const url = URL.createObjectURL(content);
+
+                const a = doc.createElement('a');
+                a.href = url;
+                a.download = zipName;
+                doc.body.appendChild(a);
+                a.click();
+
+                setTimeout(() => {
+                    a.remove();
+                    window.URL.revokeObjectURL(url);
+                }, 60000);
+
+                if (failed > 0) notify(`ZIP 已生成（${failed} 张卡获取失败），正在唤起下载...`, 'warn');
+                else notify('ZIP 已生成，正在唤起下载...', 'success');
+            } catch(e) {
+                console.error(e);
+                notify('打包失败: ' + e.message, 'error');
+            } finally {
+                btn.innerHTML = originalText;
+                btn.disabled = false;
+                state.isBatchSelectMode = false;
+                state.selectedCards.clear();
+                updateBatchBar();
+                renderView();
+            }
+        };
+
+        doc.body.appendChild(m);
+        if (state.isPC || state.isTablet) updateWindowStyle();
+    }
+
+    function updateLayoutMode() {
+        const m = doc.getElementById(MODAL_ID);
+        if (!m) return;
+        const main = m.querySelector('.cm-main');
+        const sidebar = doc.getElementById('cmTagSidebar');
+
+        if (!main || !sidebar) return;
+
+        const prevM = main.style.transition;
+        const prevS = sidebar.style.transition;
+        main.style.transition = 'none';
+        sidebar.style.transition = 'none';
+
+        if (state.tagBarMode === 'top') {
+            main.classList.add('cm-layout-top');
+            sidebar.classList.remove('closed');
+            sidebar.style.width = '';
+            main.classList.remove('sidebar-closed');
+        } else {
+            main.classList.remove('cm-layout-top');
+            sidebar.classList.remove('closed');
+            sidebar.style.width = state.sidebarWidth + 'px';
+            main.classList.remove('sidebar-closed');
+        }
+
+        requestAnimationFrame(() => {
+            main.style.transition = prevM;
+            sidebar.style.transition = prevS;
+        });
+        renderTagSidebar();
+    }
+
+    let lastOpenTriggerAt = 0;
+    function openModal() {
+        const now = Date.now();
+        if (now - lastOpenTriggerAt < 180) return;
+        lastOpenTriggerAt = now;
+        try {
+            createModal();
+            const modal = doc.getElementById(MODAL_ID);
+            if (!modal) return;
+            modal.style.display = 'block';
+            applyTheme();
+            const extMenu = doc.getElementById('extensionsMenu') || doc.getElementById('extensions_menu');
+            if (extMenu && extMenu.style.display !== 'none' && extMenu.offsetParent !== null) {
+                try { extMenu.style.display = 'none'; } catch (e) {}
+            }
+
+            const view = parentWin && typeof parentWin.requestAnimationFrame === 'function' ? parentWin : window;
+            view.requestAnimationFrame(() => {
+                try {
+                    loadTags();
+                    if (!state._layoutInitialized) {
+                        state._layoutInitialized = true;
+                        updateLayoutMode();
+                    } else {
+                        renderTagSidebar();
+                    }
+                    syncTopNavAndToolbar();
+                    state.skipSaveScroll = true;
+                    if (state.characters.length > 0) {
+                        findDuplicates();
+                        updateStats();
+                        renderView();
+                        if (state.dedupMethod !== 'name') {
+                            computeAllHashes();
+                        }
+                    } else if (!state.isScanning) {
+                        scan(false);
+                    }
+                } catch (err) {
+                    console.error('[CharManager] openModal render error:', err);
+                }
+            });
+        } catch (err) {
+            console.error('[CharManager] openModal error:', err);
+        }
+    }
+
+    function closeModal() {
+        const m = doc.getElementById(MODAL_ID);
+        if (m) {
+            const body = doc.getElementById('cmBody');
+            if (body && state.currentView !== 'settings' && state.currentView !== 'tagManager' && state.currentView !== 'worldBook') {
+                if (state.rememberScroll) {
+                    state.scrollHistory[state.currentView] = body.scrollTop;
+                } else {
+                    state.scrollHistory[state.currentView] = 0;
+                }
+            }
+            m.style.display = 'none';
+        }
+    }
+
+    function createButton() {
+        const menu = doc.getElementById('extensionsMenu') || doc.getElementById('extensions_menu');
+        if (!menu) {
+            setTimeout(createButton, 600);
+            return;
+        }
+        let btn = doc.getElementById(BUTTON_ID);
+        if (!btn) {
+            btn = doc.createElement('div');
+            btn.id = BUTTON_ID;
+            btn.className = 'list-group-item flex-container flexGap5 interactable';
+            btn.innerHTML = '<span>📇</span><span>角色卡管理</span>';
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openModal();
+            });
+            menu.prepend(btn);
+        } else if (!menu.contains(btn)) {
+            menu.prepend(btn);
+        }
+        const menuTrigger = doc.getElementById('extensionsMenuButton');
+        if (menuTrigger && !menuTrigger._cmEnsured) {
+            menuTrigger._cmEnsured = true;
+            menuTrigger.addEventListener('click', () => setTimeout(createButton, 60));
+        }
+    }
+
+    function getCurrentPlayingChar() {
+        try {
+            const ctx = getSTContext();
+            const stChars = getSTCharacters();
+            const currentId = ctx ? ctx.characterId : (parentWin.this_chid !== undefined ? parentWin.this_chid : -1);
+            if (!Array.isArray(stChars) || currentId === undefined || currentId === -1 || !stChars[currentId]) return null;
+
+            const stChar = stChars[currentId];
+            const fileName = stChar.avatar || stChar.file_name || stChar.fileName;
+            if (!fileName) return null;
+
+            const cached = state.characters.find(c => c.fileName === fileName);
+            if (cached) return cached;
+
+            return {
+                fileName,
+                name: stChar.name || fileName.replace(/\.[^/.]+$/, ''),
+                avatarUrl: '/characters/' + encodeURIComponent(fileName),
+                fav: !!stChar.fav,
+                date_added: stChar.date_added || 0,
+                create_date: stChar.create_date || 0,
+                date_last_chat: stChar.date_last_chat || stChar.last_chat || 0,
+                character_book: stChar.character_book || (stChar.data && stChar.data.character_book),
+                character_version: stChar.character_version || (stChar.data && stChar.data.character_version)
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function openCurrentChatManager() {
+        const char = getCurrentPlayingChar();
+        if (!char) {
+            notify('未找到当前游玩角色', 'warning');
+            return;
+        }
+        showChatHistoryModal(char);
+    }
+
+    function openCurrentCharDetail() {
+        const char = getCurrentPlayingChar();
+        if (!char) {
+            notify('未找到当前游玩角色', 'warning');
+            return;
+        }
+        loadTags();
+        showDetail(char);
+    }
+
+    function openCurrentSearchReplace() {
+        const char = getCurrentPlayingChar();
+        if (!char) {
+            notify('未找到当前游玩角色', 'warning');
+            return;
+        }
+        openSearchReplaceModal(char);
+    }
+
+    function bindExternalButtons() {
+        const wrap = typeof errorCatched === 'function' ? errorCatched : (fn) => fn;
+        if (typeof eventOnButton === 'function') {
+            try { eventOnButton('角色卡管理-Like二改', wrap(openModal)); } catch (e) {}
+        }
+        if (typeof eventOn === 'function' && typeof getButtonEvent === 'function') {
+            eventOn(getButtonEvent('角色卡管理-Like二改'), wrap(openModal));
+            eventOn(getButtonEvent('📜'), wrap(openCurrentChatManager));
+            eventOn(getButtonEvent('🪪'), wrap(openCurrentCharDetail));
+            eventOn(getButtonEvent('🔍'), wrap(openCurrentSearchReplace));
+            eventOn(getButtonEvent('📇'), wrap(openModal));
+        }
+    }
+
     async function init() {
         try { if (typeof parentWin.__cmPluginCleanup === 'function') parentWin.__cmPluginCleanup(); } catch (e) { }
         const __cmListeners = [];
@@ -25119,142 +26131,6 @@ let doc = document;
             if (charMeta) state.charMeta = charMeta;
         } catch (e) { console.error(e); }
 
-        let startDist = 0;
-        let isPinching = false;
-
-        const getDist = (touches) => {
-            const dx = touches[0].clientX - touches[1].clientX;
-            const dy = touches[0].clientY - touches[1].clientY;
-            return Math.hypot(dx, dy);
-        };
-
-        const handleStart = (e) => {
-            if (state.gestureType === 'none') return;
-            if (e.touches.length === 2) {
-                isPinching = true;
-                startDist = getDist(e.touches);
-            }
-        };
-
-        const handleEnd = (e) => {
-            if (!isPinching) return;
-            if (e.touches.length < 2) isPinching = false;
-        };
-
-        const handleMove = (e) => {
-            if (!isPinching || state.gestureType === 'none' || e.touches.length !== 2) return;
-
-            const currentDist = getDist(e.touches);
-            const diff = currentDist - startDist;
-            const threshold = 100;
-
-            let action = null;
-            if (state.gestureType === 'pinch_in' && diff < -threshold) {
-                action = 'toggle';
-            } else if (state.gestureType === 'pinch_out' && diff > threshold) {
-                action = 'toggle';
-            } else if (state.gestureType === 'out_open_in_close') {
-                if (diff > threshold) action = 'open';
-                else if (diff < -threshold) action = 'close';
-            } else if (state.gestureType === 'in_open_out_close') {
-                if (diff < -threshold) action = 'open';
-                else if (diff > threshold) action = 'close';
-            }
-
-            if (action) {
-                isPinching = false;
-
-                const wbPanelEl = parentWin.document.querySelector('#enhanced-lorebook-panel');
-                if (wbPanelEl) {
-                    const wbStyle = parentWin.getComputedStyle ? parentWin.getComputedStyle(wbPanelEl) : null;
-                    const wbVisible = wbStyle ? (wbStyle.display !== 'none' && wbStyle.visibility !== 'hidden') : (wbPanelEl.style.display !== 'none');
-                    if (wbVisible) {
-                        const wbCloseFn = (typeof parentWin.closeEnhancedLorebookPanel === 'function')
-                            ? parentWin.closeEnhancedLorebookPanel
-                            : (typeof window.closeEnhancedLorebookPanel === 'function' ? window.closeEnhancedLorebookPanel : null);
-                        if (wbCloseFn) wbCloseFn();
-                        else {
-                            const wbCloseBtn = wbPanelEl.querySelector('.close-button');
-                            if (wbCloseBtn) wbCloseBtn.click();
-                            else wbPanelEl.style.display = 'none';
-                        }
-                        return;
-                    }
-                }
-
-                const imgViewer = doc.querySelector('.cm-image-viewer');
-                if (imgViewer) {
-                    imgViewer.click();
-                    return;
-                }
-
-                const fieldEditOv = doc.querySelector('.cm-field-edit-overlay');
-                if (fieldEditOv) {
-                    if (typeof fieldEditOv._cmClose === 'function') fieldEditOv._cmClose();
-                    else fieldEditOv.remove();
-                    return;
-                }
-
-                const srOv = doc.querySelector('.cm-search-replace-overlay');
-                if (srOv) {
-                    if (typeof srOv._cmCleanup === 'function') srOv._cmCleanup();
-                    srOv.remove();
-                    return;
-                }
-
-                const textOv = doc.querySelector('.cm-text-modal-overlay');
-                if (textOv) {
-                    textOv.remove();
-                    return;
-                }
-
-                const chatOv = doc.querySelector('.cm-modal-overlay');
-                if (chatOv) {
-                    const closeBtn = chatOv.querySelector('.cm-close-btn');
-                    if (closeBtn) closeBtn.click();
-                    else chatOv.remove();
-                    return;
-                }
-
-                const detailOv = doc.querySelector('.cm-detail-overlay');
-                if (detailOv) {
-                    const closeBtn = detailOv.querySelector('.cm-detail-close');
-                    if (closeBtn) closeBtn.click();
-                    else detailOv.remove();
-                    return;
-                }
-
-                const m = doc.getElementById(MODAL_ID);
-                const isOpen = m && m.style.display === 'block';
-                const isPanelOpen = isOpen && (state.currentView === 'settings' || state.currentView === 'tagManager' || state.currentView === 'worldBook');
-                if ((action === 'toggle' || action === 'close') && isPanelOpen) {
-                    if (typeof window._cmReturnToListView === 'function') window._cmReturnToListView();
-                    return;
-                }
-
-                if (action === 'toggle') {
-                    if (isOpen) closeModal();
-                    else openModal();
-                } else if (action === 'open' && !isOpen) {
-                    openModal();
-                } else if (action === 'close' && isOpen) {
-                    closeModal();
-                }
-            }
-        };
-
-        const parentBody = parentWin.document && parentWin.document.body;
-        const localBody = doc.body;
-        if (parentBody) {
-            __cmOn(parentBody, 'touchstart', handleStart, {passive: true});
-            __cmOn(parentBody, 'touchmove', handleMove, {passive: true});
-            __cmOn(parentBody, 'touchend', handleEnd, {passive: true});
-        }
-        if (localBody && localBody !== parentBody) {
-            __cmOn(localBody, 'touchstart', handleStart, {passive: true});
-            __cmOn(localBody, 'touchmove', handleMove, {passive: true});
-            __cmOn(localBody, 'touchend', handleEnd, {passive: true});
-        }
         if (state.autoOpen) setTimeout(openModal, 800);
 
         if (state.autoRefresh) {
@@ -25283,127 +26159,6 @@ let doc = document;
             setTimeout(() => tryAutoScan(), 2000);
         }
 
-        if (state.isPC) {
-            let rTimer = null;
-            const handleRDown = (e) => {
-                if ((e.key === 'r' || e.key === 'R') && !rTimer && !e.repeat) {
-                    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-                    rTimer = setTimeout(() => {
-                        state.isWindowMode = false;
-                        state.winX = 0;
-                        state.winY = 0;
-                        state.winW = 100;
-                        state.winH = 100;
-                        state.isWindowLocked = false;
-                        localStorage.setItem('cm2_window_locked', 'false');
-                        const lockBtn = doc.getElementById('cmLockBtn');
-                        if (lockBtn) {
-                            lockBtn.innerHTML = cmIcon('unlock');
-                            lockBtn.title = '锁定位置';
-                        }
-                        saveWindowState();
-                        updateWindowStyle();
-                        notify('窗口已重置', 'success');
-                    }, 5000);
-                }
-            };
-            const handleRUp = (e) => {
-                if (e.key === 'r' || e.key === 'R') {
-                    if (rTimer) { clearTimeout(rTimer); rTimer = null; }
-                }
-            };
-            __cmOn(window, 'keydown', handleRDown);
-            __cmOn(window, 'keyup', handleRUp);
-            if (parentWin !== window) {
-                __cmOn(parentWin, 'keydown', handleRDown);
-                __cmOn(parentWin, 'keyup', handleRUp);
-            }
-        }
-
-        const shortcutListener = (e) => {
-            if (!state.openShortcut) return;
-            const parts = [];
-            if (e.ctrlKey) parts.push('Ctrl');
-            if (e.shiftKey) parts.push('Shift');
-            if (e.altKey) parts.push('Alt');
-            if (e.metaKey) parts.push('Meta');
-            const key = e.key.toUpperCase();
-            if (!['CONTROL','SHIFT','ALT','META'].includes(key)) parts.push(key);
-            const sc = parts.join('+');
-            if (sc === state.openShortcut) {
-                e.preventDefault();
-
-                const imgViewer = doc.querySelector('.cm-image-viewer');
-                if (imgViewer) {
-                    imgViewer.click();
-                    return;
-                }
-
-                const fieldEditOv = doc.querySelector('.cm-field-edit-overlay');
-                if (fieldEditOv) {
-                    if (typeof fieldEditOv._cmClose === 'function') fieldEditOv._cmClose();
-                    else fieldEditOv.remove();
-                    return;
-                }
-
-                const srOv = doc.querySelector('.cm-search-replace-overlay');
-                if (srOv) {
-                    if (typeof srOv._cmCleanup === 'function') srOv._cmCleanup();
-                    srOv.remove();
-                    return;
-                }
-
-                const textOv = doc.querySelector('.cm-text-modal-overlay');
-                if (textOv) {
-                    if (typeof closeTextModalOverlay === 'function') closeTextModalOverlay(textOv);
-                    else textOv.remove();
-                    return;
-                }
-
-                const chatOv = doc.querySelector('.cm-modal-overlay');
-                if (chatOv) {
-                    const closeBtn = chatOv.querySelector('.cm-close-btn');
-                    if (closeBtn) closeBtn.click();
-                    else chatOv.remove();
-                    return;
-                }
-
-                const detailOv = doc.querySelector('.cm-detail-overlay');
-                if (detailOv) {
-                    const closeBtn = detailOv.querySelector('.cm-detail-close');
-                    if (closeBtn) closeBtn.click();
-                    else detailOv.remove();
-                    return;
-                }
-
-                const m = doc.getElementById(MODAL_ID);
-                if (m && m.style.display === 'block') closeModal();
-                else openModal();
-            }
-        };
-        __cmOn(window, 'keydown', shortcutListener);
-        if (parentWin !== window) __cmOn(parentWin, 'keydown', shortcutListener);
-
-        const randomShortcutListener = (e) => {
-            if (!state.randomShortcut) return;
-            const parts = [];
-            if (e.ctrlKey) parts.push('Ctrl');
-            if (e.shiftKey) parts.push('Shift');
-            if (e.altKey) parts.push('Alt');
-            if (e.metaKey) parts.push('Meta');
-            const key = e.key.toUpperCase();
-            if (!['CONTROL','SHIFT','ALT','META'].includes(key)) parts.push(key);
-            const sc = parts.join('+');
-            if (sc === state.randomShortcut) {
-                e.preventDefault();
-                const m = doc.getElementById(MODAL_ID);
-                if (!m || m.style.display !== 'block') return;
-                if (typeof executeRandomPick === 'function') executeRandomPick();
-            }
-        };
-        __cmOn(window, 'keydown', randomShortcutListener);
-        if (parentWin !== window) __cmOn(parentWin, 'keydown', randomShortcutListener);
-
         parentWin.__cmPluginCleanup = function() {
             __cmListeners.forEach(function(entry) {
                 try { entry[0].removeEventListener(entry[1], entry[2], entry[3]); } catch (e) { }
@@ -25425,7 +26180,6 @@ let doc = document;
     return () => {
         try { if (typeof parentWin.__cmPluginCleanup === 'function') parentWin.__cmPluginCleanup(); } catch {}
     };
-
                 })();
             };
             unmountCharManager = () => {
