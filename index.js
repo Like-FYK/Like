@@ -2396,70 +2396,17 @@
         const hi = rootEl.querySelector('.ltm-css-highlight');
         const ta = rootEl.querySelector('.ltm-css-textarea');
         if (!hi || !ta) return;
-
-        if (cssHlPumpId) {
-            cancelAnimationFrame(cssHlPumpId);
-            cssHlPumpId = 0;
+        if (cssHlPumpId) { cancelAnimationFrame(cssHlPumpId); cssHlPumpId = 0; }
+        const raw = String(text ?? '');
+        if (raw.length > 120000) {
+            hi.textContent = raw + '
+';
+            hi.scrollTop = ta.scrollTop;
+            return;
         }
-
-        const lines = String(text ?? '').split('\n');
-        const totalChunks = Math.max(1, Math.ceil(lines.length / CSS_CHUNK_LINES));
-        const chunksText = new Array(totalChunks);
-        const rendered = new Uint8Array(totalChunks);
-
-        const frag = document.createDocumentFragment();
-        for (let c = 0; c < totalChunks; c++) {
-            const startLine = c * CSS_CHUNK_LINES;
-            const endLine = Math.min(lines.length, startLine + CSS_CHUNK_LINES);
-            const sliceStr = lines.slice(startLine, endLine).join('\n') + (endLine < lines.length ? '\n' : '\n');
-            chunksText[c] = sliceStr;
-
-            const div = document.createElement('div');
-            div.className = 'ltm-hl-chunk';
-            div.dataset.ci = String(c);
-            frag.appendChild(div);
-        }
-
-        hi.replaceChildren(frag);
-        const chunkEls = Array.from(hi.children);
-
-        const paintChunk = (idx) => {
-            if (idx < 0 || idx >= totalChunks || rendered[idx]) return;
-            rendered[idx] = 1;
-            chunkEls[idx].innerHTML = tokenizeCssChunk(chunksText[idx]);
-        };
-
-        hi._ltmPaintChunk = paintChunk;
-        hi._ltmChunkEls = chunkEls;
-
-        // 优先渲染当前可见区域附近的块（秒开无卡顿）
-        const approxLine = Math.floor((ta.scrollTop || 0) / 18.6);
-        const curChunk = Math.min(totalChunks - 1, Math.max(0, Math.floor(approxLine / CSS_CHUNK_LINES)));
-        for (let c = Math.max(0, curChunk - 1); c <= Math.min(totalChunks - 1, curChunk + 2); c++) {
-            paintChunk(c);
-        }
+        hi.innerHTML = tokenizeCssChunk(raw) + '
+';
         hi.scrollTop = ta.scrollTop;
-
-        // 超大 CSS（>200 块）仅渲染视口附近块，避免长时间 RAF 占用主线程造成卡顿
-        if (totalChunks > 4 && totalChunks <= 180) {
-            let cursor = 0;
-            const pump = () => {
-                cssHlPumpId = 0;
-                if (!hi.isConnected || !rootEl.classList.contains('ltm-open')) return;
-                let doneInFrame = 0;
-                while (cursor < totalChunks && doneInFrame < 2) {
-                    if (!rendered[cursor]) {
-                        paintChunk(cursor);
-                        doneInFrame++;
-                    }
-                    cursor++;
-                }
-                if (cursor < totalChunks) {
-                    cssHlPumpId = requestAnimationFrame(pump);
-                }
-            };
-            cssHlPumpId = requestAnimationFrame(pump);
-        }
     }
 
     function syncCssEditorFromNative(forceText) {
@@ -2845,2668 +2792,3709 @@
         updateCssHeaderMeta(getCurrentCssText());
     }
 
-    // ==================== 独立全局模块：一键换图（主题 / 正则 / 脚本分区融合版） ====================
+    // ==================== 重塑模块：一键换图（主题 v10 + 正则 v5.5 统一中心） ====================
     let lmmwImgSwapScheduleSync = null;
     let unmountImgSwap = () => {};
     let mountImgSwap = () => {};
 
     (() => {
-        const SWAP_TAG = 'data-lmmw-swap-ui';
-        const MENU_ITEM_ID = 'lmmw-wand-img-swap-btn';
-        const THEME_STYLE_ID = 'lmmw-swap-theme-style';
-        const GLOBAL_STYLE_ID = 'lmmw-swap-global-style';
-        const DB_NAME = 'LMMW_UniversalImgSwap_DB';
-        const DB_VER = 1;
-        const STORES = ['maps', 'presets', 'blobs', 'bmeta', 'thumbs', 'regex_sources'];
-        const PACK_MAGIC = 'LMMWPACK';
+        const HUB_ID = 'lmmw-imgswap-hub';
+        const HUB_ATTR = 'data-lmmw-hub';
+        const MENU_BTN_ID = 'lmmw-wand-imgswap-hub-btn';
 
-        const PALETTES = [
-            { id: 'rose', name: '玫瑰', l: ['#f1eaed', '#fbf9fa', '#2b282a', '#4a4a4f'], d: ['#242123', '#2d2a2c', '#f1eaed', '#efe3e7'] },
-            { id: 'mist', name: '雾蓝', l: ['#e9eef3', '#f7f9fb', '#232b33', '#3f5a75'], d: ['#1b2128', '#242c35', '#e6edf3', '#9cc0e4'] },
-            { id: 'matcha', name: '抹茶', l: ['#ebf0e8', '#f8faf6', '#252b24', '#4f6b4a'], d: ['#1c211b', '#252b24', '#e8efe5', '#a9cf9f'] },
-            { id: 'latte', name: '奶茶', l: ['#f1e9e0', '#fbf7f2', '#2e2620', '#8a5a3c'], d: ['#241e19', '#2e2721', '#f1e8de', '#e0b48f'] },
-            { id: 'lavender', name: '薰衣草', l: ['#ece8f3', '#faf8fd', '#292433', '#6a55a3'], d: ['#1f1c28', '#292535', '#ebe6f5', '#b9a6ee'] },
-            { id: 'teal', name: '青瓷', l: ['#e6f0ef', '#f6fafa', '#1f2b2b', '#2f7a78'], d: ['#182120', '#212c2b', '#e2efee', '#7fd3cf'] },
-            { id: 'sunset', name: '落日', l: ['#f6ebe4', '#fffaf6', '#33241d', '#d4623a'], d: ['#221916', '#2d221e', '#f5e8e1', '#ff9a73'] },
-            { id: 'graphite', name: '石墨', l: ['#ebebeb', '#fafafa', '#1f1f1f', '#1f1f1f'], d: ['#141414', '#1e1e1e', '#ececec', '#ffffff'] },
-        ];
-        const PICK_LABELS = ['背景', '卡片', '文字', '强调'];
-        const OPT_MODES = [
-            { id: 'smart', name: '智能高保真（推荐）' },
-            { id: 'compact', name: '极致省空间' },
-            { id: 'original', name: '无损原图' },
-        ];
-        const OPT_PARAMS = { smart: [1600, 0.88], compact: [1200, 0.78], original: [4096, 0.97] };
-        const NO_RESIZE_RE = /^image\/(gif|svg\+xml)$/;
-        const LAZY_PH = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+        let stopThemeSwap = null;
+        let stopRegexSwap = null;
+        let menuObserver = null;
+        let menuRetry = null;
+        let hubModal = null;
 
-        const isBlobLike = (x) => /^\[object (Blob|File)\]$/.test(Object.prototype.toString.call(x));
-        const fmtBytes = (b) => (b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : (b || 0) + ' B');
-        const hexLum = (h) => {
-            const n = parseInt(h.slice(1), 16);
-            return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+        const openThemeSwap = () => {
+            const b = document.getElementById('st-bgm-ext-btn-v9') || document.querySelector('[data-bgm-ui] #st-bgm-ext-btn-v9');
+            if (b) { b.click(); return true; }
+            return false;
         };
-        const svgIcon = (d, s = 18) =>
-            `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-
-        const ICONS = {
-            moon: svgIcon('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>', 20),
-            sun: svgIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', 20),
-            x: svgIcon('<path d="M6 6l12 12M18 6L6 18"/>', 20),
-            search: svgIcon('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>', 16),
-            crop: svgIcon('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>', 15),
-            img: svgIcon('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/>', 15),
-            reset: svgIcon('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>', 15),
-            link: svgIcon('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>', 15),
-            up: svgIcon('<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>', 16),
-            down: svgIcon('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>', 16),
-            user: svgIcon('<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>', 15),
-            code: svgIcon('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>', 19),
-            refresh: svgIcon('<path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/>', 18),
-            trash: svgIcon('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>', 15),
-            edit: svgIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>', 15),
-            copy: svgIcon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 15),
+        const openRegexSwap = () => {
+            const b = document.getElementById('ris-btn-v4') || document.querySelector('[data-ris-ui] #ris-btn-v4');
+            if (b) { b.click(); return true; }
+            return false;
         };
 
-        const withTimeout = (promise, ms, fallbackVal) =>
-            Promise.race([
-                promise.catch(() => fallbackVal),
-                new Promise((resolve) => setTimeout(() => resolve(fallbackVal), ms)),
-            ]);
-
-        // ---- 图像压缩与缩略图管线 ----
-        const createCanvas = (w, h) => {
-            const c = document.createElement('canvas');
-            c.width = w;
-            c.height = h;
-            return c;
-        };
-        const releaseCanvas = (c) => {
-            try { c.width = c.height = 0; } catch {}
-        };
-        const canvasToBlob = (cvs, type, q) => new Promise((r) => {
-            try { cvs.toBlob((b) => r(b), type, q); } catch { r(null); }
-        });
-
-        let webpSupported = null;
-        async function checkWebpSupport() {
-            if (webpSupported !== null) return webpSupported;
-            const c = createCanvas(2, 2);
-            const b = await canvasToBlob(c, 'image/webp', 0.8);
-            releaseCanvas(c);
-            webpSupported = Boolean(b && b.type === 'image/webp');
-            return webpSupported;
-        }
-
-        async function encodeCanvasBlob(cvs, mode, lossless = false) {
-            const q = (OPT_PARAMS[mode] || OPT_PARAMS.smart)[1];
-            if (await checkWebpSupport()) {
-                const b = await canvasToBlob(cvs, 'image/webp', q);
-                if (b && b.type === 'image/webp') return { blob: b, fmt: 'WEBP' };
-            }
-            if (lossless) {
-                const p = await canvasToBlob(cvs, 'image/png');
-                if (p) return { blob: p, fmt: 'PNG' };
-            }
-            const j = await canvasToBlob(cvs, 'image/jpeg', q);
-            if (j) return { blob: j, fmt: 'JPEG' };
-            const p = await canvasToBlob(cvs, 'image/png');
-            return { blob: p, fmt: 'PNG' };
-        }
-
-        function measureBlobImage(blob) {
-            return new Promise((res, rej) => {
-                const u = URL.createObjectURL(blob);
-                const im = new Image();
-                const done = () => { im.onload = im.onerror = null; im.src = ''; URL.revokeObjectURL(u); };
-                im.onload = () => { const r = { w: im.naturalWidth, h: im.naturalHeight }; done(); r.w && r.h ? res(r) : rej(new Error('size')); };
-                im.onerror = () => { done(); rej(new Error('decode')); };
-                im.src = u;
-            });
-        }
-
-        async function decodeImageSource(blob, w, h) {
-            const wrap = (src, rw, rh, close) => ({ src, w: rw, h: rh, close: close || (() => {}) });
-            if (typeof createImageBitmap === 'function') {
-                try {
-                    const b = await createImageBitmap(blob, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high', imageOrientation: 'from-image' });
-                    if (b.width === w && b.height === h) return wrap(b, w, h, () => { try { b.close(); } catch {} });
-                    try { b.close(); } catch {}
-                } catch {}
-                try {
-                    const b = await createImageBitmap(blob);
-                    const c = createCanvas(w, h);
-                    const ctx2d = c.getContext('2d');
-                    ctx2d.imageSmoothingQuality = 'high';
-                    ctx2d.drawImage(b, 0, 0, w, h);
-                    try { b.close(); } catch {}
-                    return wrap(c, w, h, () => releaseCanvas(c));
-                } catch {}
-            }
-            const u = URL.createObjectURL(blob);
-            try {
-                const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; });
-                const c = createCanvas(w, h);
-                const ctx2d = c.getContext('2d');
-                ctx2d.imageSmoothingQuality = 'high';
-                ctx2d.drawImage(im, 0, 0, w, h);
-                im.src = '';
-                return wrap(c, w, h, () => releaseCanvas(c));
-            } finally {
-                URL.revokeObjectURL(u);
-            }
-        }
-
-        async function buildThumbnailBlob(src, sw, sh) {
-            const k = Math.min(1, 200 / Math.max(sw, sh));
-            const w = Math.max(1, Math.round(sw * k));
-            const h = Math.max(1, Math.round(sh * k));
-            const c = createCanvas(w, h);
-            const ctx2d = c.getContext('2d');
-            ctx2d.imageSmoothingQuality = 'high';
-            ctx2d.drawImage(src, 0, 0, w, h);
-            const b = await canvasToBlob(c, (await checkWebpSupport()) ? 'image/webp' : 'image/jpeg', 0.72);
-            releaseCanvas(c);
-            return b;
-        }
-
-        async function thumbnailFromBlob(blob) {
-            try {
-                const s = await measureBlobImage(blob);
-                const k = Math.min(1, 200 / Math.max(s.w, s.h));
-                const bmp = await decodeImageSource(blob, Math.max(1, Math.round(s.w * k)), Math.max(1, Math.round(s.h * k)));
-                try { return await buildThumbnailBlob(bmp.src, bmp.w, bmp.h); } finally { bmp.close(); }
-            } catch {
-                return null;
-            }
-        }
-
-        async function processUploadBlob(file, mode) {
-            const orig = file.size || 0;
-            const ext = (file.type.split('/')[1] || 'raw').replace('svg+xml', 'svg').toUpperCase();
-            const keepAsIs = async (w, h, thumb) => ({
-                blob: file,
-                meta: { fmt: ext, w: w || 0, h: h || 0, origSize: orig, finalSize: orig },
-                thumb: thumb === undefined ? await thumbnailFromBlob(file) : thumb,
-            });
-            if (mode === 'original' || NO_RESIZE_RE.test(file.type)) return keepAsIs();
-            try {
-                const s = await measureBlobImage(file);
-                const k = Math.min(1, (OPT_PARAMS[mode] || OPT_PARAMS.smart)[0] / Math.max(s.w, s.h));
-                const bmp = await decodeImageSource(file, Math.max(1, Math.round(s.w * k)), Math.max(1, Math.round(s.h * k)));
-                const w = bmp.w;
-                const h = bmp.h;
-                const c = createCanvas(w, h);
-                c.getContext('2d').drawImage(bmp.src, 0, 0, w, h);
-                bmp.close();
-                const thumb = await buildThumbnailBlob(c, w, h);
-                const { blob, fmt } = await encodeCanvasBlob(c, mode, /png|gif|webp/.test(file.type));
-                releaseCanvas(c);
-                if (!blob || (k === 1 && blob.size >= orig)) return keepAsIs(w, h, thumb);
-                return { blob, meta: { fmt, w, h, origSize: orig, finalSize: blob.size }, thumb };
-            } catch {
-                return keepAsIs();
-            }
-        }
-
-        const hashBytes53 = (u8, seed = 0) => {
-            let h1 = 0xdeadbeef ^ seed;
-            let h2 = 0x41c6ce57 ^ seed;
-            for (let i = 0; i < u8.length; i++) {
-                const ch = u8[i];
-                h1 = Math.imul(h1 ^ ch, 2654435761);
-                h2 = Math.imul(h2 ^ ch, 1597334677);
-            }
-            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-            h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-            return 4294967296 * (2097151 & h2) + (h1 >>> 0);
-        };
-
-        async function computeBlobKey(blob) {
-            if (blob.size > 16 * 1048576) return 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-            const u8 = new Uint8Array(await blob.arrayBuffer());
-            return blob.size.toString(36) + '-' + hashBytes53(u8).toString(36) + hashBytes53(u8, 7).toString(36);
-        }
-
-        // ---- IndexedDB 存储（带快速超时兜底，绝不阻塞 UI） ----
-        let clearingDb = false;
-        const swapDb = {
-            _db: null,
-            _promise: null,
-            _queue: Promise.resolve(),
-            _open() {
-                return new Promise((res, rej) => {
-                    const timer = setTimeout(() => rej(new Error('DB_TIMEOUT')), 3000);
-                    let req;
-                    try {
-                        req = indexedDB.open(DB_NAME, DB_VER);
-                    } catch (err) {
-                        clearTimeout(timer);
-                        return rej(err);
-                    }
-                    req.onupgradeneeded = () => {
-                        const db = req.result;
-                        for (const s of STORES) {
-                            if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
-                        }
-                    };
-                    req.onsuccess = () => {
-                        clearTimeout(timer);
-                        const db = req.result;
-                        db.onversionchange = () => { db.close(); this._db = null; this._promise = null; };
-                        res(db);
-                    };
-                    req.onerror = () => { clearTimeout(timer); rej(req.error || new Error('DB_ERR')); };
-                    req.onblocked = () => { clearTimeout(timer); rej(new Error('DB_BLOCKED')); };
-                });
-            },
-            ready() {
-                if (clearingDb) return Promise.reject(new Error('Clearing'));
-                if (!this._promise) {
-                    this._promise = this._open().then((db) => { this._db = db; return db; }).catch((e) => { this._promise = null; throw e; });
-                }
-                return this._promise;
-            },
-            _tx(db, names, mode, fn) {
-                return new Promise((res, rej) => {
-                    let out;
-                    let tx;
-                    try { tx = db.transaction(names, mode); } catch (e) { return rej(e); }
-                    tx.oncomplete = () => res(out && typeof out === 'object' && 'result' in out ? out.result : out);
-                    tx.onerror = () => rej(tx.error || new Error('TX_ERR'));
-                    tx.onabort = () => rej(tx.error || new Error('TX_ABORT'));
-                    try { out = fn(tx); } catch (e) { try { tx.abort(); } catch {} rej(e); }
-                });
-            },
-            async run(names, mode, fn) {
-                return this._tx(await this.ready(), names, mode, fn);
-            },
-            mutate(fn) {
-                const p = this._queue.then(fn);
-                this._queue = p.catch(() => {});
-                return p;
-            },
-            async _storeBlob(db, blob, meta, thumb) {
-                const id = await computeBlobKey(blob);
-                const exists = await this._tx(db, 'bmeta', 'readonly', (t) => t.objectStore('bmeta').count(id));
-                if (!exists) {
-                    await this._tx(db, ['blobs', 'bmeta', 'thumbs'], 'readwrite', (t) => {
-                        t.objectStore('blobs').put(blob, id);
-                        t.objectStore('bmeta').put({
-                            size: blob.size,
-                            type: blob.type || '',
-                            fmt: meta?.fmt || '',
-                            w: meta?.w || 0,
-                            h: meta?.h || 0,
-                            orig: meta?.origSize || blob.size,
-                            t: Date.now(),
-                        }, id);
-                        if (thumb) t.objectStore('thumbs').put(thumb, id);
-                    });
-                } else if (thumb) {
-                    await this._tx(db, 'thumbs', 'readwrite', (t) => {
-                        t.objectStore('thumbs').count(id).onsuccess = (e) => {
-                            if (!e.target.result) t.objectStore('thumbs').put(thumb, id);
-                        };
-                    });
-                }
-                return id;
-            },
-            putBlob(blob, meta, thumb) {
-                return this.mutate(async () => this._storeBlob(await this.ready(), blob, meta, thumb));
-            },
-            getBlob(id) {
-                return this.run('blobs', 'readonly', (t) => t.objectStore('blobs').get(id));
-            },
-            getThumb(id) {
-                return this.run('thumbs', 'readonly', (t) => t.objectStore('thumbs').get(id));
-            },
-            setThumb(id, b) {
-                return this.mutate(async () => {
-                    const db = await this.ready();
-                    if (await this._tx(db, 'bmeta', 'readonly', (t) => t.objectStore('bmeta').count(id))) {
-                        await this._tx(db, 'thumbs', 'readwrite', (t) => t.objectStore('thumbs').put(b, id));
-                    }
-                });
-            },
-            async getMetas(ids) {
-                const uniq = [...new Set(ids)];
-                if (!uniq.length) return new Map();
-                const rs = await this.run('bmeta', 'readonly', (t) => uniq.map((id) => t.objectStore('bmeta').get(id)));
-                return new Map(uniq.map((id, i) => [id, rs[i].result]).filter(([, m]) => m));
-            },
-            async getMap(key) {
-                const r = await this.run('maps', 'readonly', (t) => t.objectStore('maps').get(key));
-                return r?.items || {};
-            },
-            setMap(key, items) {
-                return this.mutate(async () => {
-                    const db = await this.ready();
-                    await this._tx(db, 'maps', 'readwrite', (t) => t.objectStore('maps').put({ items }, key));
-                    await this._gc(db);
-                    return items;
-                });
-            },
-            editMap(key, fn) {
-                return this.mutate(async () => {
-                    const db = await this.ready();
-                    const r = await this._tx(db, 'maps', 'readonly', (t) => t.objectStore('maps').get(key));
-                    const items = r?.items || {};
-                    await fn(items);
-                    await this._tx(db, 'maps', 'readwrite', (t) => t.objectStore('maps').put({ items }, key));
-                    await this._gc(db);
-                    return items;
-                });
-            },
-            commitImage(key, url, blob, meta, thumb) {
-                return this.mutate(async () => {
-                    const db = await this.ready();
-                    const id = await this._storeBlob(db, blob, meta, thumb);
-                    const r = await this._tx(db, 'maps', 'readonly', (t) => t.objectStore('maps').get(key));
-                    const items = r?.items || {};
-                    items[url] = { k: 'blob', id };
-                    await this._tx(db, 'maps', 'readwrite', (t) => t.objectStore('maps').put({ items }, key));
-                    await this._gc(db);
-                    return id;
-                });
-            },
-            async getPresets(key) {
-                return (await this.run('presets', 'readonly', (t) => t.objectStore('presets').get(key))) || [];
-            },
-            setPresets(key, list) {
-                return this.mutate(async () => {
-                    const db = await this.ready();
-                    await this._tx(db, 'presets', 'readwrite', (t) => t.objectStore('presets').put(list, key));
-                    await this._gc(db);
-                });
-            },
-            async getRegexSources() {
-                return (await this.run('regex_sources', 'readonly', (t) => t.objectStore('regex_sources').get('sources'))) || [];
-            },
-            saveRegexSources(arr) {
-                return this.mutate(async () => {
-                    const db = await this.ready();
-                    await this._tx(db, 'regex_sources', 'readwrite', (t) => t.objectStore('regex_sources').put(arr, 'sources'));
-                });
-            },
-            async _gc(db) {
-                const rs = await this._tx(db, ['maps', 'presets', 'bmeta'], 'readonly', (t) => [
-                    t.objectStore('maps').getAll(),
-                    t.objectStore('bmeta').getAllKeys(),
-                    t.objectStore('presets').getAll(),
-                ]);
-                const used = new Set();
-                const scan = (items) => {
-                    for (const e of Object.values(items || {})) {
-                        if (e?.k === 'blob') used.add(e.id);
-                    }
-                };
-                (rs[0].result || []).forEach((m) => scan(m?.items));
-                (rs[2].result || []).forEach((list) => (list || []).forEach((p) => scan(p.items)));
-                const dead = (rs[1].result || []).filter((k) => !used.has(k));
-                if (!dead.length) return 0;
-                await this._tx(db, ['blobs', 'bmeta', 'thumbs'], 'readwrite', (t) => {
-                    dead.forEach((id) => {
-                        t.objectStore('blobs').delete(id);
-                        t.objectStore('bmeta').delete(id);
-                        t.objectStore('thumbs').delete(id);
-                    });
-                });
-                return dead.length;
-            },
-            async stats() {
-                const db = await this.ready();
-                const rs = await this._tx(db, ['maps', 'presets', 'bmeta'], 'readonly', (t) => [
-                    t.objectStore('maps').getAllKeys(),
-                    t.objectStore('maps').getAll(),
-                    t.objectStore('bmeta').getAllKeys(),
-                    t.objectStore('bmeta').getAll(),
-                    t.objectStore('presets').getAllKeys(),
-                    t.objectStore('presets').getAll(),
-                ]);
-                const R = (i) => rs[i]?.result || [];
-                return {
-                    maps: new Map(R(0).map((k, i) => [k, R(1)[i]?.items || {}])),
-                    metas: new Map(R(2).map((k, i) => [k, R(3)[i]])),
-                    presets: new Map(R(4).map((k, i) => [k, R(5)[i] || []])),
-                };
-            },
-            async clearAll() {
-                clearingDb = true;
-                try { if (this._db) { this._db.close(); this._db = null; } this._promise = null; } catch {}
-                return new Promise((res) => {
-                    const req = indexedDB.deleteDatabase(DB_NAME);
-                    req.onsuccess = req.onerror = req.onblocked = () => { clearingDb = false; res(); };
-                });
-            },
-        };
-
-        const activeBlobUrls = new Map();
-        async function resolveBlobUrl(id) {
-            if (activeBlobUrls.has(id)) return activeBlobUrls.get(id);
-            const b = await withTimeout(swapDb.getBlob(id), 1000, null);
-            if (!isBlobLike(b) || !b.size) return '';
-            const u = URL.createObjectURL(b);
-            activeBlobUrls.set(id, u);
-            return u;
-        }
-        function pruneBlobUrls(keepSet) {
-            for (const [id, u] of activeBlobUrls) {
-                if (!keepSet.has(id)) {
-                    try { URL.revokeObjectURL(u); } catch {}
-                    activeBlobUrls.delete(id);
-                }
-            }
-        }
-
-        const thumbBlobUrls = new Map();
-        async function resolveThumbUrl(id) {
-            if (thumbBlobUrls.has(id)) return thumbBlobUrls.get(id);
-            let tb = await withTimeout(swapDb.getThumb(id), 1000, null);
-            if (!isBlobLike(tb)) {
-                const full = await withTimeout(swapDb.getBlob(id), 1000, null);
-                tb = full ? await thumbnailFromBlob(full) : null;
-                if (tb) swapDb.setThumb(id, tb).catch(() => {});
-                else if (full) return resolveBlobUrl(id);
-            }
-            if (!tb) return '';
-            const u = URL.createObjectURL(tb);
-            thumbBlobUrls.set(id, u);
-            return u;
-        }
-        function clearThumbUrls() {
-            thumbBlobUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch {} });
-            thumbBlobUrls.clear();
-        }
-
-        // ---- 实时头像解析 (user / char) ----
-        const isPlaceholderSrc = (s) => !s || s === LAZY_PH || s === 'none';
-        let avatarScopeSig = '';
-        const avatarCache = new Map();
-
-        function normalizeUserAvatar(src, isFile = false) {
-            if (isPlaceholderSrc(src)) return '';
-            try {
-                if (isFile && !/^(?:[a-z][a-z0-9+.-]*:|\/|\.\/|\.\.\/|User Avatars\/)/i.test(src)) {
-                    return new URL('User Avatars/' + encodeURIComponent(src), document.baseURI).href;
-                }
-                const u = new URL(src, document.baseURI);
-                if (/\/thumbnail\/?$/.test(u.pathname) && u.searchParams.get('type') === 'persona') {
-                    const f = u.searchParams.get('file');
-                    if (f) return new URL('User Avatars/' + encodeURIComponent(f), new URL('./', u)).href;
-                }
-                return u.href;
-            } catch {
-                return '';
-            }
-        }
-
-        function detectLiveAvatar(role) {
-            const ctx = getStContext();
-            const pickFromSel = (sel) => {
-                for (const im of Array.from(document.querySelectorAll(sel)).reverse()) {
-                    const s = [im.getAttribute('src'), im.currentSrc].find((x) => !isPlaceholderSrc(x));
-                    if (s && !s.includes('data:image/svg+xml')) {
-                        return role === 'user' ? normalizeUserAvatar(s) : new URL(s, document.baseURI).href;
-                    }
-                }
-                return '';
-            };
-
-            if (role === 'user') {
-                const sel = pickFromSel('#user_avatar_block .avatar.selected img, #user_avatar_block .avatar-container.selected img, #user_avatar_block .selected .avatar img');
-                if (sel) return sel;
-                const av = ctx?.user_avatar || ctx?.userAvatar || window.user_avatar;
-                if (typeof av === 'string' && !isPlaceholderSrc(av)) {
-                    const norm = normalizeUserAvatar(av, true);
-                    if (norm) return norm;
-                }
-                const msg = pickFromSel('#chat .mes[is_user="true"] .avatar img');
-                if (msg) return msg;
-            } else {
-                const ch = ctx?.characters?.[ctx.characterId];
-                if (ch?.avatar && ch.avatar !== 'none') {
-                    return new URL('characters/' + encodeURIComponent(ch.avatar), document.baseURI).href;
-                }
-                const msg = pickFromSel('#chat .mes[is_user="false"]:not([is_system="true"]) .avatar img');
-                if (msg) return msg;
-                const pv = pickFromSel('#avatar_load_preview img, img#avatar_load_preview');
-                if (pv) return pv;
-            }
-            throw new Error(role === 'user' ? '未找到 user 头像，请先选择头像或发消息' : '未找到 char 头像，请先打开角色聊天');
-        }
-
-        function resolveBoundAvatar(role) {
-            const ctx = getStContext();
-            const sc = ctx ? JSON.stringify([ctx.characterId, ctx.groupId, ctx.chatId]) : '';
-            if (sc !== avatarScopeSig) {
-                avatarScopeSig = sc;
-                avatarCache.clear();
-            }
-            try {
-                const u = detectLiveAvatar(role).replace(/'/g, '%27');
-                if (u && !u.startsWith('blob:')) {
-                    avatarCache.set(role, u);
-                    return u;
-                }
-            } catch {}
-            return avatarCache.get(role) || '';
-        }
-
-        // ---- 融合原脚本的注释/部位智能解析引擎 ----
-        const UI_HINTS = [
-            [/#user_avatar_block|\.user_avatar|user_avatar|\[is_user\s*=\s*["']true["']\][^}]*\.avatar/i, '用户头像'],
-            [/#group_avatar|\.group_avatar|groupAvatar/i, '群组头像'],
-            [/#avatar_div|\.avatar_load|\.char_avatar|character_avatar|\[is_user\s*=\s*["']false["']\][^}]*\.avatar/i, '角色头像'],
-            [/\.mesAvatarWrapper/i, '气泡头像框装饰'],
-            [/#sheld|--bg-image|--background-image|--chat-bg|#bg1\b/i, '聊天背景图'],
-            [/#top-settings-holder|#top-bar|#extensionTopBar|\.top-bar|--top-bg|--topbar/i, '顶栏背景/装饰'],
-            [/#send_form|#form_sheld|--send-bg|--bottom-bg/i, '底栏发送框装饰'],
-            [/#leftNavDrawerIcon|#sys-settings-button|#ai-config-button|\.drawer-icon/i, '顶栏功能图标'],
-            [/\.drawer-content|\.extension_menu|#select_chat_popup|dialog\.popup/i, '抽屉/弹窗背景'],
-            [/(?:^|\s)(?:body|html)(?:[^-\w]|$)/i, '全局页面背景'],
-            [/\.mes::before/i, '气泡顶部拼接图'],
-            [/\.mes::after/i, '气泡底部尾图'],
-            [/\.mes_reasoning/i, '思维链栏装饰'],
-            [/\.mes\b/i, '聊天气泡背景'],
-            [/blockquote/i, '引用块背景'],
-            [/\bhr::after|\bhr\b|--divider-image/i, '分割线贴图'],
-            [/\.fa-pencil|\.fa-ellipsis|\.fa-star|\.extraMesButtonsHint|\.mes_edit|\.mes_button/i, '气泡操作按钮'],
-            [/#options_button|#extensionsMenuButton|#send_but|#mes_stop|#quick-reply/i, '底栏功能按钮'],
-            [/slider-thumb|slider-runnable-track|input\[type=["']?range/i, '滑块轨道/手柄'],
-            [/\bbackground(?:-image|-color)?\b/i, '背景图'],
-            [/\bcontent\b/i, '图标/内容贴图'],
-        ];
-
-        const CMT_TOKEN_RE = /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(?<![:\w/])\/\/[^\r\n]*|\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/g;
-        const CMT_BAD_RE = /^(?:@|https?:|www\.|author|version|ver\.?\s*\d|license|copyright|by\s|created|updated|date\b|作者|版本|更新|声明|请勿|禁止|转载|二改|三改|群号|qq)/i;
-
-        function cleanLabelText(raw) {
-            const lines = String(raw || '')
-                .replace(/^\/\*+|\*+\/$/g, '')
-                .replace(/^<!--|-->$/g, '')
-                .replace(/^\/\/+/, '')
-                .split(/\r?\n/)
-                .map((l) =>
-                    l
-                        .replace(/^[\s=\-+#*·•|/\\_～~>《》【】\[\]]+/, '')
-                        .replace(/[\s=\-+#*·•|/\\_～~<《》【】\[\]]+$/, '')
-                        .replace(/^(?:\d{1,2}|[①-⑳]|[一二三四五六七八九十]{1,3})\s*[.、)）:：\-]\s*(?!\d)/, '')
-                        .replace(/\s+/g, ' ')
-                        .trim()
-                )
-                .filter(Boolean);
-
-            for (const line of lines) {
-                let l = line.replace(/\s*[（(][^）)]*(?:换成|替换|改成|改为|填入|填写|填你|你的|自行|https?:|\.\.\.|…)[^）)]*[）)]\s*$/, '').trim();
-                if (l.length < 2 || l.length > 60) continue;
-                if (/[{};]/.test(l) || /url\(|#[0-9a-f]{3,8}\b/i.test(l)) continue;
-                if (/^[\w-]+\s*:\s*\S/.test(l) || CMT_BAD_RE.test(l)) continue;
-                return l.length > 34 ? l.slice(0, 34) + '…' : l;
-            }
-            return '';
-        }
-
-        function analyzeComments(text) {
-            const cmts = [];
-            const masked = text.replace(CMT_TOKEN_RE, (m, off) => {
-                const c = m[0];
-                if (c === '"' || c === "'") return m;
-                if (c === '/' || c === '<') cmts.push({ s: off, e: off + m.length, raw: m, label: undefined });
-                return m.replace(/[^\r\n]/g, ' ');
-            });
-            return { cmts, masked };
-        }
-
-        function findCommentHint(text, info, pos, end) {
-            const { cmts, masked } = info;
-            const ls = text.lastIndexOf('\n', pos - 1) + 1;
-            let le = text.indexOf('\n', end);
-            if (le < 0) le = text.length;
-
-            for (const c of cmts) {
-                if (c.s >= ls && c.s <= le) {
-                    if (c.label === undefined) c.label = cleanLabelText(c.raw);
-                    if (c.label) return c.label;
-                }
-            }
-
-            let bound = ls;
-            for (let i = cmts.length - 1; i >= 0; i--) {
-                const c = cmts[i];
-                if (c.e > bound) continue;
-                if (pos - c.e > 1500) break;
-                const gap = masked.slice(c.e, bound);
-                if (/\S/.test(gap) || (gap.match(/\n/g) || []).length > 2) break;
-                if (c.label === undefined) c.label = cleanLabelText(c.raw);
-                if (c.label) return c.label;
-                bound = c.s;
-            }
-
-            const open = masked.lastIndexOf('{', pos);
-            if (open >= 0 && masked.lastIndexOf('}', pos) < open) {
-                const bnd = Math.max(masked.lastIndexOf('}', open), masked.lastIndexOf(';', open), masked.lastIndexOf('{', open - 1)) + 1;
-                const sl = text.lastIndexOf('\n', bnd) + 1;
-                for (let i = cmts.length - 1; i >= 0; i--) {
-                    const c = cmts[i];
-                    if (c.e > sl) continue;
-                    if (open - c.e > 1500) break;
-                    const gap = masked.slice(c.e, sl);
-                    if (/\S/.test(gap) || (gap.match(/\n/g) || []).length > 2) break;
-                    if (c.label === undefined) c.label = cleanLabelText(c.raw);
-                    if (c.label) return c.label;
-                }
-            }
-            return '';
-        }
-
-        const isCommentedOut = (info, pos) => info.cmts.some((c) => pos >= c.s && pos < c.e);
-
-        // ---- 1. 扫描主题 CSS 图片 ----
-        function scanThemeImages() {
-            const cssText = getCurrentCssText();
-            if (!cssText) return [];
-            const map = new Map();
-            const info = analyzeComments(cssText);
-            const re = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s][^)]*?))\s*\)/gi;
-            let m;
-
-            while ((m = re.exec(cssText)) !== null) {
-                const u = (m[1] || m[2] || m[3] || '').trim();
-                if (!u || u === 'none' || u === '留空' || u === '你的链接' || u === LAZY_PH) continue;
-                if (/\.(woff2?|ttf|otf|eot|css|js|mp3|mp4|wav|ogg)(\?|$)/i.test(u) || /fonts?(api|\.)|googleapis|gstatic/i.test(u)) continue;
-                if (isCommentedOut(info, m.index)) continue;
-
-                const cleanBefore = info.masked.slice(0, m.index);
-                if (/@import\s*$/i.test(cleanBefore.trim())) continue;
-
-                const brace = cleanBefore.lastIndexOf('{');
-                let sel = '未知区域';
-                let decl = '';
-                if (brace !== -1) {
-                    const area = cleanBefore.slice(0, brace);
-                    const bnd = Math.max(area.lastIndexOf('}'), area.lastIndexOf('{'), area.lastIndexOf(';'));
-                    const rawSel = area.slice(bnd + 1).trim();
-                    if (rawSel) sel = rawSel;
-                    const dm = cleanBefore.slice(brace + 1).match(/(--[\w-]+|(?:background(?:-image|-color|-position|-size|-repeat)?|border-image|mask-image|content))\s*:[^;{}]*$/i);
-                    if (dm) decl = dm[1];
-                }
-
-                const sec = findCommentHint(cssText, info, m.index, m.index + m[0].length);
-                if (!map.has(u)) {
-                    map.set(u, { url: u, selectors: [], decls: [], sec, pos: m.index });
-                }
-                const ent = map.get(u);
-                if (!ent.selectors.includes(sel)) ent.selectors.push(sel);
-                if (decl && !ent.decls.includes(decl)) ent.decls.push(decl);
-                if (!ent.sec && sec) ent.sec = sec;
-            }
-
-            const list = [...map.values()].map((it) => {
-                let part = it.sec;
-                if (!part) {
-                    const joined = it.decls.concat(it.selectors).join(' ');
-                    const hit = UI_HINTS.slice(0, -2).find(([p]) => p.test(joined));
-                    part = hit
-                        ? hit[1]
-                        : (/^--/.test(it.decls[0] || '') ? it.decls[0].slice(2) : '') ||
-                          (UI_HINTS.slice(-2).find(([p]) => p.test(joined)) || [])[1] ||
-                          it.selectors[0] ||
-                          '主题图片';
-                }
-                return {
-                    url: it.url,
-                    partName: part,
-                    selectors: it.selectors,
-                    decl: it.decls[0] || '',
-                };
-            });
-
-            const grp = {};
-            list.forEach((o) => { (grp[o.partName] = grp[o.partName] || []).push(o); });
-            Object.values(grp).forEach((g) => {
-                if (g.length < 2) return;
-                const names = g.map((o) => (/^--/.test(o.decl) ? o.decl.slice(2) : ''));
-                const uniq = names.every(Boolean) && new Set(names).size === g.length;
-                g.forEach((o, i) => { o.partName += uniq ? ` · ${names[i]}` : ` ${i + 1}`; });
-            });
-
-            return list;
-        }
-
-        // ---- 2. 扫描正则图片（全局 / 预设 / 角色 / 手动导入） ----
-        function fetchRegexesBySubSource(subSource) {
-            const results = [];
-            const getter = window.getTavernRegexes || window.parent?.getTavernRegexes;
-            const pull = (opt, scopeId, scopeLabel) => {
-                try {
-                    const arr = getter(opt) || [];
-                    arr.forEach((r) => {
-                        if (r?.replace_string || r?.replaceString) {
-                            results.push({ ...r, _scopeId: scopeId, _scopeLabel: scopeLabel });
-                        }
-                    });
-                } catch {}
-            };
-
-            if (typeof getter === 'function') {
-                if (subSource === 'all' || subSource === 'global') pull({ type: 'global' }, 'global', '全局');
-                if (subSource === 'all' || subSource === 'preset') pull({ type: 'preset', name: 'in_use' }, 'preset', '预设');
-                if (subSource === 'all' || subSource === 'character') pull({ type: 'character', name: 'current' }, 'character', '角色');
-            } else {
-                const ctx = getStContext();
-                const arr = ctx?.extensionSettings?.regex;
-                if (Array.isArray(arr)) {
-                    arr.forEach((r) => {
-                        if (r?.replace_string || r?.replaceString) {
-                            results.push({ ...r, _scopeId: 'global', _scopeLabel: '正则' });
-                        }
-                    });
-                }
-            }
-            return results;
-        }
-
-        function extractImagesFromRegexItem(obj) {
-            const rs = obj.replace_string || obj.replaceString || '';
-            if (!rs) return [];
-            const results = [];
-            const seen = new Set();
-            const info = analyzeComments(rs);
-            const pats = [
-                /(?:src|href)\s*=\s*["']\s*(https?:\/\/[^"'\s]+?)\s*["']/gi,
-                /url\(\s*["']?\s*(https?:\/\/[^"')'\s]+?)["']?\s*\)/gi,
-            ];
-
-            for (const p of pats) {
-                p.lastIndex = 0;
-                let m;
-                while ((m = p.exec(rs)) !== null) {
-                    const u = (m[1] || '').trim();
-                    if (!u || u.length < 10 || /\.(woff2?|ttf|otf|eot|css|js)(\?|$)/i.test(u) || /fonts?(api|\.)|gstatic/i.test(u)) continue;
-                    if (/@import\s*$/i.test(rs.slice(0, m.index).trim()) || seen.has(u)) continue;
-                    seen.add(u);
-
-                    let hint = findCommentHint(rs, info, m.index, m.index + m[0].length);
-                    if (!hint) {
-                        const ts = rs.lastIndexOf('<', m.index);
-                        const te = rs.indexOf('>', m.index + u.length);
-                        const tagSlice = ts >= 0 && te >= 0 ? rs.slice(ts, te + 1) : '';
-                        if (tagSlice) {
-                            const attr =
-                                tagSlice.match(/(?:alt|title|aria-label|data-name|name)\s*=\s*["']([^"']+)["']/i) ||
-                                tagSlice.match(/(?:id|class)\s*=\s*["']([^"']+)["']/i);
-                            if (attr?.[1]?.trim()) hint = attr[1].trim().slice(0, 34);
-                        }
-                    }
-                    results.push({ url: u, hint });
-                }
-            }
-            return results;
-        }
-
-        function scanRegexImages(subSource, importedList) {
-            const allRegex = fetchRegexesBySubSource(subSource);
-            if (subSource === 'all' || subSource === 'imported') {
-                (importedList || []).forEach((r) => {
-                    if (r?.replace_string || r?.replaceString) {
-                        allRegex.push({ ...r, _scopeId: 'imported', _scopeLabel: '导入' });
-                    }
-                });
-            }
-
-            const seen = new Set();
-            const unique = [];
-            allRegex.forEach((r) => {
-                const name = r.script_name || r.scriptName || '未命名正则';
-                const k = r.id || `${name}||${r.find_regex || r.findRegex || ''}`;
-                if (!seen.has(k)) {
-                    seen.add(k);
-                    unique.push(r);
-                }
-            });
-
-            const byUrl = new Map();
-            unique.forEach((r) => {
-                const name = r.script_name || r.scriptName || '未命名正则';
-                const enabled = typeof r.enabled === 'boolean' ? r.enabled : true;
-                extractImagesFromRegexItem(r).forEach((img) => {
-                    const ex = byUrl.get(img.url);
-                    if (!ex) {
-                        byUrl.set(img.url, {
-                            url: img.url,
-                            names: [name],
-                            hint: img.hint,
-                            scopeId: r._scopeId,
-                            scopeLabel: r._scopeLabel,
-                            enabled,
-                        });
-                    } else {
-                        if (name && !ex.names.includes(name)) ex.names.push(name);
-                        if (!ex.hint && img.hint) ex.hint = img.hint;
-                        ex.enabled = ex.enabled || enabled;
-                    }
-                });
-            });
-
-            return Array.from(byUrl.values()).map((it) => ({
-                ...it,
-                scriptName: it.names[0],
-                fullNames: it.names.join('、'),
-            }));
-        }
-
-        // ---- 3. 扫描酒馆助手脚本图片 ----
-        function scanScriptImages(subSource) {
-            const rawScripts = [];
-            const th = getTavernHelperApi();
-            const pull = (typeOpt, scopeId, scopeLabel) => {
-                const before = rawScripts.length;
-                try {
-                    if (typeof th?.getScriptTrees === 'function') {
-                        collectScriptsFromTrees(th.getScriptTrees(typeOpt), rawScripts);
-                    }
-                } catch {}
-                for (let i = before; i < rawScripts.length; i++) {
-                    rawScripts[i].scopeId = scopeId;
-                    rawScripts[i].scopeLabel = scopeLabel;
-                }
-            };
-
-            if (subSource === 'all' || subSource === 'global') pull({ type: 'global' }, 'global', '全局');
-            if (subSource === 'all' || subSource === 'preset') pull({ type: 'preset', name: 'in_use' }, 'preset', '预设');
-            if (subSource === 'all' || subSource === 'character') pull({ type: 'character', name: 'current' }, 'character', '角色');
-
-            if (!rawScripts.length) {
-                const refTrees = getGlobalScriptTreesRef();
-                if (refTrees) {
-                    collectScriptsFromTrees(refTrees, rawScripts);
-                    rawScripts.forEach((s) => { s.scopeId = 'global'; s.scopeLabel = '全局'; });
-                }
-            }
-
-            const byUrl = new Map();
-            const urlPats = [
-                /url\(\s*["']?\s*(https?:\/\/[^"')'\s]+?)["']?\s*\)/gi,
-                /(?:src|href)\s*=\s*["']\s*(https?:\/\/[^"'\s]+?)\s*["']/gi,
-                /["'](https?:\/\/[^"'\s]+?\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp)(?:\?[^"'\s]*)?)["']/gi,
-            ];
-
-            for (const sc of rawScripts) {
-                const content = sc.ref?.content || '';
-                if (!content) continue;
-                const info = analyzeComments(content);
-
-                for (const p of urlPats) {
-                    p.lastIndex = 0;
-                    let m;
-                    while ((m = p.exec(content)) !== null) {
-                        const u = (m[1] || '').trim();
-                        if (!u || u.length < 10 || /\.(woff2?|ttf|otf|eot|css|js|mp3|mp4|wav)(\?|$)/i.test(u)) continue;
-                        if (/fonts?(api|\.)|googleapis|gstatic|meting|music\.163/i.test(u)) continue;
-
-                        const hint = findCommentHint(content, info, m.index, m.index + m[0].length);
-                        if (!byUrl.has(u)) {
-                            byUrl.set(u, {
-                                url: u,
-                                names: [sc.name],
-                                hint,
-                                scopeId: sc.scopeId || 'global',
-                                scopeLabel: sc.scopeLabel || '脚本',
-                                enabled: sc.enabled,
-                            });
-                        } else {
-                            const ex = byUrl.get(u);
-                            if (!ex.names.includes(sc.name)) ex.names.push(sc.name);
-                            if (!ex.hint && hint) ex.hint = hint;
-                            ex.enabled = ex.enabled || sc.enabled;
-                        }
-                    }
-                }
-            }
-
-            // 额外扫描当前已渲染的脚本卡片/iframe 内图片
-            if (subSource === 'all' || subSource === 'dom') {
-                const scanDocImgs = (doc, label) => {
-                    if (!doc) return;
-                    doc.querySelectorAll('#chat img, .mes_text img, #top-bar img, #sheld img').forEach((im) => {
-                        const u = im.dataset?.lmmwOrigSrc || im.getAttribute('src') || '';
-                        if (!/^https?:\/\//i.test(u) || u.includes('/thumbnail') || u.includes('/characters/') || u.includes('User%20Avatars')) return;
-                        if (!byUrl.has(u)) {
-                            byUrl.set(u, {
-                                url: u,
-                                names: [im.alt || im.title || '页面内嵌图片'],
-                                hint: label,
-                                scopeId: 'dom',
-                                scopeLabel: '内嵌',
-                                enabled: true,
-                            });
-                        }
-                    });
-                };
-                scanDocImgs(document, '主界面内嵌');
-                document.querySelectorAll('iframe').forEach((ifr) => {
-                    try {
-                        if (ifr.contentDocument) scanDocImgs(ifr.contentDocument, '脚本 iframe 内嵌');
-                    } catch {}
-                });
-            }
-
-            return Array.from(byUrl.values()).map((it) => ({
-                ...it,
-                scriptName: it.names[0],
-                fullNames: it.names.join('、'),
-            }));
-        }
-
-        // ---- 全局非破坏性替换引擎（主题 CSS + 主文档 DOM + iframe 穿透） ----
-        const getActiveScopeKey = () => `theme:${getCurrentThemeName()}`;
-        let urlToResolvedMap = {};
-        let boundAvatarRoles = new Set();
-        let lastAvatarSig = '';
-        let applyVersion = 0;
-
-        const escapeCssStr = (x) => String(x).replace(/["\\\n]/g, (m) => '\\' + (m === '\n' ? 'a ' : m));
-        const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-        function applyOverridesToDocument(doc, mapping) {
-            if (!doc || !doc.head) return;
-            const urls = Object.keys(mapping);
-            let st = doc.getElementById(GLOBAL_STYLE_ID);
-
-            if (!urls.length) {
-                if (st) st.remove();
-            } else {
-                const cssRules = urls
-                    .map((u) => `img[src="${escapeCssStr(u)}"]{content:url("${escapeCssStr(mapping[u])}")!important}`)
-                    .join('\n');
-                if (!st) {
-                    st = doc.createElement('style');
-                    st.id = GLOBAL_STYLE_ID;
-                }
-                if (st.textContent !== cssRules) st.textContent = cssRules;
-                if (doc.head.lastElementChild !== st) doc.head.appendChild(st);
-            }
-
-            const imgs = doc.querySelectorAll('img');
-            for (let i = 0; i < imgs.length; i++) {
-                const im = imgs[i];
-                const orig = im.dataset.lmmwOrigSrc || im.getAttribute('src') || '';
-                if (!orig) continue;
-                if (mapping[orig]) {
-                    const target = mapping[orig];
-                    if (im.getAttribute('src') !== target) {
-                        im.dataset.lmmwOrigSrc = orig;
-                        im.setAttribute('src', target);
-                    }
-                } else if (im.dataset.lmmwOrigSrc) {
-                    im.setAttribute('src', im.dataset.lmmwOrigSrc);
-                    delete im.dataset.lmmwOrigSrc;
-                }
-            }
-
-            const styledEls = doc.querySelectorAll('[style*="url("], [data-lmmw-orig-style]');
-            for (let i = 0; i < styledEls.length; i++) {
-                const el = styledEls[i];
-                const origStyle = el.dataset.lmmwOrigStyle ?? el.getAttribute('style') ?? '';
-                if (!origStyle) continue;
-                let nextStyle = origStyle;
-                let changed = false;
-                for (const u of urls) {
-                    if (nextStyle.includes(u)) {
-                        nextStyle = nextStyle.split(u).join(mapping[u]);
-                        changed = true;
-                    }
-                }
-                if (changed) {
-                    if (!el.dataset.lmmwOrigStyle) el.dataset.lmmwOrigStyle = origStyle;
-                    if (el.getAttribute('style') !== nextStyle) el.setAttribute('style', nextStyle);
-                } else if (el.dataset.lmmwOrigStyle) {
-                    el.setAttribute('style', el.dataset.lmmwOrigStyle);
-                    delete el.dataset.lmmwOrigStyle;
-                }
-            }
-        }
-
-        function applyAllOverridesToPage(mapping) {
-            const origCss = getCurrentCssText();
-            const urls = Object.keys(mapping);
-            let vars = ':root{\n';
-            let cloned = origCss;
-            let idx = 0;
-            let hasThemeHit = false;
-
-            for (const u of urls) {
-                if (!origCss.includes(u)) continue;
-                hasThemeHit = true;
-                const vn = `--lmmw-sw-img-${idx++}`;
-                vars += `  ${vn}:url('${String(mapping[u]).replace(/'/g, '%27')}')!important;\n`;
-                cloned = cloned.replace(new RegExp(`url\\(\\s*['"]?${escapeRx(u)}['"]?\\s*\\)`, 'g'), `var(${vn})`);
-            }
-            vars += '}\n';
-
-            let themeSt = document.getElementById(THEME_STYLE_ID);
-            if (hasThemeHit) {
-                const fullThemeOverride = vars + cloned;
-                if (!themeSt) {
-                    themeSt = document.createElement('style');
-                    themeSt.id = THEME_STYLE_ID;
-                }
-                if (themeSt.textContent !== fullThemeOverride) themeSt.textContent = fullThemeOverride;
-                if (document.head.lastElementChild !== themeSt) document.head.appendChild(themeSt);
-            } else if (themeSt) {
-                themeSt.remove();
-            }
-
-            applyOverridesToDocument(document, mapping);
-            document.querySelectorAll('iframe').forEach((ifr) => {
-                try {
-                    if (ifr.contentDocument) applyOverridesToDocument(ifr.contentDocument, mapping);
-                } catch {}
-            });
-        }
-
-        async function syncAllImageOverrides() {
-            if (clearingDb || !pluginSettings.imgSwapEnabled) return;
-            const ver = ++applyVersion;
-            const scopeKey = getActiveScopeKey();
-
-            const [themeMap, globalMap] = await Promise.all([
-                withTimeout(swapDb.getMap(scopeKey), 1200, {}),
-                withTimeout(swapDb.getMap('global_shared'), 1200, {}),
-            ]);
-            if (ver !== applyVersion || clearingDb) return;
-
-            const combined = { ...globalMap, ...themeMap };
-            const resolved = {};
-            const keepIds = new Set();
-            const roles = new Set();
-
-            for (const [origUrl, entry] of Object.entries(combined)) {
-                if (!entry) continue;
-                let target = '';
-                if (entry.k === 'blob') {
-                    target = await resolveBlobUrl(entry.id);
-                    if (target) keepIds.add(entry.id);
-                } else if (entry.k === 'avatar') {
-                    roles.add(entry.role);
-                    target = resolveBoundAvatar(entry.role);
-                } else if (entry.k === 'link') {
-                    target = entry.url;
-                }
-                if (ver !== applyVersion) return;
-                if (target) resolved[origUrl] = target;
-            }
-
-            urlToResolvedMap = resolved;
-            boundAvatarRoles = roles;
-            lastAvatarSig = JSON.stringify([...roles].sort().map((r) => [r, resolveBoundAvatar(r)]));
-            applyAllOverridesToPage(resolved);
-            pruneBlobUrls(keepIds);
-        }
-
-        let syncDebounce = null;
-        lmmwImgSwapScheduleSync = () => {
+        function openImgSwapHub() {
             if (!pluginSettings.imgSwapEnabled) return;
-            if (syncDebounce) clearTimeout(syncDebounce);
-            syncDebounce = setTimeout(() => {
-                syncAllImageOverrides().catch(() => {});
-            }, 180);
-        };
-
-        // ---- 交互式自由裁剪器（用户自定义 UI 风格） ----
-        const CROP_RATIOS = [
-            ['自由', 'free'],
-            ['原图比例', 'orig'],
-            ['1:1 头像', '1'],
-            ['4:3', '1.3333'],
-            ['16:9 横幅', '1.7778'],
-            ['3:1 气泡框', '3'],
-            ['9:16 竖屏', '0.5625'],
-        ];
-
-        function openCanvasCropper(sheetEl, file, mode) {
-            return new Promise(async (resolve) => {
-                if (!isBlobLike(file) || NO_RESIZE_RE.test(file.type)) return resolve({ keep: true });
-                let size;
-                let proxy;
-                try {
-                    size = await measureBlobImage(file);
-                    const pk = Math.min(1, 2048 / Math.max(size.w, size.h));
-                    proxy = await decodeImageSource(file, Math.max(1, Math.round(size.w * pk)), Math.max(1, Math.round(size.h * pk)));
-                } catch {
-                    return resolve({ keep: true });
-                }
-
-                const SW = size.w;
-                const SH = size.h;
-                const PK = proxy.w / SW;
-                const RAD = Math.PI / 180;
-                const bw = (b) => b.r - b.l;
-                const bh = (b) => b.b - b.t;
-                const corners = (b) => [[b.l, b.t], [b.r, b.t], [b.r, b.b], [b.l, b.b]];
-                const localPts = (b, ang) => {
-                    const c = Math.cos(ang * RAD);
-                    const s = Math.sin(ang * RAD);
-                    const hx = bw(b) / 2;
-                    const hy = bh(b) / 2;
-                    return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => [c * x + s * y, -s * x + c * y]);
-                };
-                const minScaleFor = (b, ang) => {
-                    let m = 0;
-                    for (const [x, y] of localPts(b, ang)) m = Math.max(m, (Math.abs(x) * 2) / SW, (Math.abs(y) * 2) / SH);
-                    return m;
-                };
-                const boxCovered = (b, st) => {
-                    const a = st.ang * RAD;
-                    const cs = Math.cos(a);
-                    const sn = Math.sin(a);
-                    const hw = (SW * st.s) / 2 + 0.5;
-                    const hh = (SH * st.s) / 2 + 0.5;
-                    for (const [x, y] of corners(b)) {
-                        const dx = x - st.cx;
-                        const dy = y - st.cy;
-                        if (Math.abs(cs * dx + sn * dy) > hw || Math.abs(-sn * dx + cs * dy) > hh) return false;
+            if (hubModal?.host?.isConnected) {
+                hubModal.ov.style.display = 'flex';
+                return;
+            }
+            document.getElementById(HUB_ID)?.remove();
+            const host = document.createElement('div');
+            host.id = HUB_ID;
+            host.setAttribute(HUB_ATTR, '1');
+            const sr = host.attachShadow({ mode: 'open' });
+            const isD = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+            const pal = isD ? LMMW_PALETTES[0].d : LMMW_PALETTES[0].l;
+            sr.innerHTML = `
+                <style>
+                    * { box-sizing: border-box; margin: 0; font: 14px/1.45 system-ui, -apple-system, "PingFang SC", sans-serif; }
+                    .ov {
+                        position: fixed; inset: 0; z-index: 100020; display: flex; align-items: center; justify-content: center;
+                        background: rgba(12, 14, 20, 0.48); backdrop-filter: blur(4px); padding: 16px;
+                        --bg: ${pal[0]}; --card: ${pal[1]}; --fg: ${pal[2]}; --acc: ${pal[3]};
                     }
-                    return true;
-                };
-                const fitState = (st, b, cov) => {
-                    const o = { ...st };
-                    const lo = cov ? minScaleFor(b, o.ang) : 0.02;
-                    o.s = Math.min(Math.max(o.s, lo), Math.max(16, lo));
-                    if (cov) {
-                        const bx = (b.l + b.r) / 2;
-                        const by = (b.t + b.b) / 2;
-                        const a = o.ang * RAD;
-                        const cs = Math.cos(a);
-                        const sn = Math.sin(a);
-                        const hw = (SW * o.s) / 2;
-                        const hh = (SH * o.s) / 2;
-                        let mx = 0;
-                        let my = 0;
-                        for (const [x, y] of localPts(b, o.ang)) {
-                            mx = Math.max(mx, Math.abs(x));
-                            my = Math.max(my, Math.abs(y));
-                        }
-                        const dx = bx - o.cx;
-                        const dy = by - o.cy;
-                        let lx = cs * dx + sn * dy;
-                        let ly = -sn * dx + cs * dy;
-                        const ex = Math.max(0, hw - mx);
-                        const ey = Math.max(0, hh - my);
-                        lx = Math.min(Math.max(lx, -ex), ex);
-                        ly = Math.min(Math.max(ly, -ey), ey);
-                        o.cx = bx - (cs * lx - sn * ly);
-                        o.cy = by - (sn * lx + cs * ly);
+                    .box {
+                        width: min(380px, 100%); background: var(--bg); color: var(--fg);
+                        border-radius: 22px; padding: 16px; box-shadow: 0 16px 44px rgba(0,0,0,0.32);
+                        display: flex; flex-direction: column; gap: 12px;
                     }
-                    return o;
-                };
-
-                sheetEl.querySelector('.cr')?.remove();
-                const root = document.createElement('div');
-                root.className = 'cr';
-                root.innerHTML =
-                    `<div class="cr-hd"><button class="cr-x" data-a="cancel" aria-label="取消">${ICONS.x}</button><b>裁剪</b><button class="cr-ok" data-a="ok">完成</button></div>` +
-                    `<div class="cr-stage"><canvas></canvas></div>` +
-                    `<div class="cr-pn">` +
-                        `<div class="cr-chips">${CROP_RATIOS.map((r, i) => `<button data-r="${r[1]}"${i === 0 ? ' class="on"' : ''}>${r[0]}</button>`).join('')}</div>` +
-                        `<div class="cr-tools"><button data-a="rotL">↺ 90°</button><button data-a="rotR">↻ 90°</button><button data-a="flip">⇋ 镜像</button><span class="sp"></span><button data-a="blank">留白</button><button data-a="reset">重置</button></div>` +
-                        `<div class="cr-rot"><span>角度</span><input type="range" min="-45" max="45" step="0.5" value="0"><output>0°</output></div>` +
-                        `<div class="cr-info"></div>` +
-                    `</div>`;
-                sheetEl.appendChild(root);
-
-                const stage = root.querySelector('.cr-stage');
-                const cv = root.querySelector('canvas');
-                const ctx2d = cv.getContext('2d');
-                const slider = root.querySelector('.cr-rot input');
-                const sOut = root.querySelector('.cr-rot output');
-                const info = root.querySelector('.cr-info');
-                const okBtn = root.querySelector('.cr-ok');
-                const chipEls = [...root.querySelectorAll('.cr-chips button')];
-
-                let VW = 0;
-                let VH = 0;
-                let dpr = 1;
-                let v = { cx: 0, cy: 0, s: 1, ang: 0, fx: 1 };
-                let box = { l: 0, t: 0, r: 0, b: 0 };
-                let q90 = 0;
-                let fine = 0;
-                let ratio = CROP_RATIOS[0][1];
-                let rflip = false;
-                let cover = true;
-                let gesture = null;
-                let busy = false;
-                let raf = 0;
-                let initSnap = null;
-                const ptrs = new Map();
-
-                const fitV = () => { v = fitState(v, box, cover); };
-                const reqDraw = () => { if (!raf) raf = requestAnimationFrame(draw); };
-
-                function fitAll() {
-                    const s = Math.min((VW - 28) / SW, (VH - 28) / SH);
-                    v = { cx: VW / 2, cy: VH / 2, s, ang: 0, fx: 1 };
-                    box = { l: VW / 2 - (SW * s) / 2, t: VH / 2 - (SH * s) / 2, r: VW / 2 + (SW * s) / 2, b: VH / 2 + (SH * s) / 2 };
-                    q90 = 0;
-                    fine = 0;
-                    ratio = CROP_RATIOS[0][1];
-                    rflip = false;
-                }
-
-                function layout(first) {
-                    const r = stage.getBoundingClientRect();
-                    const w = Math.max(120, Math.round(r.width));
-                    const h = Math.max(120, Math.round(r.height));
-                    dpr = Math.min(window.devicePixelRatio || 1, 2);
-                    cv.width = Math.round(w * dpr);
-                    cv.height = Math.round(h * dpr);
-                    if (first) {
-                        VW = w;
-                        VH = h;
-                        fitAll();
-                        initSnap = { v: { ...v }, box: { ...box } };
-                    } else if (w !== VW || h !== VH) {
-                        const f = Math.min(w / VW, h / VH);
-                        const mx = (x) => w / 2 + (x - VW / 2) * f;
-                        const my = (y) => h / 2 + (y - VH / 2) * f;
-                        const mb = (b) => ({ l: mx(b.l), t: my(b.t), r: mx(b.r), b: my(b.b) });
-                        v = { ...v, cx: mx(v.cx), cy: my(v.cy), s: v.s * f };
-                        box = mb(box);
-                        initSnap = { v: { ...initSnap.v, cx: mx(initSnap.v.cx), cy: my(initSnap.v.cy), s: initSnap.v.s * f }, box: mb(initSnap.box) };
-                        VW = w;
-                        VH = h;
+                    .hd { display: flex; align-items: center; justify-content: space-between; }
+                    .hd b { font-size: 16px; font-weight: 700; }
+                    .x {
+                        width: 32px; height: 32px; border-radius: 50%; border: 0; cursor: pointer;
+                        background: var(--card); color: var(--fg); font-size: 16px;
                     }
-                    draw();
-                }
-
-                const ratioVal = () => {
-                    if (ratio === 'free') return null;
-                    if (ratio === 'orig') return Math.abs(q90) % 2 ? SH / SW : SW / SH;
-                    const r = parseFloat(ratio) || 1;
-                    return rflip ? 1 / r : r;
-                };
-
-                function boxForRatio() {
-                    const r = ratioVal();
-                    if (!r) return box;
-                    const aw = VW - 28;
-                    const ah = VH - 28;
-                    let w;
-                    let h;
-                    if (aw / ah > r) { h = ah; w = h * r; } else { w = aw; h = w / r; }
-                    return { l: (VW - w) / 2, t: (VH - h) / 2, r: (VW + w) / 2, b: (VH + h) / 2 };
-                }
-
-                function outDims() {
-                    const cap = (OPT_PARAMS[mode] || OPT_PARAMS.smart)[0];
-                    const w = bw(box) / v.s;
-                    const h = bh(box) / v.s;
-                    const f = Math.min(1, cap / Math.max(w, h));
-                    return { w: Math.max(1, Math.round(w * f)), h: Math.max(1, Math.round(h * f)) };
-                }
-
-                function draw() {
-                    raf = 0;
-                    if (!VW) return;
-                    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-                    ctx2d.clearRect(0, 0, VW, VH);
-                    ctx2d.save();
-                    ctx2d.translate(v.cx, v.cy);
-                    ctx2d.rotate(v.ang * RAD);
-                    ctx2d.scale((v.s * v.fx * SW) / proxy.w, (v.s * SH) / proxy.h);
-                    ctx2d.drawImage(proxy.src, -proxy.w / 2, -proxy.h / 2);
-                    ctx2d.restore();
-
-                    const { l, t, r, b } = box;
-                    const w = r - l;
-                    const h = b - t;
-                    ctx2d.fillStyle = 'rgba(6,8,12,.62)';
-                    ctx2d.beginPath();
-                    ctx2d.rect(0, 0, VW, VH);
-                    ctx2d.rect(l, t, w, h);
-                    ctx2d.fill('evenodd');
-                    ctx2d.lineWidth = 1;
-                    ctx2d.strokeStyle = 'rgba(255,255,255,.92)';
-                    ctx2d.strokeRect(l + 0.5, t + 0.5, w - 1, h - 1);
-
-                    ctx2d.strokeStyle = '#fff';
-                    ctx2d.lineWidth = 3;
-                    const L = Math.min(18, w / 3, h / 3);
-                    ctx2d.beginPath();
-                    ctx2d.moveTo(l, t + L); ctx2d.lineTo(l, t); ctx2d.lineTo(l + L, t);
-                    ctx2d.moveTo(r - L, t); ctx2d.lineTo(r, t); ctx2d.lineTo(r, t + L);
-                    ctx2d.moveTo(r, b - L); ctx2d.lineTo(r, b); ctx2d.lineTo(r - L, b);
-                    ctx2d.moveTo(l + L, b); ctx2d.lineTo(l, b); ctx2d.lineTo(l, b - L);
-                    ctx2d.stroke();
-
-                    const o = outDims();
-                    info.textContent = `输出 ${o.w} × ${o.h} px`;
-                    sOut.textContent = fine.toFixed(1).replace(/\.0$/, '') + '°';
-                    slider.value = String(fine);
-                }
-
-                const pos = (e) => {
-                    const r = cv.getBoundingClientRect();
-                    return { x: e.clientX - r.left, y: e.clientY - r.top };
-                };
-
-                function hitHandle(x, y, type) {
-                    const { l, t, r, b } = box;
-                    const H = Math.min(type === 'mouse' ? 14 : 26, Math.min(r - l, b - t) / 3);
-                    const wx = Math.abs(x - l) < H ? 'w' : Math.abs(x - r) < H ? 'e' : '';
-                    const wy = Math.abs(y - t) < H ? 'n' : Math.abs(y - b) < H ? 's' : '';
-                    const inX = x > l - H && x < r + H;
-                    const inY = y > t - H && y < b + H;
-                    if (wx && wy && inX && inY) return wy + wx;
-                    if (wy && inX) return wy;
-                    if (wx && inY) return wx;
-                    return '';
-                }
-
-                function resizeBox(px, py) {
-                    const b0 = gesture.b0;
-                    const dx = px - gesture.x0;
-                    const dy = py - gesture.y0;
-                    const h = gesture.h;
-                    const r0 = ratioVal();
-                    let nb;
-                    if (!r0) {
-                        nb = { ...b0 };
-                        if (h.includes('w')) nb.l = Math.min(Math.max(b0.l + dx, 6), b0.r - 40);
-                        if (h.includes('e')) nb.r = Math.max(Math.min(b0.r + dx, VW - 6), b0.l + 40);
-                        if (h.includes('n')) nb.t = Math.min(Math.max(b0.t + dy, 6), b0.b - 40);
-                        if (h.includes('s')) nb.b = Math.max(Math.min(b0.b + dy, VH - 6), b0.t + 40);
-                    } else {
-                        const w0 = bw(b0);
-                        const h0 = bh(b0);
-                        const sx = h.includes('w') ? -1 : h.includes('e') ? 1 : 0;
-                        const sy = h.includes('n') ? -1 : h.includes('s') ? 1 : 0;
-                        let nw = w0 + sx * dx;
-                        let nh = h0 + sy * dy;
-                        if (sx && sy) { if (Math.abs(nw / w0 - 1) >= Math.abs(nh / h0 - 1)) nh = nw / r0; else nw = nh * r0; }
-                        else if (sx) nh = nw / r0;
-                        else nw = nh * r0;
-                        const mcx = (b0.l + b0.r) / 2;
-                        const mcy = (b0.t + b0.b) / 2;
-                        nw = Math.max(40, Math.min(nw, VW - 12));
-                        nh = nw / r0;
-                        const l = sx < 0 ? b0.r - nw : sx > 0 ? b0.l : mcx - nw / 2;
-                        const t = sy < 0 ? b0.b - nh : sy > 0 ? b0.t : mcy - nh / 2;
-                        nb = { l, t, r: l + nw, b: t + nh };
+                    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+                    .tile {
+                        border: 0; border-radius: 16px; padding: 16px 12px; cursor: pointer;
+                        background: var(--card); color: var(--fg); display: flex; flex-direction: column;
+                        align-items: center; gap: 6px; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
                     }
-                    if (!cover || boxCovered(nb, v)) {
-                        box = nb;
-                        fitV();
+                    .tile:active { transform: scale(0.97); }
+                    .tile small { font-size: 11.5px; font-weight: 400; opacity: 0.7; }
+                    .sub-row { display: flex; gap: 8px; }
+                    .pill {
+                        flex: 1; height: 34px; border-radius: 999px; border: 0; cursor: pointer;
+                        background: var(--card); color: var(--fg); font-size: 12.5px; font-weight: 600;
                     }
-                }
-
-                cv.addEventListener('pointerdown', (e) => {
-                    if (busy) return;
-                    e.preventDefault();
-                    try { cv.setPointerCapture(e.pointerId); } catch {}
-                    const p = pos(e);
-                    ptrs.set(e.pointerId, { x: p.x, y: p.y });
-                    if (ptrs.size === 1) {
-                        const hh = hitHandle(p.x, p.y, e.pointerType);
-                        gesture = hh ? { t: 'rs', h: hh, x0: p.x, y0: p.y, b0: { ...box } } : { t: 'pan', x: p.x, y: p.y };
-                    } else if (ptrs.size === 2) {
-                        const [a, b] = [...ptrs.values()];
-                        gesture = { t: 'pz', d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-                    }
-                    reqDraw();
-                });
-
-                cv.addEventListener('pointermove', (e) => {
-                    const p = ptrs.get(e.pointerId);
-                    const n = pos(e);
-                    if (!p || !gesture) return;
-                    p.x = n.x;
-                    p.y = n.y;
-                    if (gesture.t === 'pan' && ptrs.size === 1) {
-                        v.cx += n.x - gesture.x;
-                        v.cy += n.y - gesture.y;
-                        gesture.x = n.x;
-                        gesture.y = n.y;
-                        fitV();
-                    } else if (gesture.t === 'rs' && ptrs.size === 1) {
-                        resizeBox(n.x, n.y);
-                    } else if (gesture.t === 'pz' && ptrs.size === 2) {
-                        const [a, b] = [...ptrs.values()];
-                        const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-                        const mx = (a.x + b.x) / 2;
-                        const my = (a.y + b.y) / 2;
-                        const lo = cover ? minScaleFor(box, v.ang) : 0.02;
-                        const ns = Math.min(Math.max(v.s * (d / gesture.d), lo), Math.max(16, lo));
-                        const k = ns / v.s;
-                        v.cx = mx + (v.cx - mx) * k + (mx - gesture.mx);
-                        v.cy = my + (v.cy - my) * k + (my - gesture.my);
-                        v.s = ns;
-                        fitV();
-                        gesture.d = d;
-                        gesture.mx = mx;
-                        gesture.my = my;
-                    }
-                    reqDraw();
-                });
-
-                const endPtr = (e) => {
-                    if (!ptrs.delete(e.pointerId)) return;
-                    try { cv.releasePointerCapture(e.pointerId); } catch {}
-                    if (ptrs.size === 1) {
-                        const p = [...ptrs.values()][0];
-                        gesture = { t: 'pan', x: p.x, y: p.y };
-                    } else if (!ptrs.size) {
-                        gesture = null;
-                    }
-                    reqDraw();
-                };
-                cv.addEventListener('pointerup', endPtr);
-                cv.addEventListener('pointercancel', endPtr);
-                cv.addEventListener('wheel', (e) => {
-                    e.preventDefault();
-                    if (busy) return;
-                    const p = pos(e);
-                    const lo = cover ? minScaleFor(box, v.ang) : 0.02;
-                    const ns = Math.min(Math.max(v.s * Math.exp(-e.deltaY * 0.0015), lo), Math.max(16, lo));
-                    const k = ns / v.s;
-                    v.cx = p.x + (v.cx - p.x) * k;
-                    v.cy = p.y + (v.cy - p.y) * k;
-                    v.s = ns;
-                    fitV();
-                    reqDraw();
-                }, { passive: false });
-
-                slider.addEventListener('input', () => {
-                    if (busy) return;
-                    const nf = parseFloat(slider.value) || 0;
-                    const deg = q90 * 90 + nf - v.ang;
-                    const bx = (box.l + box.r) / 2;
-                    const by = (box.t + box.b) / 2;
-                    const a = deg * RAD;
-                    const cs = Math.cos(a);
-                    const sn = Math.sin(a);
-                    const dx = v.cx - bx;
-                    const dy = v.cy - by;
-                    v = { ...v, ang: v.ang + deg, cx: bx + cs * dx - sn * dy, cy: by + sn * dx + cs * dy };
-                    fine = nf;
-                    fitV();
-                    reqDraw();
-                });
-
-                const onKey = (e) => {
-                    if (e.key === 'Escape') closeCrop({ cancelled: true });
-                    else if (e.key === 'Enter') commitCrop();
-                };
-
-                function closeCrop(res) {
-                    cancelAnimationFrame(raf);
-                    window.removeEventListener('keydown', onKey, true);
-                    proxy.close();
-                    root.remove();
-                    resolve(res);
-                }
-
-                async function commitCrop() {
-                    if (busy) return;
-                    busy = true;
-                    okBtn.disabled = true;
-                    okBtn.textContent = '处理中…';
-                    try {
-                        const a = initSnap.v;
-                        const c0 = initSnap.box;
-                        const changed = Math.abs(a.cx - v.cx) > 0.5 || Math.abs(a.cy - v.cy) > 0.5 ||
-                            Math.abs(a.s - v.s) > 1e-4 || Math.abs(a.ang - v.ang) > 0.01 || a.fx !== v.fx ||
-                            ['l', 't', 'r', 'b'].some((k) => Math.abs(c0[k] - box[k]) > 0.5);
-                        if (!changed) return closeCrop({ keep: true });
-
-                        const o = outDims();
-                        const hole = !boxCovered(box, v);
-                        let full = proxy;
-                        if (PK < 0.999) {
-                            try { full = await decodeImageSource(file, SW, SH); } catch { full = proxy; }
-                        }
-                        const c = createCanvas(o.w, o.h);
-                        const x = c.getContext('2d');
-                        x.imageSmoothingEnabled = true;
-                        x.imageSmoothingQuality = 'high';
-                        const sx = o.w / bw(box);
-                        const sy = o.h / bh(box);
-                        x.setTransform(sx, 0, 0, sy, -box.l * sx, -box.t * sy);
-                        x.translate(v.cx, v.cy);
-                        x.rotate(v.ang * RAD);
-                        x.scale((v.s * v.fx * SW) / full.w, (v.s * SH) / full.h);
-                        x.drawImage(full.src, -full.w / 2, -full.h / 2);
-                        if (full !== proxy) full.close();
-
-                        const thumb = await buildThumbnailBlob(c, o.w, o.h);
-                        const { blob, fmt } = await encodeCanvasBlob(c, mode, hole);
-                        releaseCanvas(c);
-                        if (!blob) throw new Error('编码失败');
-                        closeCrop({ blob, meta: { fmt, w: o.w, h: o.h, origSize: file.size, finalSize: blob.size }, thumb });
-                    } catch {
-                        busy = false;
-                        okBtn.disabled = false;
-                        okBtn.textContent = '完成';
-                        closeCrop({ keep: true });
-                    }
-                }
-
-                root.addEventListener('click', (e) => {
-                    const el = e.target.closest('button');
-                    if (!el || busy) return;
-                    if (el.dataset.r) {
-                        const val = el.dataset.r;
-                        if (val === ratio && val !== 'free' && val !== 'orig' && Math.abs((parseFloat(val) || 1) - 1) > 1e-3) rflip = !rflip;
-                        else { ratio = val; rflip = false; }
-                        chipEls.forEach((c) => c.classList.toggle('on', c.dataset.r === ratio));
-                        if (ratio !== 'free') {
-                            box = boxForRatio();
-                            fitV();
-                        }
-                        reqDraw();
-                        return;
-                    }
-                    const act = el.dataset.a;
-                    if (act === 'cancel') closeCrop({ cancelled: true });
-                    else if (act === 'ok') commitCrop();
-                    else if (act === 'rotL' || act === 'rotR') {
-                        const deg = act === 'rotL' ? -90 : 90;
-                        q90 += deg / 90;
-                        const bx = (box.l + box.r) / 2;
-                        const by = (box.t + box.b) / 2;
-                        const a = deg * RAD;
-                        const cs = Math.cos(a);
-                        const sn = Math.sin(a);
-                        const dx = v.cx - bx;
-                        const dy = v.cy - by;
-                        v = { ...v, ang: v.ang + deg, cx: bx + cs * dx - sn * dy, cy: by + sn * dx + cs * dy };
-                        if (ratio === 'orig') box = boxForRatio();
-                        fitV();
-                        reqDraw();
-                    } else if (act === 'flip') {
-                        const bx = (box.l + box.r) / 2;
-                        v = { ...v, cx: 2 * bx - v.cx, fx: -v.fx, ang: -v.ang };
-                        q90 = -q90;
-                        fine = -fine;
-                        fitV();
-                        reqDraw();
-                    } else if (act === 'blank') {
-                        cover = !cover;
-                        el.classList.toggle('on', !cover);
-                        if (cover) fitV();
-                        reqDraw();
-                    } else if (act === 'reset') {
-                        fitAll();
-                        chipEls.forEach((c, i) => c.classList.toggle('on', i === 0));
-                        reqDraw();
-                    }
-                });
-
-                window.addEventListener('keydown', onKey, true);
-                layout(true);
-                requestAnimationFrame(() => layout(false));
-            });
+                </style>
+                <div class="ov">
+                    <div class="box">
+                        <div class="hd">
+                            <b>一键换图</b>
+                            <button type="button" class="x" id="hubClose">×</button>
+                        </div>
+                        <div class="grid">
+                            <button type="button" class="tile" id="goThemeSwap">
+                                <span>主题换图</span>
+                                <small>当前主题 CSS 槽位</small>
+                            </button>
+                            <button type="button" class="tile" id="goRegexSwap">
+                                <span>正则换图</span>
+                                <small>全局 / 预设 / 角色 / 导入</small>
+                            </button>
+                        </div>
+                        <div class="sub-row">
+                            <button type="button" class="pill" id="goAvatarFocus">头像取景工具</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            const ov = sr.querySelector('.ov');
+            const closeHub = () => { ov.style.display = 'none'; };
+            sr.getElementById('hubClose').onclick = closeHub;
+            ov.onclick = (e) => { if (e.target === ov) closeHub(); };
+            sr.getElementById('goThemeSwap').onclick = () => { closeHub(); openThemeSwap(); };
+            sr.getElementById('goRegexSwap').onclick = () => { closeHub(); openRegexSwap(); };
+            sr.getElementById('goAvatarFocus').onclick = () => { closeHub(); window.lmmwOpenAvatarTools?.(); };
+            document.body.appendChild(host);
+            hubModal = { host, ov };
         }
 
-        // ---- 统一弹窗 UI（分区清晰：主题 / 正则 / 脚本 / 管理） ----
-        const MODAL_CSS = `
+        function ensureHubWandButton() {
+            if (!pluginSettings.imgSwapEnabled) {
+                document.getElementById(MENU_BTN_ID)?.remove();
+                return;
+            }
+            const menu = document.getElementById('extensionsMenu') || document.getElementById('extensions_menu');
+            if (!menu) return;
+            menu.querySelectorAll('#st-bgm-ext-btn-v9, #ris-btn-v4, #stafe_tools_menu').forEach((el) => { el.style.display = 'none'; });
+            if (document.getElementById(MENU_BTN_ID)) return;
+            const btn = document.createElement('div');
+            btn.id = MENU_BTN_ID;
+            btn.setAttribute(HUB_ATTR, '1');
+            btn.className = 'list-group-item flex-container flexGap5 interactable';
+            btn.innerHTML = `<i class="fa-solid fa-images"></i><span>一键换图</span>`;
+            btn.addEventListener('click', (e) => { e.stopPropagation(); openImgSwapHub(); });
+            menu.appendChild(btn);
+        }
+
+        lmmwImgSwapScheduleSync = () => {
+            try { document.getElementById('customCSS')?.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
+        };
+
+        mountImgSwap = () => {
+            if (!pluginSettings.imgSwapEnabled) { unmountImgSwap(); return; }
+            if (!stopThemeSwap) {
+                stopThemeSwap = (() => {
+
+const SCRIPT_NAME='主题一键换图';
+const SCRIPT_PREFIX='ST_BGM_v10';
+const TAG_ATTR='data-bgm-ui';
+const INJECT_STYLE_ID='native-bgm-injected-overrides';
+const MENU_BTN_ID='st-bgm-ext-btn-v9';
+const DB_NAME='ST_BGM_Theme_DB';
+const STORE_OVERRIDES='theme_overrides';
+const STORE_PRESETS='theme_presets';
+const MAGIC='BGMPACK1';
+const NEW_STORES=['maps','presets','blobs','bmeta','thumbs','kv'];
+const PRESETS=[
+{id:'rose',name:'玫瑰',l:['#f1eaed','#fbf9fa','#2b282a','#4a4a4f'],d:['#242123','#2d2a2c','#f1eaed','#efe3e7']},
+{id:'mist',name:'雾蓝',l:['#e9eef3','#f7f9fb','#232b33','#3f5a75'],d:['#1b2128','#242c35','#e6edf3','#9cc0e4']},
+{id:'matcha',name:'抹茶',l:['#ebf0e8','#f8faf6','#252b24','#4f6b4a'],d:['#1c211b','#252b24','#e8efe5','#a9cf9f']},
+{id:'latte',name:'奶茶',l:['#f1e9e0','#fbf7f2','#2e2620','#8a5a3c'],d:['#241e19','#2e2721','#f1e8de','#e0b48f']},
+{id:'lavender',name:'薰衣草',l:['#ece8f3','#faf8fd','#292433','#6a55a3'],d:['#1f1c28','#292535','#ebe6f5','#b9a6ee']},
+{id:'teal',name:'青瓷',l:['#e6f0ef','#f6fafa','#1f2b2b','#2f7a78'],d:['#182120','#212c2b','#e2efee','#7fd3cf']},
+{id:'sunset',name:'落日',l:['#f6ebe4','#fffaf6','#33241d','#d4623a'],d:['#221916','#2d221e','#f5e8e1','#ff9a73']},
+{id:'graphite',name:'石墨',l:['#ebebeb','#fafafa','#1f1f1f','#1f1f1f'],d:['#141414','#1e1e1e','#ececec','#ffffff']},
+];
+const PICKS=['背景','卡片','文字','强调'];
+const OPT_MODES=[
+{id:'smart',name:'智能高保真（推荐）'},
+{id:'compact',name:'极致省空间'},
+{id:'original',name:'无损原图'},
+];
+let D=document;
+try{if(window.parent&&window.parent.document)D=window.parent.document;}catch{}
+const W=D.defaultView||window;
+const getDocs=()=>{const a=[D];if(document!==D)a.push(document);return a;};
+try{W.__ST_BGM_CLEANUP__?.();}catch{}
+const store={
+raw:k=>{try{return localStorage.getItem(k);}catch{return null;}},
+setRaw:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);}catch{}},
+json:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d;}catch{return d;}},
+setJson:(k,v)=>store.setRaw(k,JSON.stringify(v)),
+};
+const isObj=o=>o&&typeof o==='object'&&!Array.isArray(o);
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));
+const fmtBytes=b=>b>=1048576?(b/1048576).toFixed(2)+' MB':b>=1024?Math.round(b/1024)+' KB':(b||0)+' B';
+const hexLum=h=>{const n=parseInt(h.slice(1),16);return(0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255))/255;};
+const I=(d,s=18)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON={
+moon:I('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',20),
+sun:I('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',20),
+x:I('<path d="M6 6l12 12M18 6L6 18"/>',20),
+search:I('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',16),
+crop:I('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',15),
+img:I('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/>',15),
+reset:I('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',15),
+link:I('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',15),
+up:I('<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',16),
+down:I('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',16),
+user:I('<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>',15),
+code:I('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',19),
+refresh:I('<path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/>',18),
+trash:I('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',15),
+edit:I('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',15),
+copy:I('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',15),
+};
+const OPT={smart:[1600,0.88],compact:[1200,0.78],original:[4096,0.97]};
+const NO_RESIZE=/^image\/(gif|svg\+xml)$/;
+const isBlob=x=>/^\[object (Blob|File)\]$/.test(Object.prototype.toString.call(x));
+const mkCanvas=(w,h)=>{const c=D.createElement('canvas');c.width=w;c.height=h;return c;};
+const freeCanvas=c=>{try{c.width=c.height=0;}catch{}};
+const toBlob=(cvs,type,q)=>new Promise(r=>{try{cvs.toBlob(b=>r(b),type,q);}catch{r(null);}});
+let _webp=null;
+async function webpOK(){
+if(_webp!==null)return _webp;
+const c=mkCanvas(2,2),b=await toBlob(c,'image/webp',0.8);
+freeCanvas(c);
+return(_webp=!!b&&b.type==='image/webp');
+}
+async function encodeCanvas(cvs,mode,lossless=false){
+const q=(OPT[mode]||OPT.smart)[1];
+if(await webpOK()){
+const b=await toBlob(cvs,'image/webp',q);
+if(b&&b.type==='image/webp')return{blob:b,fmt:'WEBP'};
+}
+if(lossless){const b=await toBlob(cvs,'image/png');if(b)return{blob:b,fmt:'PNG'};}
+const j=await toBlob(cvs,'image/jpeg',q);
+if(j)return{blob:j,fmt:'JPEG'};
+const p=await toBlob(cvs,'image/png');
+return{blob:p,fmt:'PNG'};
+}
+function probeSize(blob){
+return new Promise((res,rej)=>{
+const u=URL.createObjectURL(blob),im=new Image();
+const end=()=>{im.onload=im.onerror=null;im.src='';URL.revokeObjectURL(u);};
+im.onload=()=>{const r={w:im.naturalWidth,h:im.naturalHeight};end();r.w&&r.h?res(r):rej(new Error('size'));};
+im.onerror=()=>{end();rej(new Error('decode'));};
+im.src=u;
+});
+}
+async function decodeBitmap(blob,w,h){
+const wrap=(src,rw,rh,close)=>({src,w:rw,h:rh,close:close||(()=>{})});
+if(typeof createImageBitmap==='function'){
+try{
+const b=await createImageBitmap(blob,{resizeWidth:w,resizeHeight:h,resizeQuality:'high',imageOrientation:'from-image'});
+if(b.width===w&&b.height===h)return wrap(b,w,h,()=>{try{b.close();}catch{}});
+try{b.close();}catch{}
+}catch{}
+try{
+const b=await createImageBitmap(blob);
+if(b.width===w&&b.height===h)return wrap(b,w,h,()=>{try{b.close();}catch{}});
+const tw=w,th=Math.max(1,Math.round(w*b.height/b.width));
+const c=mkCanvas(tw,th),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(b,0,0,tw,th);
+try{b.close();}catch{}
+return wrap(c,tw,th,()=>freeCanvas(c));
+}catch{}
+}
+const u=URL.createObjectURL(blob);
+try{
+const im=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=u;});
+const c=mkCanvas(w,h),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(im,0,0,w,h);
+im.src='';
+return wrap(c,w,h,()=>freeCanvas(c));
+}finally{URL.revokeObjectURL(u);}
+}
+const THUMB_EDGE=200;
+async function makeThumb(src,sw,sh){
+const k=Math.min(1,THUMB_EDGE/Math.max(sw,sh)),w=Math.max(1,Math.round(sw*k)),h=Math.max(1,Math.round(sh*k));
+const c=mkCanvas(w,h),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(src,0,0,w,h);
+const b=await toBlob(c,(await webpOK())?'image/webp':'image/jpeg',0.72);
+freeCanvas(c);
+return b;
+}
+async function thumbFromBlob(blob){
+try{
+const s=await probeSize(blob),k=Math.min(1,THUMB_EDGE/Math.max(s.w,s.h));
+const bmp=await decodeBitmap(blob,Math.max(1,Math.round(s.w*k)),Math.max(1,Math.round(s.h*k)));
+try{return await makeThumb(bmp.src,bmp.w,bmp.h);}finally{bmp.close();}
+}catch{return null;}
+}
+async function ingestFile(file,mode){
+const orig=file.size||0,ext=(file.type.split('/')[1]||'raw').replace('svg+xml','svg').toUpperCase();
+const keep=async(w,h,thumb)=>({blob:file,meta:{fmt:ext,w:w||0,h:h||0,origSize:orig,finalSize:orig},thumb:thumb===undefined?await thumbFromBlob(file):thumb});
+if(mode==='original'||NO_RESIZE.test(file.type))return keep();
+try{
+const s=await probeSize(file);
+const k=Math.min(1,(OPT[mode]||OPT.smart)[0]/Math.max(s.w,s.h));
+const bmp=await decodeBitmap(file,Math.max(1,Math.round(s.w*k)),Math.max(1,Math.round(s.h*k)));
+const w=bmp.w,h=bmp.h,c=mkCanvas(w,h);
+c.getContext('2d').drawImage(bmp.src,0,0,w,h);
+bmp.close();
+const thumb=await makeThumb(c,w,h);
+const{blob,fmt}=await encodeCanvas(c,mode,/png|gif|webp/.test(file.type));
+freeCanvas(c);
+if(!blob||(k===1&&blob.size>=orig))return keep(w,h,thumb);
+return{blob,meta:{fmt,w,h,origSize:orig,finalSize:blob.size},thumb};
+}catch{return keep();}
+}
+const cyrb53=(u8,seed=0)=>{
+let h1=0xdeadbeef^seed,h2=0x41c6ce57^seed;
+for(let i=0;i<u8.length;i++){const ch=u8[i];h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677);}
+h1=Math.imul(h1^(h1>>>16),2246822507);h1^=Math.imul(h2^(h2>>>13),3266489909);
+h2=Math.imul(h2^(h2>>>16),2246822507);h2^=Math.imul(h1^(h1>>>13),3266489909);
+return 4294967296*(2097151&h2)+(h1>>>0);
+};
+async function blobId(blob){
+if(blob.size>16*1048576)return'u'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const u8=new Uint8Array(await blob.arrayBuffer());
+return blob.size.toString(36)+'-'+cyrb53(u8).toString(36)+cyrb53(u8,7).toString(36);
+}
+const LAZY_PH='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+const isAvatarBind=v=>v?.type==='bgm-avatar'&&(v.role==='user'||v.role==='char');
+const isPh=s=>!s||s===LAZY_PH||s==='none';
+let avScope='';
+const avCache=new Map();
+function normUserAv(src,doc,isFile=false){
+if(isPh(src))return'';
+try{
+if(isFile&&!/^(?:[a-z][a-z0-9+.-]*:|\/|\.\/|\.\.\/|User Avatars\/)/i.test(src))return new URL('User Avatars/'+encodeURIComponent(src),doc.baseURI).href;
+const u=new URL(src,doc.baseURI);
+if(/\/thumbnail\/?$/.test(u.pathname)&&u.searchParams.get('type')==='persona'){
+const f=u.searchParams.get('file');
+if(f)return new URL('User Avatars/'+encodeURIComponent(f),new URL('./',u)).href;
+}
+return u.href;
+}catch{return'';}
+}
+function getLiveAvatarUrl(role){
+const hosts=[W];
+try{if(W.parent&&W.parent!==W&&W.parent.document)hosts.push(W.parent);}catch{}
+for(const h of hosts){
+const doc=h.document;
+let ctx;try{ctx=h.SillyTavern?.getContext?.();}catch{}
+const pick=sel=>{
+for(const im of Array.from(doc.querySelectorAll(sel)).reverse()){
+const s=[im.getAttribute('data-bai-bai-toolkit-lazy-avatar-src'),im.getAttribute('src'),im.currentSrc].find(x=>!isPh(x));
+if(s&&!s.includes('data:image/svg+xml'))return role==='user'?normUserAv(s,doc):new URL(s,doc.baseURI).href;
+}
+return'';
+};
+if(role==='user'){
+const sel=pick('#user_avatar_block .avatar.selected img, #user_avatar_block .avatar-container.selected img, #user_avatar_block .selected .avatar img');
+if(sel)return sel;
+const av=ctx?.user_avatar||ctx?.userAvatar||h.user_avatar;
+if(typeof av==='string'&&!isPh(av)){const o=normUserAv(av,doc,true);if(o)return o;}
+}else{
+const ch=ctx?.characters?.[ctx.characterId];
+if(ch?.avatar&&ch.avatar!=='none')return new URL('characters/'+encodeURIComponent(ch.avatar),doc.baseURI).href;
+}
+if(role==='user'){
+try{
+let pb=doc.getElementById('bgm-user-avatar-probe');
+if(!pb&&doc.body){pb=doc.createElement('div');pb.id='bgm-user-avatar-probe';pb.className='user_avatar';pb.setAttribute('aria-hidden','true');pb.style.cssText='position:fixed;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none';doc.body.appendChild(pb);}
+const els=Array.from(doc.querySelectorAll('.user_avatar')).reverse();
+if(pb)els.unshift(pb);
+for(const el of els){
+const m=/url\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^)]*?))\s*\)/i.exec(h.getComputedStyle(el).backgroundImage||'');
+if(!m)continue;
+const u=(m[1]??m[2]??m[3]).trim().replace(/\\([0-9a-f]{1,6})\s?|\\([^\r\n])/gi,(_,hx,ch)=>hx?String.fromCodePoint(parseInt(hx,16)||0xfffd):ch);
+if(!isPh(u)&&!u.startsWith('blob:')){const nu=normUserAv(u,doc);if(nu)return nu;}
+}
+}catch{}
+}
+const msg=pick(role==='user'?'#chat .mes[is_user="true"] .avatar img':'#chat .mes[is_user="false"]:not([is_system="true"]) .avatar img');
+if(msg)return msg;
+if(role==='char'){
+const pv=pick('#avatar_load_preview img, img#avatar_load_preview');
+if(pv)return pv;
+}
+}
+throw new Error(role==='user'?'未找到当前 user 头像，请先选择头像或发送一条消息':'未找到当前 char 头像，请先打开角色聊天');
+}
+function resolveAvatar(v){
+if(!isAvatarBind(v))return'';
+let sc=avScope;
+try{const c=W.SillyTavern?.getContext?.();if(c)sc=JSON.stringify([c.characterId,c.groupId,c.chatId]);}catch{}
+if(sc!==avScope){avScope=sc;avCache.clear();}
+try{
+const u=getLiveAvatarUrl(v.role).replace(/'/g,'%27');
+if(u&&!u.startsWith('blob:')){avCache.set(v.role,u);return u;}
+}catch{}
+return avCache.get(v.role)||'';
+}
+const palKey=SCRIPT_PREFIX+'_palette';
+const themeKey=SCRIPT_PREFIX+'_theme';
+const optKey=SCRIPT_PREFIX+'_optMode';
+let pal=(()=>{const v=store.json(palKey,{});return isObj(v)?v:{};})();
+let dark=store.raw(themeKey)?store.raw(themeKey)==='dark':!!(W.matchMedia&&W.matchMedia('(prefers-color-scheme: dark)').matches);
+let optMode=store.raw(optKey)||'smart';
+if(!OPT_MODES.some(m=>m.id===optMode))optMode='smart';
+const presetOf=id=>PRESETS.find(p=>p.id===id)||PRESETS[0];
+const modeKey=()=>dark?'d':'l';
+const palColors=()=>pal.preset==='custom'&&pal.custom?pal.custom[modeKey()]:presetOf(pal.preset)[modeKey()];
+const savePal=()=>store.setJson(palKey,pal);
+function startCustomPal(){
+if(pal.preset==='custom'&&pal.custom)return;
+const p=presetOf(pal.preset);
+pal={preset:'custom',custom:{base:p.id,l:[...p.l],d:[...p.d]}};
+}
+const SHARED_CSS=`
 *{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--mut,#888) 32%,transparent) transparent}
 *::-webkit-scrollbar{width:5px;height:5px}
 *::-webkit-scrollbar-track{background:transparent}
 *::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--mut,#888) 30%,transparent)}
+*::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--acc,#666) 55%,transparent)}
 :host{all:initial}*{box-sizing:border-box;margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
 .ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
 .ov.open{display:flex}
-.sheet{position:relative;width:min(540px,calc(100vw - 28px));height:min(84dvh,780px);overflow:hidden;display:flex;flex-direction:column;background:var(--sheet);border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.26),0 0 0 1px var(--hair);animation:popIn .2s cubic-bezier(.2,.85,.25,1)}
+.sheet{position:relative;width:min(540px,calc(100vw - 28px));height:min(80dvh,760px);overflow:hidden;display:flex;flex-direction:column;background:var(--sheet);border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.26),0 0 0 1px var(--hair);animation:popIn .2s cubic-bezier(.2,.85,.25,1)}
 @keyframes popIn{from{opacity:0;transform:scale(.95) translateY(8px)}}
-.hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 14px 8px}
+.hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:15px 14px 10px}
 .hl,.hr{display:flex;align-items:center;gap:6px;flex:none}
 .ib{width:36px;height:36px;border-radius:50%;background:var(--card);box-shadow:var(--sh);display:grid;place-items:center;transition:transform .12s,opacity .15s}
 .ib:active{transform:scale(.93)}.ib.on{background:var(--acc);color:var(--accfg)}.ib:disabled{opacity:.36;pointer-events:none}
 .ttl{flex:1;min-width:0;text-align:center;line-height:1.28;padding:0 2px}
 .ttl b{display:block;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ttl small{display:block;color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.seg{position:relative;flex:none;display:grid;grid-template-columns:repeat(4,1fr);margin:2px 16px 8px;padding:4px;border-radius:999px;background:var(--fs)}
-.seg::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/4);border-radius:999px;background:var(--card);box-shadow:var(--sh);transform:translateX(calc(var(--i,0)*100%));transition:transform .24s cubic-bezier(.3,.8,.3,1)}
-.seg button{position:relative;height:34px;color:var(--mut);font-size:13.5px;font-weight:600;transition:color .2s;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px}
-.seg button i{font-style:normal;font-size:11px;opacity:.72}
-.seg button.on{color:var(--text)}
-.seg.mini{margin:0;width:142px;background:var(--field);grid-template-columns:repeat(2,1fr)}.seg.mini::before{width:calc((100% - 8px)/2);background:var(--sheet)}.seg.mini button{height:30px;font-size:13px}
-.pane{display:none;flex:1;min-height:0;flex-direction:column;gap:9px;padding:2px 16px 16px;overflow-y:auto;overscroll-behavior:contain}
-.pane.on{display:flex}#p-gallery{overflow:hidden}
+.seg{position:relative;flex:none;display:grid;grid-template-columns:repeat(var(--n,4),1fr);margin:2px 16px 10px;padding:4px;border-radius:999px;background:var(--fs)}
+.seg::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/var(--n,4));border-radius:999px;background:var(--card);box-shadow:var(--sh);transform:translateX(calc(var(--i,0)*100%));transition:transform .26s cubic-bezier(.3,.8,.3,1)}
+.seg button{position:relative;height:35px;color:var(--mut);font-size:13.5px;font-weight:600;transition:color .2s;white-space:nowrap}.seg button.on{color:var(--text)}
+.seg.mini{--n:2;margin:0;width:142px;background:var(--field)}.seg.mini::before{background:var(--sheet)}.seg.mini button{height:30px;font-size:13px}
+.pane{display:none;flex:1;min-height:0;flex-direction:column;gap:11px;padding:2px 16px 16px;overflow-y:auto;overscroll-behavior:contain}
+.pane.on{display:flex}#p-main{overflow:hidden}
 .card{flex:none;background:var(--card);border-radius:22px;padding:15px;display:flex;flex-direction:column;gap:11px;box-shadow:var(--sh)}
 h3{font-size:15px;font-weight:700}
-.inp{width:100%;height:38px;border-radius:999px;padding:0 16px;background:var(--field);outline:none;border:1.5px solid transparent;font-size:13.5px}
+.inp{width:100%;height:40px;border-radius:999px;padding:0 16px;background:var(--field);outline:none;border:1.5px solid transparent;font-size:13.5px}
 .inp:focus{border-color:var(--acc)}::placeholder{color:var(--mut);opacity:.9}
 .sf{position:relative;flex:1}.sf svg{position:absolute;left:13px;top:50%;margin-top:-8px;color:var(--mut);pointer-events:none}.sf .inp{padding-left:36px;background:var(--fs)}
-.sub-bar{flex:none;display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}.sub-bar::-webkit-scrollbar{display:none}
-.sub-bar[hidden]{display:none}
-.sub-pill{flex:none;height:28px;padding:0 11px;border-radius:999px;background:var(--fs);color:var(--mut);font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:4px}
-.sub-pill.on{background:var(--acc);color:var(--accfg)}
 .tools{flex:none;display:flex;gap:8px;align-items:center}
-.chips{flex:none;display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
-.chips button{flex:none;height:28px;padding:0 12px;border-radius:999px;color:var(--mut);font-size:12.5px;font-weight:600;background:var(--fs)}
+.chips{flex:none;display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;height:30px;padding:0 12px;border-radius:999px;color:var(--mut);font-size:13px;font-weight:600;background:var(--fs);transition:.15s}
 .chips button i{font-style:normal;opacity:.75;margin-left:3px}.chips button.on{background:var(--acc);color:var(--accfg)}
+.chips .sp{flex:1}.chips .rst{background:none;font-weight:500;padding:0 6px;color:var(--red)}.chips .rst:disabled{opacity:.35;color:var(--mut)}
 .list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:10px;padding-bottom:4px}
-.it{position:relative;background:var(--card);border-radius:20px;padding:12px;display:flex;flex-direction:column;gap:9px;box-shadow:var(--sh);border:1.5px solid transparent;contain:layout style}
+.it{position:relative;background:var(--card);border-radius:20px;padding:13px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--sh);border:1.5px solid transparent;contain:layout style;content-visibility:auto;contain-intrinsic-size:auto 132px}
 .it.on{border-color:var(--acc)}
 .it-top{display:flex;gap:11px;align-items:flex-start}
-.pv{width:72px;height:72px;flex:none;border-radius:15px;background:var(--field);overflow:hidden;position:relative;display:grid;place-items:center;cursor:zoom-in;border:1px solid var(--hair)}
+.pv{width:76px;height:76px;flex:none;border-radius:15px;background:var(--field);overflow:hidden;position:relative;display:grid;place-items:center;cursor:zoom-in;border:1px solid var(--hair)}
 .pv img{width:100%;height:100%;object-fit:cover;display:block}.pv svg{display:none;color:var(--mut);opacity:.45}
 .mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-.nm{font-weight:700;font-size:14px;line-height:1.3;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.nmt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nx{border:0;cursor:pointer;display:inline-flex;align-items:center;gap:2px;font:inherit;font-size:10.5px;font-weight:600}
-.nlist{flex:1 1 100%;display:none;flex-wrap:wrap;gap:4px;max-height:84px;overflow:auto;padding-top:2px}
-.nlist.open{display:flex}
-.nlist span{font-size:10.5px;font-weight:500;color:var(--mut);background:var(--field);padding:2px 7px;border-radius:999px}
-.sub{font-size:11.5px;color:var(--mut);font-family:ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tag{font-size:10.5px;font-weight:600;color:var(--mut);background:var(--badge);padding:2px 7px;border-radius:999px;white-space:nowrap}
+.nm{font-weight:700;font-size:14.5px;line-height:1.3;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sub{font-size:12px;color:var(--mut);font-family:ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:11px;font-weight:600;color:var(--mut);background:var(--badge);padding:2px 8px;border-radius:999px;white-space:nowrap}
 .tag.cur{background:var(--acc);color:var(--accfg)}.tag.ok{background:color-mix(in srgb,#2b8a3e 16%,var(--card));color:#2b8a3e}
 .acts{display:flex;gap:7px;flex-wrap:wrap}
-.sb{height:32px;padding:0 11px;border-radius:999px;background:var(--field);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;white-space:nowrap;transition:transform .1s}
-.sb:active{transform:scale(.97)}.sb.pri{background:var(--btn);color:var(--accfg);box-shadow:var(--shadow)}.sb.dg{color:var(--red)}
-.btn{height:42px;padding:0 20px;border-radius:999px;background:var(--btn);color:var(--accfg);font-size:14px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow)}
-.btn:disabled{opacity:.45;pointer-events:none}.btn.wide{width:100%}.btn.ghost{background:var(--field);color:var(--text);box-shadow:none;flex:1}.btn.nuke{background:transparent;border:1.5px solid var(--red);color:var(--red);box-shadow:none}
+.sb{height:34px;padding:0 12px;border-radius:999px;background:var(--field);font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;white-space:nowrap;transition:transform .1s,opacity .15s}
+.sb:active{transform:scale(.97)}.sb.pri{background:var(--btn);color:var(--accfg);box-shadow:var(--shadow)}
+.sb.dg{color:var(--red)}.sb.dg.arm{background:var(--red);color:#fff}
+.btn{height:44px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--accfg);font-size:14.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow);transition:transform .1s}
+.btn:active{transform:scale(.97)}.btn:disabled{opacity:.45;pointer-events:none}.btn.wide{width:100%}
+.btn.ghost{background:var(--field);color:var(--text);box-shadow:none}.btn{white-space:nowrap}.row>.btn.ghost{flex:1;min-width:0;padding:0 8px;gap:5px;font-size:14px}.btn.nuke{background:transparent;border:1.5px solid var(--red);color:var(--red);box-shadow:none}
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .hint{color:var(--mut);font-size:12.5px;line-height:1.55}
-.stat{font-size:13px;color:var(--mut);background:var(--field);padding:10px 14px;border-radius:14px;font-family:ui-monospace,Menlo,monospace;display:flex;justify-content:space-between}
-.empty{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--mut);padding:40px 16px;text-align:center;background:var(--card);border-radius:22px}
-.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:76px;padding:12px;border:2px dashed color-mix(in srgb,var(--mut) 45%,transparent);border-radius:18px;background:var(--field);color:var(--mut);text-align:center;cursor:pointer;font-size:13px}
+.stat{font-size:13.5px;color:var(--mut);background:var(--field);padding:10px 14px;border-radius:14px;font-family:ui-monospace,Menlo,monospace;display:flex;justify-content:space-between}
+.empty{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--mut);padding:44px 16px;text-align:center;background:var(--card);border-radius:22px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:96px;padding:14px;border:2px dashed color-mix(in srgb,var(--mut) 45%,transparent);border-radius:20px;background:var(--field);color:var(--mut);text-align:center;cursor:pointer}
 .drop.over{border-color:var(--acc);color:var(--text)}
 .opt-list{display:flex;flex-direction:column;gap:8px}
-.opt-item{display:flex;align-items:center;justify-content:space-between;padding:11px 15px;border-radius:16px;background:var(--field);font-size:14px;font-weight:600;border:1.5px solid transparent}
+.opt-item{display:flex;align-items:center;justify-content:space-between;padding:11px 15px;border-radius:16px;background:var(--field);font-size:14px;font-weight:600;border:1.5px solid transparent;transition:.15s}
 .opt-item.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--card))}
-.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.tl{display:flex;flex-direction:column;gap:5px;padding:7px;border-radius:14px;background:var(--field);font-size:12px;font-weight:600;box-shadow:inset 0 0 0 2px transparent}
-.tl.on{box-shadow:inset 0 0 0 2px var(--acc)}.tl i{display:block;height:26px;border-radius:8px;box-shadow:0 0 0 1px var(--hair)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.tl{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:16px;background:var(--field);font-size:12.5px;font-weight:600;box-shadow:inset 0 0 0 2px transparent}
+.tl.on{box-shadow:inset 0 0 0 2px var(--acc)}.tl i{display:block;height:30px;border-radius:10px;box-shadow:0 0 0 1px var(--hair)}
 .picks{display:grid;grid-template-columns:1fr 1fr;gap:9px}
 .cp{display:flex;align-items:center;gap:9px;padding:7px 11px 7px 7px;border-radius:999px;background:var(--field);cursor:pointer}
-.cp input{-webkit-appearance:none;appearance:none;flex:none;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
-.cp input::-webkit-color-swatch-wrapper{padding:0}.cp input::-webkit-color-swatch{border:0;border-radius:50%}
-.cp b{display:block;font-size:13px;line-height:1.2}.cp code{font:11px ui-monospace,Menlo,monospace;color:var(--mut)}
+.cp input{-webkit-appearance:none;appearance:none;flex:none;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;box-shadow:0 0 0 1.5px var(--hair)}
+.cp input::-webkit-color-swatch-wrapper{padding:0}.cp input::-webkit-color-swatch{border:0;border-radius:50%}.cp input::-moz-color-swatch{border:0;border-radius:50%}
+.cp b{display:block;font-size:13.5px;line-height:1.2}.cp code{font:11.5px ui-monospace,Menlo,monospace;color:var(--mut)}
 .av-box{position:relative}
-.av-pop{position:absolute;right:0;top:32px;z-index:10;background:var(--card);border:1px solid var(--hair);border-radius:14px;padding:5px;box-shadow:0 8px 24px rgba(0,0,0,.22);display:none;flex-direction:column;gap:4px;min-width:124px}
+.av-pop{position:absolute;right:0;top:34px;z-index:10;background:var(--card);border:1px solid var(--hair);border-radius:14px;padding:5px;box-shadow:0 8px 24px rgba(0,0,0,.22);display:none;flex-direction:column;gap:4px;min-width:118px}
 .av-pop.on{display:flex}
 .av-pop button{padding:6px 10px;border-radius:9px;font-size:12.5px;text-align:left;font-weight:600;background:var(--field)}.av-pop button:hover{background:var(--acc);color:var(--accfg)}
 .ps-row{display:flex;align-items:center;gap:8px;padding:10px 13px;border-radius:16px;background:var(--field)}
 .ps-row b,.ps-row span{flex:1;font-size:13.5px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dev-bar{padding:9px 12px;border-radius:14px;background:color-mix(in srgb,var(--acc) 10%,var(--card));border:1px dashed var(--acc);font-size:12px}
 .lb{position:absolute;inset:0;z-index:20;background:rgba(12,14,20,.9);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px;cursor:zoom-out}
-.lb img{max-width:100%;max-height:calc(100% - 48px);border-radius:14px;object-fit:contain}
+.lb img{max-width:100%;max-height:calc(100% - 48px);border-radius:14px;object-fit:contain;box-shadow:0 12px 32px rgba(0,0,0,.5)}
 .lb button{padding:7px 18px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font-size:13px;border:1px solid rgba(255,255,255,.28)}
-.cr{position:absolute;inset:0;z-index:25;display:flex;flex-direction:column;background:#0d0f13;color:#e9ecf2}
+.cr{position:absolute;inset:0;z-index:25;display:flex;flex-direction:column;background:#0d0f13;color:#e9ecf2;animation:crIn .18s ease-out;-webkit-user-select:none;user-select:none}
+@keyframes crIn{from{opacity:0}}
 .cr-hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 6px}
-.cr-hd b{font-size:15px;font-weight:700}
+.cr-hd b{font-size:15px;font-weight:700;letter-spacing:.5px}
 .cr-x{width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.09);color:#fff;display:grid;place-items:center}
-.cr-ok{height:38px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--accfg);font-weight:700;font-size:14px}
+.cr-ok{height:38px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--accfg);font-weight:700;font-size:14px;box-shadow:var(--shadow)}
 .cr-ok:disabled{opacity:.6}
 .cr-stage{position:relative;flex:1;min-height:140px;touch-action:none}
 .cr-stage canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 .cr-pn{flex:none;display:flex;flex-direction:column;gap:9px;padding:8px 14px 16px}
-.cr-chips,.cr-tools{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}.cr-chips::-webkit-scrollbar,.cr-tools::-webkit-scrollbar{display:none}
-.cr-chips button,.cr-tools button{flex:none;height:32px;padding:0 13px;border-radius:999px;background:rgba(255,255,255,.09);color:#cfd4de;font-size:12.5px;font-weight:600;white-space:nowrap}
+.cr-chips,.cr-tools{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
+.cr-chips::-webkit-scrollbar,.cr-tools::-webkit-scrollbar{display:none}
+.cr-chips button,.cr-tools button{flex:none;height:32px;padding:0 13px;border-radius:999px;background:rgba(255,255,255,.09);color:#cfd4de;font-size:12.5px;font-weight:600;white-space:nowrap;transition:background .15s,color .15s}
 .cr-chips button.on,.cr-tools button.on{background:#f2f4f8;color:#14161b}
 .cr-tools .sp{flex:1;min-width:2px}
 .cr-rot{display:flex;align-items:center;gap:10px;font-size:12px;color:#97a0af}
 .cr-rot input{flex:1;accent-color:var(--acc);height:24px}
-.cr-rot output{min-width:44px;text-align:right}
+.cr-rot output{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
 .cr-info{font-size:11.5px;color:#7f8897;text-align:center}
 .toast{position:absolute;top:14px;left:50%;transform:translate(-50%,-16px);opacity:0;pointer-events:none;max-width:88%;padding:9px 16px;border-radius:999px;background:#262325;color:#fff;font-size:13.5px;text-align:center;transition:.22s;z-index:30}
 .toast.show{opacity:1;transform:translate(-50%,0)}.toast.err{background:#c93a3f}
 `;
+function syncViewport(uiObj){
+if(!uiObj||!uiObj.ov.classList.contains('open'))return;
+const vv=W.visualViewport;
+const vw=Math.round(vv?vv.width:(W.innerWidth||D.documentElement.clientWidth||360));
+const vh=Math.round(vv?vv.height:(W.innerHeight||D.documentElement.clientHeight||640));
+const ox=Math.round(vv?vv.offsetLeft:0),oy=Math.round(vv?vv.offsetTop:0);
+const padX=vw>=640?24:14,padY=Math.max(20,Math.round(vh*0.08));
+Object.assign(uiObj.ov.style,{left:ox+'px',top:oy+'px',width:vw+'px',height:vh+'px'});
+Object.assign(uiObj.sheet.style,{width:Math.min(540,Math.max(280,vw-padX*2))+'px',height:Math.min(760,Math.max(360,vh-padY*2))+'px'});
+}
+function paintUI(ui){
+if(!ui)return;
+const c=palColors(),st=ui.ov.style;
+['sheet','card','text','acc'].forEach((k,i)=>st.setProperty('--'+k,c[i]));
+st.setProperty('--accfg',hexLum(c[3])>0.55?'#27232a':'#fff');
+st.colorScheme=hexLum(c[0])<0.5?'dark':'light';
+ui.themeBtn.innerHTML=dark?ICON.sun:ICON.moon;
+}
+function renderLookSection(ui){
+ui.modeSeg.style.setProperty('--i',dark?1:0);
+ui.modeSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',(b.dataset.m==='d')===dark));
+const cur=pal.preset==='custom'&&pal.custom;
+const src=cur||presetOf(pal.preset),sel=pal.preset||'rose';
+ui.tiles.innerHTML=[...PRESETS,{id:'custom',name:'自定义',l:src.l,d:src.d}].map(p=>{
+const[s,c,,a]=p[modeKey()];
+return`<button class="tl${p.id === sel ? ' on' : ''}" data-id="${p.id}"><i style="background:linear-gradient(90deg,${s} 0 34%,${c} 34% 67%,${a} 67%)"></i>${p.name}</button>`;
+}).join('');
+const c=palColors();
+ui.picks.forEach((inp,i)=>{inp.value=c[i];inp.parentNode.querySelector('code').textContent=c[i];});
+ui.palReset.disabled=pal.preset!=='custom';
+ui.optList.innerHTML=OPT_MODES.map(m=>`<button class="opt-item${optMode === m.id ? ' on' : ''}" data-opt="${m.id}"><span>${m.name}</span>${optMode === m.id ? '<span>✓</span>' : ''}</button>`).join('');
+}
+const CROP_MIN=40,CROP_PAD=14,CROP_PROXY=2048,CROP_MAXS=16,RAD=Math.PI/180;
+function cropGeom(SW,SH){
+const bw=b=>b.r-b.l,bh=b=>b.b-b.t;
+const corners=b=>[[b.l,b.t],[b.r,b.t],[b.r,b.b],[b.l,b.b]];
+const local=(b,ang)=>{
+const c=Math.cos(ang*RAD),s=Math.sin(ang*RAD),hx=bw(b)/2,hy=bh(b)/2;
+return[[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].map(([x,y])=>[c*x+s*y,-s*x+c*y]);
+};
+const minScale=(b,ang)=>{
+let m=0;
+for(const[x,y]of local(b,ang))m=Math.max(m,Math.abs(x)*2/SW,Math.abs(y)*2/SH);
+return m;
+};
+const covers=(b,st)=>{
+const a=st.ang*RAD,cs=Math.cos(a),sn=Math.sin(a),hw=SW*st.s/2+0.5,hh=SH*st.s/2+0.5;
+for(const[x,y]of corners(b)){
+const dx=x-st.cx,dy=y-st.cy;
+if(Math.abs(cs*dx+sn*dy)>hw||Math.abs(-sn*dx+cs*dy)>hh)return false;
+}
+return true;
+};
+const fit=(st,b,cover)=>{
+const o={...st};
+const lo=cover?minScale(b,o.ang):0.02;
+o.s=Math.min(Math.max(o.s,lo),Math.max(CROP_MAXS,lo));
+if(cover){
+const bx=(b.l+b.r)/2,by=(b.t+b.b)/2,a=o.ang*RAD,cs=Math.cos(a),sn=Math.sin(a);
+const hw=SW*o.s/2,hh=SH*o.s/2;
+let mx=0,my=0;
+for(const[x,y]of local(b,o.ang)){mx=Math.max(mx,Math.abs(x));my=Math.max(my,Math.abs(y));}
+const dx=bx-o.cx,dy=by-o.cy;
+let lx=cs*dx+sn*dy,ly=-sn*dx+cs*dy;
+const ex=Math.max(0,hw-mx),ey=Math.max(0,hh-my);
+lx=Math.min(Math.max(lx,-ex),ex);ly=Math.min(Math.max(ly,-ey),ey);
+o.cx=bx-(cs*lx-sn*ly);o.cy=by-(sn*lx+cs*ly);
+}
+return o;
+};
+return{bw,bh,corners,minScale,covers,fit};
+}
+const lerpBox=(a,b,t)=>({l:a.l+(b.l-a.l)*t,t:a.t+(b.t-a.t)*t,r:a.r+(b.r-a.r)*t,b:a.b+(b.b-a.b)*t});
+function openCropper(sheetEl,file,{ratios,mode}={}){
+return new Promise(async resolve=>{
+if(!isBlob(file)||NO_RESIZE.test(file.type))return resolve({keep:true});
+let size,proxy;
+try{
+size=await probeSize(file);
+const pk=Math.min(1,CROP_PROXY/Math.max(size.w,size.h));
+proxy=await decodeBitmap(file,Math.max(1,Math.round(size.w*pk)),Math.max(1,Math.round(size.h*pk)));
+}catch{return resolve({keep:true});}
+const SW=size.w,SH=size.h,PK=proxy.w/SW;
+const G=cropGeom(SW,SH),{bw,bh}=G;
+sheetEl.querySelector('.cr')?.remove();
+const root=D.createElement('div');
+root.className='cr';
+root.innerHTML=`<div class="cr-hd"><button class="cr-x" data-a="cancel" aria-label="取消">${ICON.x}</button><b>裁剪</b><button class="cr-ok" data-a="ok">完成</button></div><div class="cr-stage"><canvas></canvas></div><div class="cr-pn"><div class="cr-chips">${ratios.map((r, i) => `<button data-r="${r[1]}"${i === 0 ? ' class="on"' : ''}>${r[0]}</button>`).join('')}</div><div class="cr-tools"><button data-a="rotL">↺ 90°</button><button data-a="rotR">↻ 90°</button><button data-a="flip">⇋ 镜像</button><span class="sp"></span><button data-a="blank" title="允许图片小于裁剪框，空白处透明">留白</button><button data-a="reset">重置</button></div><div class="cr-rot"><span>角度</span><input type="range" min="-45" max="45" step="0.5" value="0"><output>0°</output></div><div class="cr-info"></div></div>`;
+sheetEl.appendChild(root);
+const stage=root.querySelector('.cr-stage'),cv=root.querySelector('canvas'),ctx=cv.getContext('2d');
+const slider=root.querySelector('.cr-rot input'),sOut=root.querySelector('.cr-rot output');
+const info=root.querySelector('.cr-info'),okBtn=root.querySelector('.cr-ok');
+const chipEls=[...root.querySelectorAll('.cr-chips button')];
+let VW=0,VH=0,dpr=1;
+let v={cx:0,cy:0,s:1,ang:0,fx:1};
+let box={l:0,t:0,r:0,b:0};
+let q90=0,fine=0;
+let ratio=ratios[0][1],rflip=false,cover=true,g=null,busy=false,raf=0,anim=0,init=null;
+const ptrs=new Map();
+const fitV=()=>{v=G.fit(v,box,cover);};
+const snap=()=>({v:{...v},box:{...box}});
+const req=()=>{if(!raf)raf=W.requestAnimationFrame(draw);};
+function fitAll(){
+const s=Math.min((VW-CROP_PAD*2)/SW,(VH-CROP_PAD*2)/SH);
+v={cx:VW/2,cy:VH/2,s,ang:0,fx:1};
+box={l:VW/2-SW*s/2,t:VH/2-SH*s/2,r:VW/2+SW*s/2,b:VH/2+SH*s/2};
+q90=0;fine=0;ratio=ratios[0][1];rflip=false;
+}
+function layout(first){
+const r=stage.getBoundingClientRect();
+const w=Math.max(120,Math.round(r.width)),h=Math.max(120,Math.round(r.height));
+dpr=Math.min(W.devicePixelRatio||1,2);
+cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
+if(first){VW=w;VH=h;fitAll();init=snap();}
+else if(w!==VW||h!==VH){
+const f=Math.min(w/VW,h/VH),mx=x=>w/2+(x-VW/2)*f,my=y=>h/2+(y-VH/2)*f;
+const mb=b=>({l:mx(b.l),t:my(b.t),r:mx(b.r),b:my(b.b)});
+v={...v,cx:mx(v.cx),cy:my(v.cy),s:v.s*f};
+box=mb(box);
+init={v:{...init.v,cx:mx(init.v.cx),cy:my(init.v.cy),s:init.v.s*f},box:mb(init.box)};
+VW=w;VH=h;
+}
+draw();
+}
+const ratioVal=()=>{
+if(ratio==='free')return null;
+if(ratio==='orig')return(Math.abs(q90)%2)?SH/SW:SW/SH;
+const r=parseFloat(ratio)||1;
+return rflip?1/r:r;
+};
+function boxForRatio(){
+const r=ratioVal();
+if(!r)return box;
+const aw=VW-CROP_PAD*2,ah=VH-CROP_PAD*2;
+let w,h;if(aw/ah>r){h=ah;w=h*r;}else{w=aw;h=w/r;}
+return{l:(VW-w)/2,t:(VH-h)/2,r:(VW+w)/2,b:(VH+h)/2};
+}
+function animateTo(nv,nb,ms=200){
+W.cancelAnimationFrame(anim);
+const v0={...v},b0={...box},t0=performance.now();
+const step=now=>{
+const k=Math.min(1,(now-t0)/ms),e=1-Math.pow(1-k,3);
+for(const key of['cx','cy','s','ang','fx'])v[key]=v0[key]+(nv[key]-v0[key])*e;
+for(const key of['l','t','r','b'])box[key]=b0[key]+(nb[key]-b0[key])*e;
+draw();
+anim=k<1?W.requestAnimationFrame(step):0;
+};
+anim=W.requestAnimationFrame(step);
+}
+function rotated(deg){
+const bx=(box.l+box.r)/2,by=(box.t+box.b)/2,a=deg*RAD,cs=Math.cos(a),sn=Math.sin(a);
+const dx=v.cx-bx,dy=v.cy-by;
+return{...v,ang:v.ang+deg,cx:bx+cs*dx-sn*dy,cy:by+sn*dx+cs*dy};
+}
+function zoomAt(px,py,f){
+const lo=cover?G.minScale(box,v.ang):0.02,hi=Math.max(CROP_MAXS,lo);
+const ns=Math.min(Math.max(v.s*f,lo),hi),k=ns/v.s;
+v.cx=px+(v.cx-px)*k;v.cy=py+(v.cy-py)*k;v.s=ns;
+fitV();
+}
+function outDims(){
+const cap=(OPT[mode]||OPT.smart)[0];
+const w=bw(box)/v.s,h=bh(box)/v.s,f=Math.min(1,cap/Math.max(w,h));
+return{w:Math.max(1,Math.round(w*f)),h:Math.max(1,Math.round(h*f))};
+}
+let lastInfo='';
+function draw(){
+raf=0;
+if(!VW)return;
+ctx.setTransform(dpr,0,0,dpr,0,0);
+ctx.clearRect(0,0,VW,VH);
+ctx.save();
+ctx.translate(v.cx,v.cy);ctx.rotate(v.ang*RAD);ctx.scale(v.s*v.fx*SW/proxy.w,v.s*SH/proxy.h);
+ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='low';
+ctx.drawImage(proxy.src,-proxy.w/2,-proxy.h/2);
+ctx.restore();
+const{l,t,r,b}=box,w=r-l,h=b-t;
+ctx.fillStyle='rgba(6,8,12,.62)';
+ctx.beginPath();ctx.rect(0,0,VW,VH);ctx.rect(l,t,w,h);ctx.fill('evenodd');
+ctx.lineWidth=1;ctx.strokeStyle='rgba(255,255,255,.92)';
+ctx.strokeRect(l+.5,t+.5,w-1,h-1);
+if(g){
+ctx.strokeStyle='rgba(255,255,255,.32)';ctx.beginPath();
+for(let i=1;i<=2;i++){ctx.moveTo(l+w*i/3,t);ctx.lineTo(l+w*i/3,b);ctx.moveTo(l,t+h*i/3);ctx.lineTo(r,t+h*i/3);}
+ctx.stroke();
+}
+ctx.strokeStyle='#fff';ctx.lineWidth=3.5;ctx.lineCap='round';ctx.lineJoin='round';
+const L=Math.min(20,w/3,h/3);
+ctx.beginPath();
+ctx.moveTo(l,t+L);ctx.lineTo(l,t);ctx.lineTo(l+L,t);
+ctx.moveTo(r-L,t);ctx.lineTo(r,t);ctx.lineTo(r,t+L);
+ctx.moveTo(r,b-L);ctx.lineTo(r,b);ctx.lineTo(r-L,b);
+ctx.moveTo(l+L,b);ctx.lineTo(l,b);ctx.lineTo(l,b-L);
+const mx=(l+r)/2,my=(t+b)/2;
+if(w>100){ctx.moveTo(mx-11,t);ctx.lineTo(mx+11,t);ctx.moveTo(mx-11,b);ctx.lineTo(mx+11,b);}
+if(h>100){ctx.moveTo(l,my-11);ctx.lineTo(l,my+11);ctx.moveTo(r,my-11);ctx.lineTo(r,my+11);}
+ctx.stroke();
+const o=outDims(),txt=`输出 ${o.w} × ${o.h} px`;
+if(txt!==lastInfo){lastInfo=txt;info.textContent=txt;}
+const fs=fine.toFixed(1).replace(/\.0$/,'')+'°';
+if(sOut.textContent!==fs){sOut.textContent=fs;slider.value=fine;}
+}
+const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
+function hit(x,y,type){
+const{l,t,r,b}=box;
+const H=Math.min(type==='mouse'?14:26,Math.min(r-l,b-t)/3);
+const dL=Math.abs(x-l),dR=Math.abs(x-r),dT=Math.abs(y-t),dB=Math.abs(y-b);
+const inX=x>l-H&&x<r+H,inY=y>t-H&&y<b+H;
+const wx=dL<H&&dL<=dR?'w':dR<H?'e':'',wy=dT<H&&dT<=dB?'n':dB<H?'s':'';
+if(wx&&wy&&inX&&inY)return wy+wx;
+if(wy&&inX)return wy;
+if(wx&&inY)return wx;
+return'';
+}
+const CUR={n:'ns-resize',s:'ns-resize',e:'ew-resize',w:'ew-resize',nw:'nwse-resize',se:'nwse-resize',ne:'nesw-resize',sw:'nesw-resize'};
+function resizeBox(px,py){
+const b0=g.b0,dx=px-g.x0,dy=py-g.y0,h=g.h;
+const bd={l:6,t:6,r:VW-6,b:VH-6},r0=ratioVal();
+let nb;
+if(!r0){
+nb={...b0};
+if(h.includes('w'))nb.l=Math.min(Math.max(b0.l+dx,bd.l),b0.r-CROP_MIN);
+if(h.includes('e'))nb.r=Math.max(Math.min(b0.r+dx,bd.r),b0.l+CROP_MIN);
+if(h.includes('n'))nb.t=Math.min(Math.max(b0.t+dy,bd.t),b0.b-CROP_MIN);
+if(h.includes('s'))nb.b=Math.max(Math.min(b0.b+dy,bd.b),b0.t+CROP_MIN);
+}else{
+const w0=bw(b0),h0=bh(b0);
+const sx=h.includes('w')?-1:h.includes('e')?1:0,sy=h.includes('n')?-1:h.includes('s')?1:0;
+let nw=w0+sx*dx,nh=h0+sy*dy;
+if(sx&&sy){if(Math.abs(nw/w0-1)>=Math.abs(nh/h0-1))nh=nw/r0;else nw=nh*r0;}
+else if(sx)nh=nw/r0;else nw=nh*r0;
+const mcx=(b0.l+b0.r)/2,mcy=(b0.t+b0.b)/2;
+const maxW=Math.min(
+sx<0?b0.r-bd.l:sx>0?bd.r-b0.l:2*Math.min(mcx-bd.l,bd.r-mcx),
+(sy<0?b0.b-bd.t:sy>0?bd.b-b0.t:2*Math.min(mcy-bd.t,bd.b-mcy))*r0);
+nw=Math.max(Math.max(CROP_MIN,CROP_MIN*r0),Math.min(nw,maxW));nh=nw/r0;
+const l=sx<0?b0.r-nw:sx>0?b0.l:mcx-nw/2,t=sy<0?b0.b-nh:sy>0?b0.t:mcy-nh/2;
+nb={l,t,r:l+nw,b:t+nh};
+}
+if(cover&&!G.covers(nb,v)){
+let lo=0,hi=1;
+for(let i=0;i<12;i++){const m=(lo+hi)/2;G.covers(lerpBox(box,nb,m),v)?lo=m:hi=m;}
+nb=lerpBox(box,nb,lo);
+}
+box=nb;fitV();
+}
+cv.addEventListener('pointerdown',e=>{
+if(busy)return;
+e.preventDefault();
+W.cancelAnimationFrame(anim);anim=0;
+try{cv.setPointerCapture(e.pointerId);}catch{}
+const p=pos(e);ptrs.set(e.pointerId,{x:p.x,y:p.y});
+if(ptrs.size===1){
+const hh=hit(p.x,p.y,e.pointerType);
+g=hh?{t:'rs',h:hh,x0:p.x,y0:p.y,b0:{...box}}:{t:'pan',x:p.x,y:p.y};
+}else if(ptrs.size===2){
+const[a,b]=[...ptrs.values()];
+g={t:'pz',d:Math.hypot(a.x-b.x,a.y-b.y)||1,mx:(a.x+b.x)/2,my:(a.y+b.y)/2};
+}
+req();
+});
+cv.addEventListener('pointermove',e=>{
+const p=ptrs.get(e.pointerId),n=pos(e);
+if(!p){if(e.pointerType==='mouse'&&!busy)cv.style.cursor=CUR[hit(n.x,n.y,'mouse')]||'grab';return;}
+p.x=n.x;p.y=n.y;
+if(!g)return;
+if(g.t==='pan'&&ptrs.size===1){v.cx+=n.x-g.x;v.cy+=n.y-g.y;g.x=n.x;g.y=n.y;fitV();}
+else if(g.t==='rs'&&ptrs.size===1)resizeBox(n.x,n.y);
+else if(g.t==='pz'&&ptrs.size===2){
+const[a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y)||1,mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+v.cx+=mx-g.mx;v.cy+=my-g.my;
+zoomAt(mx,my,d/g.d);
+g.d=d;g.mx=mx;g.my=my;
+}
+req();
+});
+const up=e=>{
+if(!ptrs.delete(e.pointerId))return;
+try{cv.releasePointerCapture(e.pointerId);}catch{}
+if(ptrs.size===1){const p=[...ptrs.values()][0];g={t:'pan',x:p.x,y:p.y};}
+else if(!ptrs.size)g=null;
+req();
+};
+cv.addEventListener('pointerup',up);
+cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{
+e.preventDefault();
+if(busy)return;
+W.cancelAnimationFrame(anim);anim=0;
+const p=pos(e);
+zoomAt(p.x,p.y,Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)));
+req();
+},{passive:false});
+const setRatio=val=>{
+if(val===ratio&&val!=='free'&&val!=='orig'&&Math.abs((parseFloat(val)||1)-1)>1e-3)rflip=!rflip;
+else{ratio=val;rflip=false;}
+chipEls.forEach(c=>c.classList.toggle('on',c.dataset.r===ratio));
+if(ratio==='free')return;
+const nb=boxForRatio();
+animateTo(G.fit(v,nb,cover),nb);
+};
+const rot90=d=>{
+q90+=d/90;
+const nv=rotated(d);
+const nb=ratio==='orig'?boxForRatio():box;
+animateTo(G.fit(nv,nb,cover),nb);
+};
+const flipH=()=>{
+const bx=(box.l+box.r)/2;
+v={...v,cx:2*bx-v.cx,fx:-v.fx,ang:-v.ang};
+q90=-q90;fine=-fine;
+fitV();req();
+};
+const reset=()=>{
+const keepCover=cover;
+W.cancelAnimationFrame(anim);
+const cur=snap();
+fitAll();const tv={...v},tb={...box};
+v=cur.v;box=cur.box;cover=keepCover;
+chipEls.forEach((c,i)=>c.classList.toggle('on',i===0));
+animateTo(tv,tb);
+};
+slider.addEventListener('input',()=>{
+if(busy)return;
+W.cancelAnimationFrame(anim);anim=0;
+const nf=parseFloat(slider.value)||0;
+v=rotated(q90*90+nf-v.ang);fine=nf;
+fitV();req();
+});
+slider.addEventListener('dblclick',()=>{slider.value=0;slider.dispatchEvent(new Event('input'));});
+const dirty=()=>{
+const a=init.v,c=v,b0=init.box;
+return Math.abs(a.cx-c.cx)>0.5||Math.abs(a.cy-c.cy)>0.5||Math.abs(a.s-c.s)>1e-4||Math.abs(a.ang-c.ang)>0.01||a.fx!==c.fx||
+['l','t','r','b'].some(k=>Math.abs(b0[k]-box[k])>0.5);
+};
+let ro=null;
+const onKey=e=>{if(e.key==='Escape')end({cancelled:true});else if(e.key==='Enter')finish();};
+function end(res){
+W.cancelAnimationFrame(raf);W.cancelAnimationFrame(anim);
+ro?.disconnect();W.removeEventListener('keydown',onKey,true);
+proxy.close();root.remove();
+resolve(res);
+}
+async function finish(){
+if(busy)return;
+busy=true;okBtn.disabled=true;okBtn.textContent='处理中…';
+try{
+if(!dirty())return end({keep:true});
+const o=outDims(),hole=!G.covers(box,v);
+let full=proxy;
+if(PK<0.999){try{full=await decodeBitmap(file,SW,SH);}catch{full=proxy;}}
+const c=mkCanvas(o.w,o.h),x=c.getContext('2d');
+x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+const sx=o.w/bw(box),sy=o.h/bh(box);
+x.setTransform(sx,0,0,sy,-box.l*sx,-box.t*sy);
+x.translate(v.cx,v.cy);x.rotate(v.ang*RAD);
+x.scale(v.s*v.fx*SW/full.w,v.s*SH/full.h);
+x.drawImage(full.src,-full.w/2,-full.h/2);
+if(full!==proxy)full.close();
+const thumb=await makeThumb(c,o.w,o.h);
+const{blob,fmt}=await encodeCanvas(c,mode,hole);
+freeCanvas(c);
+if(!blob)throw new Error('编码失败');
+end({blob,meta:{fmt,w:o.w,h:o.h,origSize:file.size,finalSize:blob.size},thumb});
+}catch{
+busy=false;okBtn.disabled=false;okBtn.textContent='完成';
+end({keep:true});
+}
+}
+root.addEventListener('click',e=>{
+const el=e.target.closest('button');if(!el||busy)return;
+if(el.dataset.r)return setRatio(el.dataset.r);
+const a=el.dataset.a;
+if(a==='cancel')end({cancelled:true});
+else if(a==='ok')finish();
+else if(a==='rotL')rot90(-90);
+else if(a==='rotR')rot90(90);
+else if(a==='flip')flipH();
+else if(a==='reset')reset();
+else if(a==='blank'){
+cover=!cover;el.classList.toggle('on',!cover);
+if(cover)animateTo(G.fit(v,box,true),{...box});
+}
+});
+W.addEventListener('keydown',onKey,true);
+layout(true);
+W.requestAnimationFrame(()=>layout(false));
+if(typeof W.ResizeObserver==='function'){ro=new W.ResizeObserver(()=>layout(false));ro.observe(stage);}
+});
+}
+let isNuking=false;
+const DB_VER=1;
+const DB_NEW=DB_NAME+'_v3';
+function openLegacyDb(){
+return new Promise(res=>{
+let done=false,req;
+const fin=v=>{if(!done){done=true;clearTimeout(tm);res(v);}};
+const tm=setTimeout(()=>fin(null),2500);
+try{req=indexedDB.open(DB_NAME);}catch{return fin(null);}
+req.onsuccess=()=>fin(req.result);
+req.onerror=()=>fin(null);
+req.onblocked=()=>fin(null);
+});
+}
+const dropLegacyDb=()=>{try{indexedDB.deleteDatabase(DB_NAME);}catch{}};
+const isReq=o=>!!o&&typeof o==='object'&&'readyState'in o&&'result'in o;
+const IDB={
+_db:null,_ready:null,_q:Promise.resolve(),
+_open(){
+return new Promise((res,rej)=>{
+const timer=setTimeout(()=>rej(new Error('数据库打开超时')),8000);
+const req=indexedDB.open(DB_NEW,DB_VER);
+req.onupgradeneeded=()=>{
+const db=req.result;
+for(const n of NEW_STORES)if(!db.objectStoreNames.contains(n))db.createObjectStore(n);
+};
+req.onsuccess=()=>{
+clearTimeout(timer);
+const db=req.result;
+db.onversionchange=()=>{db.close();this._db=null;this._ready=null;};
+res(db);
+};
+req.onerror=()=>{clearTimeout(timer);rej(req.error||new Error('数据库打开失败'));};
+});
+},
+ready(){
+if(isNuking)return Promise.reject(new Error('Nuking'));
+if(!this._ready){
+this._ready=this._open()
+.then(async db=>{this._db=db;migrateLegacy(db).catch(()=>{});return db;})
+.catch(e=>{this._ready=null;throw e;});
+}
+return this._ready;
+},
+_tx(db,names,mode,fn){
+return new Promise((res,rej)=>{
+let out,t;
+try{t=db.transaction(names,mode);}catch(e){return rej(e);}
+t.oncomplete=()=>res(isReq(out)?out.result:out);
+t.onerror=()=>rej(t.error||new Error('事务失败'));
+t.onabort=()=>rej(t.error||new Error('事务中止'));
+try{out=fn(t);}catch(e){try{t.abort();}catch{}rej(e);}
+});
+},
+async run(names,mode,fn){return this._tx(await this.ready(),names,mode,fn);},
+mutate(fn){const p=this._q.then(fn);this._q=p.catch(()=>{});return p;},
+async _putImage(db,blob,meta,thumb){
+const id=await blobId(blob);
+const has=await this._tx(db,'bmeta','readonly',t=>t.objectStore('bmeta').count(id));
+if(!has){
+await this._tx(db,['blobs','bmeta','thumbs'],'readwrite',t=>{
+t.objectStore('blobs').put(blob,id);
+t.objectStore('bmeta').put({size:blob.size,type:blob.type||'',fmt:meta?.fmt||'',w:meta?.w||0,h:meta?.h||0,orig:meta?.origSize||blob.size,t:Date.now()},id);
+if(thumb)t.objectStore('thumbs').put(thumb,id);
+});
+}else if(thumb){
+await this._tx(db,'thumbs','readwrite',t=>t.objectStore('thumbs').count(id).onsuccess=e=>{if(!e.target.result)t.objectStore('thumbs').put(thumb,id);});
+}
+return id;
+},
+putImage(blob,meta,thumb){return this.mutate(async()=>this._putImage(await this.ready(),blob,meta,thumb));},
+blob(id){return this.run('blobs','readonly',t=>t.objectStore('blobs').get(id));},
+thumb(id){return this.run('thumbs','readonly',t=>t.objectStore('thumbs').get(id));},
+setThumb(id,b){
+return this.mutate(async()=>{
+const db=await this.ready();
+if(await this._tx(db,'bmeta','readonly',t=>t.objectStore('bmeta').count(id)))await this._tx(db,'thumbs','readwrite',t=>t.objectStore('thumbs').put(b,id));
+});
+},
+async metas(ids){
+const uniq=[...new Set(ids)];
+if(!uniq.length)return new Map();
+const rs=await this.run('bmeta','readonly',t=>uniq.map(id=>t.objectStore('bmeta').get(id)));
+return new Map(uniq.map((id,i)=>[id,rs[i].result]).filter(([,m])=>m));
+},
+async getMap(key){const r=await this.run('maps','readonly',t=>t.objectStore('maps').get(key));return r?.items||{};},
+async _putMap(db,key,items){await this._tx(db,'maps','readwrite',t=>t.objectStore('maps').put({items},key));},
+setMap(key,items){return this.mutate(async()=>{const db=await this.ready();await this._putMap(db,key,items);await this._gc(db);return items;});},
+editMap(key,fn){
+return this.mutate(async()=>{
+const db=await this.ready();
+const r=await this._tx(db,'maps','readonly',t=>t.objectStore('maps').get(key));
+const items=r?.items||{};
+await fn(items);
+await this._putMap(db,key,items);
+await this._gc(db);
+return items;
+});
+},
+commitImage(key,url,blob,meta,thumb){
+return this.mutate(async()=>{
+const db=await this.ready();
+const id=await this._putImage(db,blob,meta,thumb);
+const r=await this._tx(db,'maps','readonly',t=>t.objectStore('maps').get(key));
+const items=r?.items||{};
+items[url]={k:'blob',id};
+await this._putMap(db,key,items);
+await this._gc(db);
+return id;
+});
+},
+remapIds(m){
+return this.mutate(async()=>{
+const db=await this.ready(),hasP=db.objectStoreNames.contains('presets'),names=hasP?['maps','presets']:['maps'];
+const fix=items=>{let ch=false;for(const e of Object.values(items||{}))if(e?.k==='blob'&&m[e.id]){e.id=m[e.id];ch=true;}return ch;};
+const rs=await this._tx(db,names,'readonly',t=>[t.objectStore('maps').getAllKeys(),t.objectStore('maps').getAll(),hasP?t.objectStore('presets').getAllKeys():null,hasP?t.objectStore('presets').getAll():null]);
+const[mk,mv,pk,pv]=rs.map(r=>r?.result||[]);
+await this._tx(db,names,'readwrite',t=>{
+mk.forEach((k,i)=>{if(fix(mv[i]?.items))t.objectStore('maps').put(mv[i],k);});
+pk.forEach((k,i)=>{let ch=false;(pv[i]||[]).forEach(p=>{if(fix(p.items))ch=true;});if(ch)t.objectStore('presets').put(pv[i],k);});
+});
+await this._gc(db);
+});
+},
+async _gc(db){
+const hasPresets=db.objectStoreNames.contains('presets');
+const rs=await this._tx(db,hasPresets?['maps','presets','bmeta']:['maps','bmeta'],'readonly',t=>[
+t.objectStore('maps').getAll(),t.objectStore('bmeta').getAllKeys(),hasPresets?t.objectStore('presets').getAll():null,
+]);
+const used=new Set();
+const scan=items=>{for(const e of Object.values(items||{}))if(e?.k==='blob')used.add(e.id);};
+(rs[0].result||[]).forEach(m=>scan(m?.items));
+(rs[2]?.result||[]).forEach(list=>(list||[]).forEach(p=>scan(p.items)));
+const dead=(rs[1].result||[]).filter(k=>!used.has(k));
+if(!dead.length)return 0;
+await this._tx(db,['blobs','bmeta','thumbs'],'readwrite',t=>dead.forEach(id=>{t.objectStore('blobs').delete(id);t.objectStore('bmeta').delete(id);t.objectStore('thumbs').delete(id);}));
+return dead.length;
+},
+gc(){return this.mutate(async()=>this._gc(await this.ready()));},
+async stats(){
+const db=await this.ready();
+const hasPresets=db.objectStoreNames.contains('presets');
+const rs=await this._tx(db,hasPresets?['maps','presets','bmeta']:['maps','bmeta'],'readonly',t=>[
+t.objectStore('maps').getAllKeys(),t.objectStore('maps').getAll(),
+t.objectStore('bmeta').getAllKeys(),t.objectStore('bmeta').getAll(),
+hasPresets?t.objectStore('presets').getAllKeys():null,hasPresets?t.objectStore('presets').getAll():null,
+]);
+const R=i=>rs[i]?.result||[];
+return{
+maps:new Map(R(0).map((k,i)=>[k,R(1)[i]?.items||{}])),
+metas:new Map(R(2).map((k,i)=>[k,R(3)[i]])),
+presets:new Map(R(4).map((k,i)=>[k,R(5)[i]||[]])),
+};
+},
+deleteKey(key){
+return this.mutate(async()=>{
+const db=await this.ready();
+await this._tx(db,db.objectStoreNames.contains('presets')?['maps','presets']:['maps'],'readwrite',t=>{
+t.objectStore('maps').delete(key);
+if(db.objectStoreNames.contains('presets'))t.objectStore('presets').delete(key);
+});
+await this._gc(db);
+});
+},
+async clearAll(){
+isNuking=true;
+try{if(this._db){this._db.close();this._db=null;}this._ready=null;}catch{}
+return new Promise(res=>{
+dropLegacyDb();
+const req=indexedDB.deleteDatabase(DB_NEW);
+req.onsuccess=req.onerror=req.onblocked=()=>{isNuking=false;res();};
+});
+},
+};
+async function legacyToItems(db,old){
+const items={};
+for(const[url,val]of Object.entries(old||{})){
+if(typeof val==='string')items[url]={k:'link',url:val};
+else if(val&&val.type==='bgm-avatar'&&(val.role==='user'||val.role==='char'))items[url]={k:'avatar',role:val.role};
+else{
+const b=isBlob(val)?val:(val&&isBlob(val.data)?val.data:null);
+if(b){const m=val.meta||{};items[url]={k:'blob',id:await IDB._putImage(db,b,{fmt:m.fmt,origSize:m.origSize},null)};}
+}
+}
+return items;
+}
+async function recompressAll(mode='compact'){
+const st=await IDB.stats(),cap=OPT[mode][0],remap={};
+let saved=0,n=0;
+for(const[id,m]of st.metas){
+if(!m||NO_RESIZE.test(m.type||'')||(m.size<150*1024&&Math.max(m.w,m.h)<=cap))continue;
+const b=await IDB.blob(id);
+if(!isBlob(b))continue;
+const r=await ingestFile(b,mode);
+if(r.blob===b||r.blob.size>b.size*0.9)continue;
+remap[id]=await IDB.putImage(r.blob,{...r.meta,origSize:m.orig||b.size},r.thumb);
+saved+=b.size-r.blob.size;n++;
+}
+if(n)await IDB.remapIds(remap);
+return{n,saved};
+}
+const liveUrls=new Map();
+async function urlOfImage(id){
+if(liveUrls.has(id))return liveUrls.get(id);
+let b=await IDB.blob(id);
+if(!isBlob(b)){await new Promise(r=>setTimeout(r,80));b=await IDB.blob(id);}
+if(!isBlob(b)||!b.size)return'';
+const u=URL.createObjectURL(b);
+liveUrls.set(id,u);
+return u;
+}
+function pruneUrls(keep){
+for(const[id,u]of liveUrls)if(!keep.has(id)){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+}
+const thumbUrls=new Map();
+async function thumbUrlOf(id){
+if(thumbUrls.has(id))return thumbUrls.get(id);
+let tb=await IDB.thumb(id);
+if(!isBlob(tb)){
+const full=await IDB.blob(id);
+tb=full?await thumbFromBlob(full):null;
+if(tb)IDB.setThumb(id,tb).catch(()=>{});
+else if(full)return urlOfImage(id);
+}
+if(!tb)return'';
+const u=URL.createObjectURL(tb);
+thumbUrls.set(id,u);
+return u;
+}
+function dropThumbUrls(){thumbUrls.forEach(u=>{try{URL.revokeObjectURL(u);}catch{}});thumbUrls.clear();}
+function onTavern(name,fn){
+try{
+const on=typeof eventOn==='function'?eventOn:W.eventOn,evs=typeof tavern_events!=='undefined'?tavern_events:W.tavern_events;
+if(on&&evs?.[name])on(evs[name],fn);
+}catch{}
+}
+const modalOpen=()=>!!ui?.ov?.classList.contains('open');
+let boundAvatarRoles=new Set();
+let lastAvatarSignature='';
+let avatarRefreshBusy=false;
+let overrideApplyVersion=0;
+let lastAppliedCss=null;
+let searchQuery='';
+let filterMode='all';
+let isDevMode=store.raw('ST_BGM_DevMode')==='true';
+D.querySelectorAll(`[${TAG_ATTR}]`).forEach(e=>e.remove());
+const escapeRegExp=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+function getCurrentThemeName(){
+for(const doc of getDocs()){
+const w=doc.defaultView||W,$=w.jQuery||W.jQuery;
+const raw=$?($('#themes').val()||$('#theme').val()):(doc.getElementById('themes')?.value||doc.getElementById('theme')?.value||'');
+const val=String(raw||'').trim();
+if(val)return val.replace(/\.(css|less)$/i,'');
+const link=doc.querySelector('link[href*="/themes/"]');
+if(link){
+const m=link.getAttribute('href').match(/\/themes\/([^./]+)/);
+if(m?.[1])return decodeURIComponent(m[1]);
+}
+}
+const st=W.power_user||W.settings||window.power_user||window.settings;
+const vt=st?.theme||st?.visual_theme;
+return vt?String(vt).replace(/\.(css|less)$/i,''):'Default_Theme';
+}
+async function migrateLegacy(db){
+if(await IDB._tx(db,'kv','readonly',t=>t.objectStore('kv').get('legacy_done')))return;
+const ldb=await openLegacyDb();
+if(!ldb)return;
+try{
+const has=n=>ldb.objectStoreNames.contains(n);
+if(has(STORE_OVERRIDES)){
+const keys=await IDB._tx(ldb,STORE_OVERRIDES,'readonly',t=>t.objectStore(STORE_OVERRIDES).getAllKeys());
+for(const th of keys){
+const old=await IDB._tx(ldb,STORE_OVERRIDES,'readonly',t=>t.objectStore(STORE_OVERRIDES).get(th));
+const items=await legacyToItems(db,old);
+const cur=await IDB._tx(db,'maps','readonly',t=>t.objectStore('maps').get(th));
+await IDB._tx(db,'maps','readwrite',t=>t.objectStore('maps').put({items:{...items,...(cur?.items||{})}},th));
+}
+}
+if(has(STORE_PRESETS)){
+const keys=await IDB._tx(ldb,STORE_PRESETS,'readonly',t=>t.objectStore(STORE_PRESETS).getAllKeys());
+for(const th of keys){
+if(await IDB._tx(db,'presets','readonly',t=>t.objectStore('presets').get(th)))continue;
+const old=await IDB._tx(ldb,STORE_PRESETS,'readonly',t=>t.objectStore(STORE_PRESETS).get(th));
+const list=[];
+for(const p of Array.isArray(old)?old:[])list.push({name:p.name,items:await legacyToItems(db,p.data)});
+await IDB._tx(db,'presets','readwrite',t=>t.objectStore('presets').put(list,th));
+}
+}
+await IDB._tx(db,'kv','readwrite',t=>t.objectStore('kv').put(true,'legacy_done'));
+setTimeout(()=>forceSync(),50);
+}finally{try{ldb.close();}catch{}}
+dropLegacyDb();
+}
+IDB.getPresets=async t=>(await IDB.run('presets','readonly',tx=>tx.objectStore('presets').get(t)))||[];
+IDB.setPresets=(t,list)=>IDB.mutate(async()=>{
+const db=await IDB.ready();
+await IDB._tx(db,'presets','readwrite',tx=>tx.objectStore('presets').put(list,t));
+await IDB._gc(db);
+});
+function getCssTextarea(){
+for(const doc of getDocs()){
+for(const sel of['#CustomCSS','#CustomCSS-textAreaBlock textarea','#customCSS','textarea[data-for="CustomCSS"]','textarea[data-for="customCSS"]']){
+const el=doc.querySelector(sel);
+if(el)return el;
+}
+}
+return null;
+}
+const HINTS=[
+[/#user_avatar_block|\.user_avatar|user_avatar|\[is_user\s*=\s*["']true["']\][^}]*\.avatar/i,'用户头像'],
+[/#group_avatar|\.group_avatar|groupAvatar/i,'群组头像'],
+[/#avatar_div|\.avatar_load|\.char_avatar|character_avatar|\[is_user\s*=\s*["']false["']\][^}]*\.avatar/i,'角色头像'],
+[/\.mesAvatarWrapper/i,'气泡头像框装饰'],
+[/#sheld|--bg-image|--background-image|--chat-bg|#bg1\b/i,'聊天背景图'],
+[/#top-settings-holder|#top-bar|#extensionTopBar|\.top-bar|--top-bg|--topbar/i,'顶栏背景/装饰'],
+[/#send_form|#form_sheld|--send-bg|--bottom-bg/i,'底栏发送框装饰'],
+[/#leftNavDrawerIcon|#sys-settings-button|#ai-config-button|\.drawer-icon/i,'顶栏功能图标'],
+[/\.drawer-content|\.extension_menu|#select_chat_popup|dialog\.popup/i,'抽屉/弹窗背景'],
+[/(?:^|\s)(?:body|html)(?:[^-\w]|$)/i,'全局页面背景'],
+[/\.mes::before/i,'气泡顶部拼接图'],
+[/\.mes::after/i,'气泡底部尾图'],
+[/\.mes_reasoning/i,'思维链栏装饰'],
+[/\.mes\b/i,'聊天气泡背景'],
+[/blockquote/i,'引用块背景'],
+[/\bhr::after|\bhr\b|--divider-image/i,'分割线贴图'],
+[/\.fa-pencil|\.fa-ellipsis|\.fa-star|\.extraMesButtonsHint|\.mes_edit|\.mes_button/i,'气泡操作按钮'],
+[/#options_button|#extensionsMenuButton|#send_but|#mes_stop|#quick-reply/i,'底栏功能按钮'],
+[/slider-thumb|slider-runnable-track|input\[type=["']?range/i,'滑块轨道/手柄'],
+[/\bbackground(?:-image|-color)?\b/i,'背景图'],
+[/\bcontent\b/i,'图标/内容贴图'],
+];
+const CMT_TOKEN=/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(?<![:\w\/])\/\/[^\r\n]*|\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/g;
+const CMT_EDGE_L=/^[\s=\-+#*·•|/\\_～~>《》【】\[\]]+/;
+const CMT_EDGE_R=/[\s=\-+#*·•|/\\_～~<《》【】\[\]]+$/;
+const CMT_NUM=/^(?:\d{1,2}|[①-⑳]|[一二三四五六七八九十]{1,3})\s*[.、)）:：\-]\s*(?!\d)/;
+const CMT_BAD=/^(?:@|https?:|www\.|author|version|ver\.?\s*\d|license|copyright|by\s|created|updated|date\b|作者|版本|更新|声明|请勿|禁止|转载|二改|三改|群号|qq)/i;
+function commentLines(raw){
+return raw.replace(/^\/\*+|\*+\/$/g,'').replace(/^<!--|-->$/g,'').replace(/^\/\/+/,'')
+.split(/\r?\n/)
+.map(l=>l.replace(CMT_EDGE_L,'').replace(CMT_EDGE_R,'').replace(CMT_NUM,'').replace(/\s+/g,' ').trim())
+.filter(Boolean);
+}
+const CMT_EMOJI=/^[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\s→←↑↓⬆⬇➡⬅▶▷►◆◇●○■□★☆※]+/u;
+const CMT_HINT=/\s*[（(][^）)]*(?:换成|替换|改成|改为|填入|填写|填你|你的|自行|https?:|\.\.\.|…)[^）)]*[）)]\s*$/;
+function validLabel(l){
+const t=l.replace(CMT_EMOJI,'').replace(CMT_HINT,'').trim();
+if(t.length>=2&&/\p{L}/u.test(t))l=t;
+if(l.length<2||l.length>60)return'';
+if(/[{};]/.test(l)||/url\(|#[0-9a-f]{3,8}\b/i.test(l))return'';
+if(/^[\w-]+\s*:\s*\S/.test(l)||CMT_BAD.test(l)||!/\p{L}/u.test(l))return'';
+return l.length>36?l.slice(0,36)+'…':l;
+}
+const cmtCache={text:null,info:null};
+function analyzeText(text){
+if(cmtCache.text===text)return cmtCache.info;
+const cmts=[];
+const masked=text.replace(CMT_TOKEN,(m,off)=>{
+const c=m[0];
+if(c==='"'||c==="'")return m;
+if(c==='/'||c==='<')cmts.push({s:off,e:off+m.length,raw:m,label:undefined});
+return m.replace(/[^\r\n]/g,' ');
+});
+const info={cmts,masked,lines:null};
+return(cmtCache.text=text,cmtCache.info=info);
+}
+function buildLines(text,masked,cmts){
+const starts=[0];
+for(let i=text.indexOf('\n');i>=0;i=text.indexOf('\n',i+1))starts.push(i+1);
+const n=starts.length;
+const lineOf=pos=>{let lo=0,hi=n-1;while(lo<hi){const m=(lo+hi+1)>>1;if(starts[m]<=pos)lo=m;else hi=m-1;}return lo;};
+const inC=new Uint8Array(n);
+cmts.forEach(c=>{for(let i=lineOf(c.s),b=lineOf(Math.max(c.s,c.e-1));i<=b;i++)inC[i]=1;});
+const kind=new Array(n);
+for(let i=0;i<n;i++){
+const s=starts[i],e=i+1<n?starts[i+1]-1:text.length,t=text.slice(s,e),m=masked.slice(s,e);
+kind[i]=!/\S/.test(t)?'blank':/[{}]/.test(m)?'B':/\S/.test(m)?'D':inC[i]?'C':'D';
+}
+const runs=[],runOf=new Array(n).fill(-1);
+for(let i=0;i<n;){
+if(kind[i]!=='D'&&kind[i]!=='C'){i++;continue;}
+const items=[];
+for(;i<n&&(kind[i]==='D'||kind[i]==='C');i++){
+const last=items[items.length-1];
+if(kind[i]==='C'&&last&&last.t==='C')last.to=i;else items.push({t:kind[i],from:i,to:i});
+runOf[i]=runs.length;
+}
+runs.push({items,mode:''});
+}
+let head=0,tail=0;
+for(const r of runs){
+const sC=r.items[0].t==='C',eC=r.items[r.items.length-1].t==='C';
+if(sC&&!eC){r.mode='head';head++;}else if(!sC&&eC){r.mode='tail';tail++;}
+}
+const vote=tail>head?'tail':'head';
+runs.forEach(r=>{if(!r.mode)r.mode=vote;});
+return{starts,kind,runs,runOf,lineOf,n};
+}
+const cmtFirst=(cmts,pos)=>{let lo=0,hi=cmts.length;while(lo<hi){const m=(lo+hi)>>1;if(cmts[m].s<pos)lo=m+1;else hi=m;}return lo;};
+const cmtLabel=c=>(c.label===undefined?(c.label=commentLines(c.raw).map(validLabel).find(Boolean)||''):c.label);
+function runLabel(text,info,line){
+const L=info.lines||(info.lines=buildLines(text,info.masked,info.cmts));
+const rid=L.runOf[line];
+if(rid<0)return'';
+const{items,mode}=L.runs[rid];
+const idx=items.findIndex(it=>it.t==='D'&&it.from===line);
+if(idx<0)return'';
+const step=mode==='tail'?1:-1;
+for(let i=idx+step;i>=0&&i<items.length;i+=step){
+const it=items[i];
+if(it.t==='D'){
+const ls=L.starts[it.from],le=it.from+1<L.n?L.starts[it.from+1]:text.length;
+for(let k=cmtFirst(info.cmts,ls);k<info.cmts.length&&info.cmts[k].s<le;k++)if(/\S/.test(info.masked.slice(ls,info.cmts[k].s)))return'';
+continue;
+}
+const a=L.starts[it.from],b=it.to+1<L.n?L.starts[it.to+1]:text.length;
+const inGrp=info.cmts.filter(c=>c.s>=a&&c.s<b);
+if(step<0)inGrp.reverse();
+for(const c of inGrp){const l=cmtLabel(c);if(l)return l;}
+}
+return'';
+}
+function findLabel(text,info,pos,end,{near=1200,reach=1500,section=true}={}){
+const{cmts,masked}=info;
+const ls=text.lastIndexOf('\n',pos-1)+1;
+let le=text.indexOf('\n',end);if(le<0)le=text.length;
+let l;
+for(let i=cmtFirst(cmts,end);i<cmts.length&&cmts[i].s<=le;i++)if((l=cmtLabel(cmts[i])))return l;
+for(let i=cmtFirst(cmts,pos)-1;i>=0&&cmts[i].s>=ls;i--)if((l=cmtLabel(cmts[i])))return l;
+if((l=runLabel(text,info,(info.lines||(info.lines=buildLines(text,masked,cmts))).lineOf(pos))))return l;
+const isVar=/--[\w-]+\s*:\s*$/.test(masked.slice(ls,pos));
+const above=lineStart=>{
+let bound=lineStart;
+for(let i=cmtFirst(cmts,lineStart)-1;i>=0;i--){
+const c=cmts[i];
+if(/\S/.test(masked.slice(Math.min(c.e,bound),bound))||(masked.slice(Math.min(c.e,bound),bound).match(/\n/g)||[]).length>2)return'';
+if(pos-c.e>near)return'';
+if(/\S/.test(masked.slice(text.lastIndexOf('\n',c.s-1)+1,c.s)))return'';
+if((l=cmtLabel(c)))return l;
+bound=c.s;
+}
+return'';
+};
+if((l=above(ls)))return l;
+const open=masked.lastIndexOf('{',pos);
+if(!isVar&&open>=0&&masked.lastIndexOf('}',pos)<open){
+let ne=text.indexOf('\n',open);if(ne<0)ne=text.length;
+for(let i=cmtFirst(cmts,open);i<cmts.length&&cmts[i].s<=ne&&cmts[i].s<pos;i++)if((l=cmtLabel(cmts[i])))return l;
+const bnd=Math.max(masked.lastIndexOf('}',open),masked.lastIndexOf(';',open),masked.lastIndexOf('{',open-1))+1;
+let ss=bnd;while(ss<open&&/\s/.test(masked[ss]))ss++;
+const sl=text.lastIndexOf('\n',ss-1)+1;
+for(let i=cmtFirst(cmts,ss)-1;i>=0&&cmts[i].s>=sl;i--)if((l=cmtLabel(cmts[i])))return l;
+if((l=above(sl)))return l;
+}
+const banner=c=>{
+const ls0=text.lastIndexOf('\n',c.s-1)+1;
+if(/\S/.test(masked.slice(ls0,c.s)))return false;
+if(/[=\-*#~]{3,}/.test(c.raw))return true;
+const before=text.slice(0,ls0);
+const headStart=ls0===0||/\n[ \t]*\r?\n[ \t]*$/.test(before)||/\{[ \t]*\r?\n[ \t]*$/.test(before);
+return headStart&&(/^[ \t]*\r?\n[ \t]*\r?\n/.test(text.slice(c.e,c.e+40))||/^[^\n]*\n[ \t]*\r?\n/.test(text.slice(c.e,c.e+80)));
+};
+if(!section)return'';
+for(let i=cmtFirst(cmts,pos)-1;i>=0&&pos-cmts[i].e<=reach;i--)if(banner(cmts[i])&&(l=cmtLabel(cmts[i])))return l;
+return'';
+}
+const inComment=(info,pos)=>{const i=cmtFirst(info.cmts,pos+1)-1;return i>=0&&pos>=info.cmts[i].s&&pos<info.cmts[i].e;};
+const extractCssComment=(cssText,matchIndex,matchEnd)=>findLabel(cssText,analyzeText(cssText),matchIndex,matchEnd,{near:3000,section:false});
+const extractCssSection=(cssText,pos)=>findLabel(cssText,analyzeText(cssText),pos,pos,{near:0,reach:1500});
+function extractCSSUrls(){
+const ta=getCssTextarea();
+if(!ta)return[];
+const cssText=ta.value||'';
+const map=new Map();
+const info=analyzeText(cssText);
+const re=/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s][^)]*?))\s*\)/gi;
+let m;
+while((m=re.exec(cssText))!==null){
+const u=(m[1]||m[2]||m[3]||'').trim();
+if(!u||u==='none'||u==='留空'||u==='你的链接')continue;
+if(/\.(woff2?|ttf|otf|eot|css)(\?|$)/i.test(u)||/font|googleapis|gstatic/i.test(u))continue;
+if(inComment(info,m.index))continue;
+const clean=info.masked.slice(0,m.index);
+if(clean.trim().endsWith('@import'))continue;
+const brace=clean.lastIndexOf('{');
+let sel='未知区域',decl='';
+if(brace!==-1){
+const area=clean.substring(0,brace);
+const bnd=Math.max(area.lastIndexOf('}'),area.lastIndexOf('{'),area.lastIndexOf(';'));
+if(area.substring(bnd+1).trim())sel=area.substring(bnd+1).trim();
+const dm=clean.substring(brace+1).match(/(--[\w-]+|(?:background(?:-image|-color|-position|-size|-repeat)?|border-image|mask-image|content))\s*:[^;{}]*$/i);
+if(dm)decl=dm[1];
+}
+const sec=extractCssComment(cssText,m.index,m.index+m[0].length);
+if(!map.has(u))map.set(u,{originalUrl:u,selectors:[],decls:[],sec,pos:m.index});
+const ent=map.get(u);
+if(!ent.selectors.includes(sel))ent.selectors.push(sel);
+if(decl&&!ent.decls.includes(decl))ent.decls.push(decl);
+if(!ent.sec&&sec)ent.sec=sec;
+}
+const list=[...map.values()].map(it=>{
+let part=it.sec;
+if(!part){
+const joined=it.decls.concat(it.selectors).join(' ');
+const hit=HINTS.slice(0,-2).find(([p])=>p.test(joined));
+part=hit?hit[1]:(extractCssSection(cssText,it.pos)
+||(/^--/.test(it.decls[0]||'')?it.decls[0].slice(2):'')
+||(HINTS.slice(-2).find(([p])=>p.test(joined))||[])[1]
+||it.selectors[0]||'未知区域');
+}
+return{originalUrl:it.originalUrl,selectors:it.selectors,partName:part,decl:it.decls[0]||''};
+});
+const grp={};
+list.forEach(o=>{(grp[o.partName]=grp[o.partName]||[]).push(o);});
+Object.values(grp).forEach(g=>{
+if(g.length<2)return;
+const names=g.map(o=>(/^--/.test(o.decl)?o.decl.slice(2):''));
+const uniq=names.every(Boolean)&&new Set(names).size===g.length;
+g.forEach((o,i)=>{o.partName+=uniq?` · ${names[i]}`:` ${i + 1}`;});
+});
+return list;
+}
+async function applyInjectedOverrides(){
+if(isNuking)return;
+const ver=++overrideApplyVersion;
+const theme=getCurrentThemeName();
+if(lastAppliedCss&&!lastAppliedCss.startsWith(theme+'\u0000')){
+lastAppliedCss=null;
+D.getElementById(INJECT_STYLE_ID)?.remove();
+}
+let items;
+try{items=await IDB.getMap(theme);}catch{return;}
+if(ver!==overrideApplyVersion||isNuking||getCurrentThemeName()!==theme)return;
+boundAvatarRoles=new Set(Object.values(items).filter(e=>e?.k==='avatar').map(e=>e.role));
+const ta=getCssTextarea();
+if(!ta)return;
+const origCss=ta.value||'';
+let cloned=origCss,vars=':root{\n',idx=0,changed=false;
+const keep=new Set();
+for(const oldUrl of Object.keys(items)){
+if(!origCss.includes(oldUrl))continue;
+const e=items[oldUrl];
+let val='';
+if(e.k==='blob'){val=await urlOfImage(e.id);if(val)keep.add(e.id);}
+else if(e.k==='avatar')val=resolveAvatar({type:'bgm-avatar',role:e.role});
+else if(e.k==='link')val=e.url;
+if(ver!==overrideApplyVersion)return;
+if(!val)continue;
+changed=true;
+const vn=`--bgm-v10-img-${idx++}`;
+vars+=`  ${vn}:url('${String(val).replace(/'/g, '%27')}')!important;\n`;
+cloned=cloned.replace(new RegExp(`url\\(\\s*['"]?${escapeRegExp(oldUrl)}['"]?\\s*\\)`,'g'),`var(${vn})`);
+}
+vars+='}\n';
+const css=changed?(vars+cloned):'';
+const key=theme+'\u0000'+css;
+let st=D.getElementById(INJECT_STYLE_ID);
+if(changed){
+if(!st){st=D.createElement('style');st.id=INJECT_STYLE_ID;}
+if(st.textContent!==css)st.textContent=css;
+if(D.head.lastElementChild!==st)D.head.appendChild(st);
+lastAppliedCss=key;
+}else{
+if(st)st.remove();
+lastAppliedCss=key;
+}
+pruneUrls(keep);
+if(boundAvatarRoles.size){
+lastAvatarSignature=JSON.stringify([...boundAvatarRoles].sort().map(r=>[r,resolveAvatar({type:'bgm-avatar',role:r})]));
+}
+}
+let refreshHook=null,syncTimers=[],lastThemeSig='',lastThemeName=getCurrentThemeName(),syncSeq=0;
+const getThemeSig=()=>`${getCurrentThemeName()}\u0000${getCssTextarea()?.value || ''}`;
+async function runSyncNow(seq){
+if(isNuking||seq!==syncSeq)return;
+lastThemeName=getCurrentThemeName();
+lastThemeSig=getThemeSig();
+await applyInjectedOverrides();
+if(seq===syncSeq&&modalOpen())await refreshHook?.();
+}
+function forceSync(){
+if(isNuking)return;
+const seq=++syncSeq;
+lastThemeName=getCurrentThemeName();
+lastThemeSig=getThemeSig();
+syncTimers.forEach(clearTimeout);
+runSyncNow(seq);
+syncTimers=[100,400,900,1600,2600].map(t=>setTimeout(()=>runSyncNow(seq),t));
+}
+const onDocChange=e=>{if(e.target?.closest?.('#themes, #theme'))forceSync();};
+getDocs().forEach(doc=>{
+const w=doc.defaultView||W,jq=w.jQuery||W.jQuery;
+if(jq)jq(doc).off('change.bgmTheme').on('change.bgmTheme','#themes, #theme',forceSync);
+doc.addEventListener('change',onDocChange,true);
+});
+['SETTINGS_UPDATED','CHAT_CHANGED','EXTENSION_SETTINGS_LOADED','CHARACTER_PAGE_LOADED'].forEach(ev=>onTavern(ev,forceSync));
+const watchedNodes=new WeakSet(),observers=[];
+function bindWatchers(){
+getDocs().forEach(doc=>{
+const st=doc.getElementById('custom-style'),ta=getCssTextarea();
+if(st&&!watchedNodes.has(st)){
+watchedNodes.add(st);
+const mo=new W.MutationObserver(forceSync);
+mo.observe(st,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['href']});
+observers.push(mo);
+}
+if(ta&&!watchedNodes.has(ta)){
+watchedNodes.add(ta);
+const mo=new W.MutationObserver(forceSync);
+mo.observe(ta,{childList:true,characterData:true,subtree:true});
+observers.push(mo);
+ta.addEventListener('input',forceSync);
+ta.addEventListener('change',forceSync);
+const w=doc.defaultView||W,jq=w.jQuery||W.jQuery;
+if(jq)jq(ta).off('input.bgmCss change.bgmCss').on('input.bgmCss change.bgmCss',forceSync);
+forceSync();
+}
+});
+}
+bindWatchers();
+const mainPoll=setInterval(async()=>{
+if(isNuking)return;
+bindWatchers();
+const curTh=getCurrentThemeName(),curSig=getThemeSig();
+if(curTh!==lastThemeName||curSig!==lastThemeSig)return forceSync();
+if(!avatarRefreshBusy&&boundAvatarRoles.size){
+const sig=JSON.stringify([...boundAvatarRoles].sort().map(r=>[r,resolveAvatar({type:'bgm-avatar',role:r})]));
+if(sig!==lastAvatarSignature){avatarRefreshBusy=true;try{await applyInjectedOverrides();}finally{avatarRefreshBusy=false;}}
+}
+},500);
+const bootTimers=[setTimeout(forceSync,300),setTimeout(forceSync,1200),setTimeout(forceSync,2800)];
+async function exportThemePack(theme,toast){
+const map=await IDB.getMap(theme);
+const entries=Object.entries(map);
+if(!entries.length)return toast('当前主题暂无可导出的替换项',1);
+const metas=await IDB.metas(entries.filter(([,e])=>e.k==='blob').map(([,e])=>e.id));
+const items=[],blobs=[];
+for(const[url,e]of entries){
+if(e.k==='avatar')items.push({url,kind:'avatar',role:e.role});
+else if(e.k==='link')items.push({url,kind:'link',link:e.url});
+else if(e.k==='blob'){
+const b=await IDB.blob(e.id),m=metas.get(e.id)||{};
+if(isBlob(b)){
+items.push({url,kind:'blob',size:b.size,type:b.type||m.type||'image/webp',meta:{fmt:m.fmt||'PACK',finalSize:b.size,origSize:m.orig||b.size}});
+blobs.push(b);
+}
+}
+}
+const enc=new TextEncoder(),hb=enc.encode(JSON.stringify({v:1,theme,items})),head=new Uint8Array(12);
+head.set(enc.encode(MAGIC));
+new DataView(head.buffer).setUint32(8,hb.length,true);
+const a=D.createElement('a');
+a.href=URL.createObjectURL(new Blob([head,hb,...blobs],{type:'application/octet-stream'}));
+a.download=`theme-img-${theme}-${new Date().toISOString().slice(0, 10)}.bgmpack`;
+D.body.appendChild(a);a.click();a.remove();
+setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+toast(`已导出主题包 (${items.length} 项)`);
+}
+async function importThemePack(file,theme,toast,refresh){
+try{
+const head=new Uint8Array(await file.slice(0,12).arrayBuffer());
+if(head.length<12||String.fromCharCode(...head.slice(0,8))!==MAGIC)return toast('无效的主题换图包',1);
+const hl=new DataView(head.buffer).getUint32(8,true);
+const meta=JSON.parse(await file.slice(12,12+hl).text());
+const add={};
+let off=12+hl,ok=0;
+for(const it of meta.items||[]){
+if(it.kind==='avatar'){add[it.url]={k:'avatar',role:it.role};ok++;}
+else if(it.kind==='link'){add[it.url]={k:'link',url:it.link};ok++;}
+else if(it.kind==='blob'){
+const blob=file.slice(off,off+it.size,it.type||'image/webp');
+off+=it.size;
+if(blob.size!==it.size)continue;
+const m=it.meta||{};
+add[it.url]={k:'blob',id:await IDB.putImage(blob,{fmt:m.fmt||'PACK',origSize:m.origSize||blob.size},null)};
+ok++;
+}
+}
+await IDB.editMap(theme,d=>Object.assign(d,add));
+await applyInjectedOverrides();
+toast(`已导入 ${ok} 项配置到当前主题`);
+refresh();
+}catch{toast('主题包解析失败',1);}
+}
+let ui=null;
+const TABS=['main','presets','storage','look'];
+const RATIOS=[['自由','free'],['原图比例','orig'],['1:1 头像','1'],['4:3','1.3333'],['16:9 横幅','1.7778'],['3:1 气泡框','3'],['9:16 竖屏','0.5625']];
+const EXTRA_CSS=`.dev-bar{padding:10px 13px;border-radius:16px;background:color-mix(in srgb,var(--acc) 10%,var(--card));border:1px dashed var(--acc);font-size:12.5px}`;
+async function openModal(){
+try{
+if(ui&&ui.host&&ui.host.isConnected){
+ui.ov.classList.add('open');
+syncViewport(ui);
+requestAnimationFrame(()=>syncViewport(ui));
+lastAppliedCss=null;
+applyInjectedOverrides().then(()=>refreshAll()).catch(()=>{});
+return;
+}
+if(ui?.host){try{ui.host.remove();}catch{}ui=null;}
+const host=D.createElement('div');
+host.setAttribute(TAG_ATTR,'1');
+const root=host.attachShadow({mode:'open'});
+root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib${isDevMode ? ' on' : ''}" id="devBtn" title="创作模式">${ICON.code}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div><div class="seg" id="seg"><button data-t="main" class="on">主题槽位</button><button data-t="presets">预设管理</button><button data-t="storage">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索部位名称、选择器或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-presets"><section class="card"><h3>当前主题预设方案</h3><p class="hint">将当前主题的图片替换组合保存为预设，可随时一键切换不同风格套装。</p><button class="btn wide" id="addPresetBtn">+ 保存当前配置为新预设</button><div id="presetList" style="display:flex;flex-direction:column;gap:8px"></div></section></div><div class="pane" id="p-storage"><section class="card"><h3>主题换图包导出 / 导入</h3><p class="hint">打包当前主题所有本地替换图、外链及头像绑定为 .bgmpack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出主题包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入主题包</button></div><input type="file" id="packFile" accept=".bgmpack" hidden></section><section class="card" id="storageCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
+const $=id=>root.getElementById(id);
+ui={
+host,ov:root.querySelector('.ov'),sheet:root.querySelector('.sheet'),toastEl:$('toast'),
+seg:$('seg'),themeBtn:$('themeBtn'),devBtn:$('devBtn'),subTtl:$('subTtl'),qInp:$('qInp'),
+chips:root.querySelectorAll('#chips [data-f]'),resetAllBtn:$('resetAllBtn'),list:$('list'),
+presetList:$('presetList'),storageCard:$('storageCard'),optList:$('optList'),
+modeSeg:$('modeSeg'),tiles:$('tiles'),picks:root.querySelectorAll('#picks input'),palReset:$('palReset'),
+imgFile:$('imgFile'),packFile:$('packFile'),
+};
+D.body.appendChild(host);
+paintUI(ui);
+renderLookSection(ui);
+let toastT=0;
+const toast=(m,err)=>{
+ui.toastEl.textContent=m;
+ui.toastEl.className='toast show'+(err?' err':'');
+clearTimeout(toastT);
+toastT=setTimeout(()=>ui.toastEl.classList.remove('show'),2800);
+};
+const switchTab=t=>{
+ui.seg.style.setProperty('--i',TABS.indexOf(t));
+ui.seg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+root.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
+if(t==='presets')renderPresetsPanel();
+if(t==='storage')renderStoragePanel();
+if(t==='look')renderLookSection(ui);
+};
+let parsedUrls=[],curOverrides={},curMetas=new Map(),activeTheme=getCurrentThemeName(),io=null;
+function renderMainList(){
+const repCnt=parsedUrls.filter(i=>curOverrides[i.originalUrl]!==undefined).length;
+const cnt={all:parsedUrls.length,replaced:repCnt,unreplaced:parsedUrls.length-repCnt};
+ui.chips.forEach(c=>{c.classList.toggle('on',c.dataset.f===filterMode);c.querySelector('i').textContent=cnt[c.dataset.f];});
+ui.resetAllBtn.disabled=repCnt===0;
+if(!parsedUrls.length){
+ui.list.innerHTML=`<div class="empty"><span>当前主题 CSS 中未检测到图片链接</span><small>请确认已在美化面板启用主题 CSS</small></div>`;
+return;
+}
+const q=searchQuery.trim().toLowerCase();
+const shown=parsedUrls.filter(item=>{
+const isOv=curOverrides[item.originalUrl]!==undefined;
+if(filterMode==='replaced'&&!isOv)return false;
+if(filterMode==='unreplaced'&&isOv)return false;
+if(q&&!`${item.partName} ${item.selectors.join(' ')} ${item.originalUrl}`.toLowerCase().includes(q))return false;
+return true;
+});
+const devBanner=isDevMode?`<div class="dev-bar"><strong>创作模式已开启</strong>：可一键复制槽位原链接或下载原图</div>`:'';
+if(!shown.length){
+ui.list.innerHTML=devBanner+`<div class="empty"><span>没有符合筛选条件的图片槽位</span></div>`;
+return;
+}
+ui.list.innerHTML=devBanner+shown.map(item=>{
+const u=item.originalUrl;
+const ov=curOverrides[u];
+const isOv=ov!==undefined;
+const bind=ov?.k==='avatar'?ov:null;
+const tid=ov?.k==='blob'?ov.id:'';
+const pvSrc=tid?'':bind?(resolveAvatar({type:'bgm-avatar',role:bind.role})||''):ov?.k==='link'?ov.url:u;
+const meta=tid?curMetas.get(tid):null;
+let desc=u;
+if(bind)desc=`实时绑定 ${bind.role} 头像（随切换自动更新）`;
+else if(ov?.k==='link')desc=`[外链] ${ov.url}（原: ${ov.origUrl||u}）`;
+else if(meta)desc=`[${meta.fmt || '图片'}${meta.w ? ` · ${meta.w}×${meta.h}` : ''} · ${fmtBytes(meta.size)}] 原 ${fmtBytes(meta.orig)}`;
+else if(tid)desc='[本地文件]';
+else if(desc.startsWith('data:image'))desc='Base64 / SVG 内联图片';
+const selStr=[...new Set(item.selectors)].join(', ');
+return`<div class="it${isOv ? ' on' : ''}" data-u="${esc(u)}"><div class="it-top"><div class="pv" data-act="zoom" data-src="${esc(pvSrc)}"${tid ? ` data-zid="${esc(tid)}"` : ''} title="点击查看大图"><img decoding="async"${tid ? ` data-tid="${esc(tid)}"` : ` loading="lazy" src="${esc(pvSrc)}"`} onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='block'">${ICON.img}</div><div class="mid"><div class="nm"><span style="flex:1">${esc(item.partName)}</span>${isOv ? `<span class="tag cur">${bind ? `跟随 ${bind.role}` : '已替换'}</span>` : ''}<div class="av-box"><button class="sb" style="flex:none;height:28px;padding:0 9px" data-act="avMenu" title="绑定角色或用户头像">${ICON.user}</button><div class="av-pop"><button data-act="bindAv" data-role="user">跟随 user 头像</button><button data-act="bindAv" data-role="char">跟随 char 头像</button></div></div></div><div class="sub" title="${esc(selStr)}">${esc(selStr)}</div><div class="sub" title="${esc(u)}">${esc(desc)}</div></div></div><div class="acts">${isOv ? `<button class="sb dg" data-act="reset">${ICON.reset}重置</button>` : ''}${tid ? `<button class="sb" data-act="crop">${ICON.crop}裁剪</button>` : ''}<button class="sb" data-act="url" title="使用网络链接替换">${ICON.link}链接</button><button class="sb pri" data-act="pick">${ICON.img}${isOv ? '换图' : '选图'}</button></div>${isDevMode ? `<div class="acts"><button class="sb" data-act="copyUrl">${ICON.copy}复制链接</button><button class="sb" data-act="devDl">${ICON.down}下载原图</button></div>` : ''}</div>`;
+}).join('');
+hydrateThumbs();
+}
+function hydrateThumbs(){
+io?.disconnect();io=null;
+const imgs=ui.list.querySelectorAll('img[data-tid]');
+if(!imgs.length)return;
+io=new W.IntersectionObserver(es=>es.forEach(en=>{
+if(!en.isIntersecting)return;
+const im=en.target;io.unobserve(im);
+thumbUrlOf(im.dataset.tid).then(u=>{if(u&&im.isConnected)im.src=u;}).catch(()=>{});
+}),{root:ui.list,rootMargin:'240px'});
+imgs.forEach(im=>io.observe(im));
+}
+async function renderPresetsPanel(){
+const list=await IDB.getPresets(activeTheme);
+ui.presetList.innerHTML=list.length
+?list.map((p,i)=>`<div class="ps-row"><b data-p-apply="${i}">${esc(p.name)} (${Object.keys(p.items || {}).length}项)</b><button class="sb" style="flex:none;padding:0 10px" data-p-ren="${i}">${ICON.edit}</button><button class="sb dg" style="flex:none;padding:0 10px" data-p-del="${i}">${ICON.trash}</button></div>`).join('')
+:`<div class="hint" style="text-align:center;padding:8px">当前主题暂无已保存预设</div>`;
+}
+async function renderStoragePanel(){
+const{maps,metas,presets}=await IDB.stats();
+const cur=maps.get(activeTheme)||{};
+const activeSet=new Set(parsedUrls.map(i=>i.originalUrl));
+const idsOf=items=>new Set(Object.values(items||{}).filter(e=>e?.k==='blob').map(e=>e.id));
+const sizeOf=ids=>{let n=0;ids.forEach(id=>{n+=metas.get(id)?.size||0;});return n;};
+const zKeys=Object.keys(cur).filter(k=>!activeSet.has(k));
+const keepIds=new Set();
+maps.forEach((items,th)=>{
+if(th===activeTheme)Object.entries(items).forEach(([u,e])=>{if(activeSet.has(u)&&e?.k==='blob')keepIds.add(e.id);});
+else idsOf(items).forEach(i=>keepIds.add(i));
+});
+presets.forEach(list=>list.forEach(p=>idsOf(p.items).forEach(i=>keepIds.add(i))));
+const zBytes=sizeOf([...idsOf(Object.fromEntries(zKeys.map(k=>[k,cur[k]])))].filter(i=>!keepIds.has(i)));
+const total=sizeOf(new Set(metas.keys()));
+const avail=new Set([activeTheme]);
+D.querySelectorAll('#themes option, #theme option').forEach(o=>{if(o.value)avail.add(o.value.replace(/\.(css|less)$/i,''));});
+const ghosts=[...new Set([...maps.keys(),...presets.keys()])].filter(th=>!avail.has(th)).map(th=>{
+const ids=idsOf(maps.get(th));
+(presets.get(th)||[]).forEach(p=>idsOf(p.items).forEach(i=>ids.add(i)));
+return{theme:th,bytes:sizeOf(ids)};
+});
+ui.storageCard.innerHTML=`<h3>空间统计与清理</h3><div class="stat"><span>总占用 (${metas.size} 张独立图片)</span><span>${fmtBytes(total)}</span></div><div class="stat"><span>本主题失效缓存 (${zKeys.length} 项)</span><span>${fmtBytes(zBytes)}</span></div><p class="hint">相同图片只存一份：预设、多个槽位会共用同一份数据，不重复占用空间。</p><button class="btn wide" id="cleanZBtn" ${zKeys.length ? '' : 'disabled'}>一键清理本主题失效缓存</button><button class="btn wide" id="zipBtn" ${metas.size ? '' : 'disabled'}>压缩已存图片（极致省空间）</button>${ghosts.length ? `<div class="hint" style="margin-top:4px">已卸载主题残留：</div>` + ghosts.map(g => `<div class="ps-row"><b>${esc(g.theme)} (${fmtBytes(g.bytes)})</b><button class="sb dg" style="flex:none;padding:0 10px" data-del-th="${esc(g.theme)}">${ICON.trash}</button></div>`).join('') : ''}<button class="btn nuke wide" id="nukeDbBtn">清空全部数据库</button>`;
+$('cleanZBtn').onclick=async()=>{
+await IDB.editMap(activeTheme,d=>{zKeys.forEach(k=>delete d[k]);});
+toast(`已释放 ${fmtBytes(zBytes)}`);renderStoragePanel();
+};
+$('zipBtn').onclick=async e=>{
+const b=e.currentTarget;b.disabled=true;b.textContent='压缩中…';
+try{const{n,saved}=await recompressAll();await applyInjectedOverrides();toast(n?`已压缩 ${n} 张，释放 ${fmtBytes(saved)}`:'没有可进一步压缩的图片');}
+catch(err){toast('压缩失败：'+(err?.message||err),1);}
+renderStoragePanel();refreshAll();
+};
+ui.storageCard.querySelectorAll('[data-del-th]').forEach(b=>b.onclick=async()=>{
+const t=b.dataset.delTh;
+if(W.confirm(`删除残留主题 "${t}" 的全部数据？`)){await IDB.deleteKey(t);toast('已清理残留');renderStoragePanel();}
+});
+$('nukeDbBtn').onclick=async()=>{
+if(!W.confirm('确定清空全部主题替换数据与预设？'))return;
+await IDB.clearAll();dropThumbUrls();pruneUrls(new Set());lastAppliedCss=null;
+D.getElementById(INJECT_STYLE_ID)?.remove();
+toast('数据库已清空');refreshAll();renderStoragePanel();
+};
+}
+async function refreshAll(){
+activeTheme=getCurrentThemeName();
+curOverrides=await IDB.getMap(activeTheme);
+curMetas=await IDB.metas(Object.values(curOverrides).filter(e=>e?.k==='blob').map(e=>e.id));
+parsedUrls=extractCSSUrls();
+parsedUrls.sort((a,b)=>(curOverrides[b.originalUrl]!==undefined)-(curOverrides[a.originalUrl]!==undefined));
+const repCnt=parsedUrls.filter(i=>curOverrides[i.originalUrl]!==undefined).length;
+ui.subTtl.textContent=`${activeTheme} · 已换 ${repCnt}/${parsedUrls.length}`;
+renderMainList();
+const curTab=ui.seg.querySelector('button.on')?.dataset.t;
+if(curTab==='presets')renderPresetsPanel();
+else if(curTab==='storage')renderStoragePanel();
+}
+refreshHook=()=>refreshAll();
+async function saveImageForUrl(u,src){
+try{
+toast('正在保存…');
+const r=isBlob(src)?await ingestFile(src,optMode):src;
+await IDB.commitImage(activeTheme,u,r.blob,r.meta,r.thumb);
+await applyInjectedOverrides();
+toast(`已保存 (${r.meta.fmt} · ${fmtBytes(r.meta.finalSize)})`);
+refreshAll();
+}catch(err){toast('保存失败：'+(err?.message||err),1);}
+}
+let pickTargetUrl='';
+ui.list.onclick=async e=>{
+if(!e.target.closest('.av-box'))ui.list.querySelectorAll('.av-pop.on').forEach(p=>p.classList.remove('on'));
+const actEl=e.target.closest('[data-act]');
+if(!actEl)return;
+const act=actEl.dataset.act;
+if(act==='zoom'){
+let src=actEl.dataset.src,tmp='';
+if(actEl.dataset.zid){const b=await IDB.blob(actEl.dataset.zid);if(isBlob(b))src=tmp=URL.createObjectURL(b);}
+if(!src)return;
+ui.sheet.querySelector('.lb')?.remove();
+const lb=D.createElement('div');lb.className='lb';
+lb.innerHTML=`<img src="${esc(src)}"><button>关闭预览</button>`;
+lb.onclick=()=>{lb.remove();if(tmp)URL.revokeObjectURL(tmp);};
+ui.sheet.appendChild(lb);
+return;
+}
+const u=actEl.closest('.it')?.dataset.u;
+if(!u)return;
+if(act==='avMenu'){
+const pop=actEl.nextElementSibling;
+const opening=!pop.classList.contains('on');
+ui.list.querySelectorAll('.av-pop.on').forEach(p=>p.classList.remove('on'));
+if(opening)pop.classList.add('on');
+}else if(act==='bindAv'){
+const role=actEl.dataset.role;
+try{
+getLiveAvatarUrl(role);
+await IDB.editMap(activeTheme,d=>{d[u]={k:'avatar',role};});
+await applyInjectedOverrides();
+toast(`已绑定 ${role} 头像`);refreshAll();
+}catch(err){toast(err.message,1);}
+}else if(act==='pick'){pickTargetUrl=u;ui.imgFile.click();}
+else if(act==='url'){
+const nu=W.prompt('输入新的图片直链 (https://...)：',curOverrides[u]?.k==='link'?curOverrides[u].url:'');
+if(nu&&nu.trim()){
+await IDB.editMap(activeTheme,d=>{d[u]={k:'link',url:nu.trim(),origUrl:d[u]?.origUrl||u};});await applyInjectedOverrides();
+toast('已替换为外链（已保留原链接）');refreshAll();
+}
+}else if(act==='crop'){
+const e0=curOverrides[u];
+if(e0?.k!=='blob')return;
+const existing=await IDB.blob(e0.id);
+if(!isBlob(existing))return;
+const res=await openCropper(ui.sheet,existing,{ratios:RATIOS,mode:optMode});
+if(res.cancelled)return;
+if(res.keep)return toast('未做修改');
+await saveImageForUrl(u,res);
+}else if(act==='reset'){
+const orig=curOverrides[u]?.origUrl;
+await IDB.editMap(activeTheme,d=>{delete d[u];});
+if(orig&&orig!==u){const ta=getCssTextarea();if(ta&&(ta.value||'').includes(u)){ta.value=ta.value.split(u).join(orig);ta.dispatchEvent(new Event('input',{bubbles:true}));}}
+await applyInjectedOverrides();
+toast('已恢复原样式');refreshAll();
+}else if(act==='copyUrl'){
+const targetCopy=curOverrides[u]?.origUrl||u;
+const legacyCopy=doc=>{
+try{
+const t=doc.createElement('textarea');
+t.value=targetCopy;t.setAttribute('readonly','');
+t.style.cssText='position:fixed;left:0;top:0;width:2em;height:2em;padding:0;border:0;outline:0;box-shadow:none;background:transparent;opacity:0.01;z-index:2147483647';
+(doc.body||doc.documentElement).appendChild(t);
+t.focus({preventScroll:true});t.select();t.setSelectionRange(0,targetCopy.length);
+const ok=doc.execCommand('copy');t.remove();return ok;
+}catch{return false;}
+};
+if(legacyCopy(document)||legacyCopy(D))toast('已复制原链接');
+else if(navigator.clipboard?.writeText)navigator.clipboard.writeText(targetCopy).then(()=>toast('已复制原链接')).catch(()=>W.prompt('复制以下原链接：',targetCopy));
+else W.prompt('复制以下原链接：',targetCopy);
+}else if(act==='devDl'){
+if(u.startsWith('data:'))return toast('Base64 无法直接下载',1);
+try{
+const blob=await(await fetch(u)).blob();
+const a=D.createElement('a');a.href=URL.createObjectURL(blob);
+a.download=u.split('/').pop().split('?')[0]||'theme_img.png';
+D.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(a.href);
+}catch{W.open(u,'_blank','noopener');}
+}
+};
+ui.imgFile.onchange=async()=>{
+const f=ui.imgFile.files[0];ui.imgFile.value='';
+if(!f)return;
+const target=pickTargetUrl;
+const res=await openCropper(ui.sheet,f,{ratios:RATIOS,mode:optMode});
+if(res.cancelled)return;
+await saveImageForUrl(target,res.keep?f:res);
+};
+const closeModal=()=>{ui.ov.classList.remove('open');io?.disconnect();io=null;dropThumbUrls();};
+$('closeBtn').onclick=closeModal;
+ui.ov.onclick=e=>{if(e.target===ui.ov)closeModal();};
+$('refreshBtn').onclick=async()=>{await applyInjectedOverrides();await refreshAll();toast('已刷新');};
+ui.themeBtn.onclick=()=>{dark=!dark;store.setRaw(themeKey,dark?'dark':'light');paintUI(ui);renderLookSection(ui);};
+ui.devBtn.onclick=()=>{isDevMode=!isDevMode;store.setRaw('ST_BGM_DevMode',String(isDevMode));ui.devBtn.classList.toggle('on',isDevMode);renderMainList();};
+ui.seg.onclick=e=>{const b=e.target.closest('[data-t]');if(b)switchTab(b.dataset.t);};
+ui.qInp.oninput=()=>{searchQuery=ui.qInp.value;renderMainList();};
+ui.chips.forEach(c=>c.onclick=()=>{filterMode=c.dataset.f;renderMainList();});
+ui.resetAllBtn.onclick=async()=>{
+if(!W.confirm(`确定清空当前主题 (${activeTheme}) 的全部图片替换吗？（预设保留）`))return;
+await IDB.setMap(activeTheme,{});await applyInjectedOverrides();
+toast('已重置本主题配置');refreshAll();
+};
+$('addPresetBtn').onclick=async()=>{
+const name=W.prompt('输入预设名称：');
+if(!name?.trim())return;
+const items=await IDB.getMap(activeTheme);
+const list=await IDB.getPresets(activeTheme);
+list.push({name:name.trim(),items});
+await IDB.setPresets(activeTheme,list);
+renderPresetsPanel();toast('预设已保存');
+};
+ui.presetList.onclick=async e=>{
+const list=await IDB.getPresets(activeTheme);
+const ap=e.target.closest('[data-p-apply]'),rn=e.target.closest('[data-p-ren]'),dl=e.target.closest('[data-p-del]');
+if(ap){
+const p=list[ap.dataset.pApply];
+if(p&&W.confirm(`应用预设 "${p.name}"？当前未保存的修改将被覆盖。`)){
+await IDB.setMap(activeTheme,p.items||{});await applyInjectedOverrides();
+toast('预设已应用');refreshAll();
+}
+}else if(rn){
+const idx=rn.dataset.pRen,nn=W.prompt('重命名预设：',list[idx]?.name);
+if(nn?.trim()){list[idx].name=nn.trim();await IDB.setPresets(activeTheme,list);renderPresetsPanel();}
+}else if(dl&&W.confirm('确定删除该预设？')){
+list.splice(dl.dataset.pDel,1);await IDB.setPresets(activeTheme,list);renderPresetsPanel();
+}
+};
+$('expPackBtn').onclick=()=>exportThemePack(activeTheme,toast);
+$('impPackBtn').onclick=()=>ui.packFile.click();
+ui.packFile.onchange=()=>{const f=ui.packFile.files[0];ui.packFile.value='';if(f)importThemePack(f,activeTheme,toast,refreshAll);};
+ui.optList.onclick=e=>{
+const b=e.target.closest('[data-opt]');if(!b)return;
+optMode=b.dataset.opt;store.setRaw(optKey,optMode);renderLookSection(ui);
+};
+ui.modeSeg.onclick=e=>{const b=e.target.closest('[data-m]');if(b){dark=b.dataset.m==='d';store.setRaw(themeKey,dark?'dark':'light');paintUI(ui);renderLookSection(ui);}};
+ui.tiles.onclick=e=>{
+const b=e.target.closest('[data-id]');if(!b)return;
+b.dataset.id==='custom'?startCustomPal():pal={preset:b.dataset.id};
+savePal();paintUI(ui);renderLookSection(ui);
+};
+ui.picks.forEach(inp=>inp.oninput=()=>{
+startCustomPal();
+pal.custom[modeKey()][inp.dataset.i]=inp.value;
+inp.parentNode.querySelector('code').textContent=inp.value;
+savePal();paintUI(ui);renderLookSection(ui);
+});
+ui.palReset.onclick=()=>{pal={preset:pal.custom?.base||'rose'};savePal();paintUI(ui);renderLookSection(ui);toast('已放弃自定义配色');};
+ui.ov.classList.add('open');
+syncViewport(ui);
+requestAnimationFrame(()=>syncViewport(ui));
+W.addEventListener('resize',()=>syncViewport(ui),{passive:true});
+W.visualViewport?.addEventListener('resize',()=>syncViewport(ui),{passive:true});
+W.visualViewport?.addEventListener('scroll',()=>syncViewport(ui),{passive:true});
+await applyInjectedOverrides();
+await refreshAll();
+}catch(err){
+if(ui?.host){try{ui.host.remove();}catch{}}
+ui=null;
+const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
+try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
+}
+}
+function injectMenu(){
+const docs=[D];
+if(document!==D)docs.push(document);
+for(const doc of docs){
+const m=doc.getElementById('extensionsMenu')||doc.getElementById('extensions_menu');
+if(m&&!doc.getElementById(MENU_BTN_ID)){
+const b=doc.createElement('div');
+b.id=MENU_BTN_ID;
+b.setAttribute(TAG_ATTR,'1');
+b.className='list-group-item flex-container flexGap5 interactable';
+b.title=SCRIPT_NAME;
+b.innerHTML=`<i class="fa-solid fa-paw"></i><span>${SCRIPT_NAME}</span>`;
+b.addEventListener('click',e=>{e.stopPropagation();openModal();});
+m.appendChild(b);
+}
+}
+}
+setTimeout(applyInjectedOverrides,1200);
+const menuTimer=setInterval(injectMenu,2000);
+const menuBoot=setTimeout(injectMenu,400);
+W.__ST_BGM_CLEANUP__=()=>{
+syncTimers.forEach(clearTimeout);bootTimers.forEach(clearTimeout);
+clearTimeout(menuBoot);clearInterval(mainPoll);clearInterval(menuTimer);
+observers.forEach(o=>{try{o.disconnect();}catch{}});
+getDocs().forEach(doc=>{
+const w=doc.defaultView||W,jq=w.jQuery||W.jQuery;
+if(jq)jq(doc).off('change.bgmTheme');
+doc.removeEventListener('change',onDocChange,true);
+});
+pruneUrls(new Set());dropThumbUrls();
+};
 
-        const UI_STORE = {
-            palKey: 'lmmw_swap_palette_v1',
-            darkKey: 'lmmw_swap_dark_v1',
-            optKey: 'lmmw_swap_opt_v1',
-            devKey: 'lmmw_swap_dev_v1',
-        };
-        let palState = readJsonLS(UI_STORE.palKey, {});
-        let isDark = localStorage.getItem(UI_STORE.darkKey)
-            ? localStorage.getItem(UI_STORE.darkKey) === 'dark'
-            : Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-        let optMode = localStorage.getItem(UI_STORE.optKey) || 'smart';
-        if (!OPT_MODES.some((m) => m.id === optMode)) optMode = 'smart';
-        let isDevMode = localStorage.getItem(UI_STORE.devKey) === 'true';
-
-        const getPreset = (id) => PALETTES.find((p) => p.id === id) || PALETTES[0];
-        const getModeKey = () => (isDark ? 'd' : 'l');
-        const getPalColors = () => (palState.preset === 'custom' && palState.custom ? palState.custom[getModeKey()] : getPreset(palState.preset)[getModeKey()]);
-
-        let swapModal = null;
-        let mainCat = 'theme'; // 'theme' | 'regex' | 'script' | 'manage'
-        let subFilter = 'all';
-        let statusFilter = 'all';
-        let modalQuery = '';
-
-        function syncModalViewport() {
-            if (!swapModal || !swapModal.ov.classList.contains('open')) return;
-            const vv = window.visualViewport;
-            const vw = Math.round(vv ? vv.width : window.innerWidth);
-            const vh = Math.round(vv ? vv.height : window.innerHeight);
-            const ox = Math.round(vv ? vv.offsetLeft : 0);
-            const oy = Math.round(vv ? vv.offsetTop : 0);
-            const padX = vw >= 640 ? 24 : 14;
-            const padY = Math.max(20, Math.round(vh * 0.08));
-            Object.assign(swapModal.ov.style, { left: ox + 'px', top: oy + 'px', width: vw + 'px', height: vh + 'px' });
-            Object.assign(swapModal.sheet.style, {
-                width: Math.min(540, Math.max(280, vw - padX * 2)) + 'px',
-                height: Math.min(780, Math.max(360, vh - padY * 2)) + 'px',
-            });
-        }
-
-        function paintModalTheme() {
-            if (!swapModal) return;
-            const c = getPalColors();
-            const st = swapModal.ov.style;
-            ['sheet', 'card', 'text', 'acc'].forEach((k, i) => st.setProperty('--' + k, c[i]));
-            st.setProperty('--accfg', hexLum(c[3]) > 0.55 ? '#27232a' : '#fff');
-            st.colorScheme = hexLum(c[0]) < 0.5 ? 'dark' : 'light';
-            swapModal.themeBtn.innerHTML = isDark ? ICONS.sun : ICONS.moon;
-        }
-
-        function renderLookSection() {
-            if (!swapModal) return;
-            swapModal.modeSeg.style.setProperty('--i', isDark ? 1 : 0);
-            swapModal.modeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.m === 'd') === isDark));
-            const cur = palState.preset === 'custom' && palState.custom;
-            const src = cur || getPreset(palState.preset);
-            const sel = palState.preset || 'rose';
-            swapModal.tiles.innerHTML = [...PALETTES, { id: 'custom', name: '自定义', l: src.l, d: src.d }]
-                .map((p) => {
-                    const [s, c, , a] = p[getModeKey()];
-                    return `<button class="tl${p.id === sel ? ' on' : ''}" data-id="${p.id}"><i style="background:linear-gradient(90deg,${s} 0 34%,${c} 34% 67%,${a} 67%)"></i>${p.name}</button>`;
-                })
-                .join('');
-            const c = getPalColors();
-            swapModal.picks.forEach((inp, i) => {
-                inp.value = c[i];
-                inp.parentNode.querySelector('code').textContent = c[i];
-            });
-            swapModal.palReset.disabled = palState.preset !== 'custom';
-            swapModal.optList.innerHTML = OPT_MODES.map(
-                (m) => `<button class="opt-item${optMode === m.id ? ' on' : ''}" data-opt="${m.id}"><span>${m.name}</span>${optMode === m.id ? '<span>✓</span>' : ''}</button>`
-            ).join('');
-        }
-
-        async function exportSwapPack(toast) {
-            const scopeKey = getActiveScopeKey();
-            const map = await withTimeout(swapDb.getMap(scopeKey), 1500, {});
-            const entries = Object.entries(map);
-            if (!entries.length) return toast('当前暂无可导出的替换项', true);
-
-            const metas = await withTimeout(swapDb.getMetas(entries.filter(([, e]) => e.k === 'blob').map(([, e]) => e.id)), 1500, new Map());
-            const items = [];
-            const blobs = [];
-            for (const [url, e] of entries) {
-                if (e.k === 'avatar') items.push({ url, kind: 'avatar', role: e.role });
-                else if (e.k === 'link') items.push({ url, kind: 'link', link: e.url });
-                else if (e.k === 'blob') {
-                    const b = await withTimeout(swapDb.getBlob(e.id), 1500, null);
-                    const m = metas.get(e.id) || {};
-                    if (isBlobLike(b)) {
-                        items.push({ url, kind: 'blob', size: b.size, type: b.type || m.type || 'image/webp', meta: { fmt: m.fmt || 'PACK', origSize: m.orig || b.size } });
-                        blobs.push(b);
-                    }
-                }
+                })();
             }
-            const enc = new TextEncoder();
-            const hb = enc.encode(JSON.stringify({ v: 1, items }));
-            const head = new Uint8Array(12);
-            head.set(enc.encode(PACK_MAGIC));
-            new DataView(head.buffer).setUint32(8, hb.length, true);
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(new Blob([head, hb, ...blobs], { type: 'application/octet-stream' }));
-            a.download = `lmmw-img-${new Date().toISOString().slice(0, 10)}.lmmwpack`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-            toast(`已导出换图包 (${items.length} 项)`);
-        }
+            if (!stopRegexSwap) {
+                stopRegexSwap = (() => {
 
-        async function importSwapPack(file, toast, refresh) {
-            try {
-                const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-                if (head.length < 12 || String.fromCharCode(...head.slice(0, 8)) !== PACK_MAGIC) {
-                    return toast('无效的换图包文件', true);
-                }
-                const hl = new DataView(head.buffer).getUint32(8, true);
-                const meta = JSON.parse(await file.slice(12, 12 + hl).text());
-                const add = {};
-                let off = 12 + hl;
-                let ok = 0;
-                for (const it of meta.items || []) {
-                    if (it.kind === 'avatar') { add[it.url] = { k: 'avatar', role: it.role }; ok++; }
-                    else if (it.kind === 'link') { add[it.url] = { k: 'link', url: it.link }; ok++; }
-                    else if (it.kind === 'blob') {
-                        const blob = file.slice(off, off + it.size, it.type || 'image/webp');
-                        off += it.size;
-                        if (blob.size !== it.size) continue;
-                        const m = it.meta || {};
-                        add[it.url] = { k: 'blob', id: await swapDb.putBlob(blob, { fmt: m.fmt || 'PACK', origSize: m.origSize || blob.size }, null) };
-                        ok++;
-                    }
-                }
-                await swapDb.editMap(getActiveScopeKey(), (d) => Object.assign(d, add));
-                await syncAllImageOverrides();
-                toast(`已导入 ${ok} 项换图配置`);
-                refresh();
-            } catch {
-                toast('换图包解析失败', true);
+const SCRIPT_NAME='正则一键换图';
+const SCRIPT_PREFIX='ST_RIS_v5';
+const TAG_ATTR='data-ris-ui';
+const OVERRIDE_CSS_ID='ris-override-css';
+const MENU_BTN_ID='ris-btn-v4';
+const DB_NAME='ST_RegexImgSwap_DB';
+const STORE_NAME='image_overrides';
+const MAGIC='RISPACK1';
+const NEW_STORES=['regex_sources','maps','blobs','bmeta','thumbs','kv'];
+const MAP_KEY='overrides';
+const PRESETS=[
+{id:'rose',name:'玫瑰',l:['#f1eaed','#fbf9fa','#2b282a','#4a4a4f'],d:['#242123','#2d2a2c','#f1eaed','#efe3e7']},
+{id:'mist',name:'雾蓝',l:['#e9eef3','#f7f9fb','#232b33','#3f5a75'],d:['#1b2128','#242c35','#e6edf3','#9cc0e4']},
+{id:'matcha',name:'抹茶',l:['#ebf0e8','#f8faf6','#252b24','#4f6b4a'],d:['#1c211b','#252b24','#e8efe5','#a9cf9f']},
+{id:'latte',name:'奶茶',l:['#f1e9e0','#fbf7f2','#2e2620','#8a5a3c'],d:['#241e19','#2e2721','#f1e8de','#e0b48f']},
+{id:'lavender',name:'薰衣草',l:['#ece8f3','#faf8fd','#292433','#6a55a3'],d:['#1f1c28','#292535','#ebe6f5','#b9a6ee']},
+{id:'teal',name:'青瓷',l:['#e6f0ef','#f6fafa','#1f2b2b','#2f7a78'],d:['#182120','#212c2b','#e2efee','#7fd3cf']},
+{id:'sunset',name:'落日',l:['#f6ebe4','#fffaf6','#33241d','#d4623a'],d:['#221916','#2d221e','#f5e8e1','#ff9a73']},
+{id:'graphite',name:'石墨',l:['#ebebeb','#fafafa','#1f1f1f','#1f1f1f'],d:['#141414','#1e1e1e','#ececec','#ffffff']},
+];
+const PICKS=['背景','卡片','文字','强调'];
+const OPT_MODES=[
+{id:'smart',name:'智能高保真（推荐）'},
+{id:'compact',name:'极致省空间'},
+{id:'original',name:'无损原图'},
+];
+let D=document;
+try{if(window.parent&&window.parent.document)D=window.parent.document;}catch{}
+const W=D.defaultView||window;
+const store={
+raw:k=>{try{return localStorage.getItem(k);}catch{return null;}},
+setRaw:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);}catch{}},
+json:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d;}catch{return d;}},
+setJson:(k,v)=>store.setRaw(k,JSON.stringify(v)),
+};
+const isObj=o=>o&&typeof o==='object'&&!Array.isArray(o);
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));
+const fmtBytes=b=>b>=1048576?(b/1048576).toFixed(2)+' MB':b>=1024?Math.round(b/1024)+' KB':(b||0)+' B';
+const hexLum=h=>{const n=parseInt(h.slice(1),16);return(0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255))/255;};
+const I=(d,s=18)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON={
+moon:I('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',20),
+sun:I('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',20),
+x:I('<path d="M6 6l12 12M18 6L6 18"/>',20),
+search:I('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',16),
+crop:I('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',15),
+img:I('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/>',15),
+reset:I('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',15),
+link:I('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',15),
+up:I('<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',16),
+down:I('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',16),
+user:I('<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>',15),
+code:I('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',19),
+refresh:I('<path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/>',18),
+trash:I('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',15),
+edit:I('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',15),
+};
+const OPT={smart:[1600,0.88],compact:[1200,0.78],original:[4096,0.97]};
+const NO_RESIZE=/^image\/(gif|svg\+xml)$/;
+const isBlob=x=>/^\[object (Blob|File)\]$/.test(Object.prototype.toString.call(x));
+const mkCanvas=(w,h)=>{const c=D.createElement('canvas');c.width=w;c.height=h;return c;};
+const freeCanvas=c=>{try{c.width=c.height=0;}catch{}};
+const toBlob=(cvs,type,q)=>new Promise(r=>{try{cvs.toBlob(b=>r(b),type,q);}catch{r(null);}});
+let _webp=null;
+async function webpOK(){
+if(_webp!==null)return _webp;
+const c=mkCanvas(2,2),b=await toBlob(c,'image/webp',0.8);
+freeCanvas(c);
+return(_webp=!!b&&b.type==='image/webp');
+}
+async function encodeCanvas(cvs,mode,lossless=false){
+const q=(OPT[mode]||OPT.smart)[1];
+if(await webpOK()){
+const b=await toBlob(cvs,'image/webp',q);
+if(b&&b.type==='image/webp')return{blob:b,fmt:'WEBP'};
+}
+if(lossless){const b=await toBlob(cvs,'image/png');if(b)return{blob:b,fmt:'PNG'};}
+const j=await toBlob(cvs,'image/jpeg',q);
+if(j)return{blob:j,fmt:'JPEG'};
+const p=await toBlob(cvs,'image/png');
+return{blob:p,fmt:'PNG'};
+}
+function probeSize(blob){
+return new Promise((res,rej)=>{
+const u=URL.createObjectURL(blob),im=new Image();
+const end=()=>{im.onload=im.onerror=null;im.src='';URL.revokeObjectURL(u);};
+im.onload=()=>{const r={w:im.naturalWidth,h:im.naturalHeight};end();r.w&&r.h?res(r):rej(new Error('size'));};
+im.onerror=()=>{end();rej(new Error('decode'));};
+im.src=u;
+});
+}
+async function decodeBitmap(blob,w,h){
+const wrap=(src,rw,rh,close)=>({src,w:rw,h:rh,close:close||(()=>{})});
+if(typeof createImageBitmap==='function'){
+try{
+const b=await createImageBitmap(blob,{resizeWidth:w,resizeHeight:h,resizeQuality:'high',imageOrientation:'from-image'});
+if(b.width===w&&b.height===h)return wrap(b,w,h,()=>{try{b.close();}catch{}});
+try{b.close();}catch{}
+}catch{}
+try{
+const b=await createImageBitmap(blob);
+if(b.width===w&&b.height===h)return wrap(b,w,h,()=>{try{b.close();}catch{}});
+const tw=w,th=Math.max(1,Math.round(w*b.height/b.width));
+const c=mkCanvas(tw,th),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(b,0,0,tw,th);
+try{b.close();}catch{}
+return wrap(c,tw,th,()=>freeCanvas(c));
+}catch{}
+}
+const u=URL.createObjectURL(blob);
+try{
+const im=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=u;});
+const c=mkCanvas(w,h),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(im,0,0,w,h);
+im.src='';
+return wrap(c,w,h,()=>freeCanvas(c));
+}finally{URL.revokeObjectURL(u);}
+}
+const THUMB_EDGE=200;
+async function makeThumb(src,sw,sh){
+const k=Math.min(1,THUMB_EDGE/Math.max(sw,sh)),w=Math.max(1,Math.round(sw*k)),h=Math.max(1,Math.round(sh*k));
+const c=mkCanvas(w,h),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(src,0,0,w,h);
+const b=await toBlob(c,(await webpOK())?'image/webp':'image/jpeg',0.72);
+freeCanvas(c);
+return b;
+}
+async function thumbFromBlob(blob){
+try{
+const s=await probeSize(blob),k=Math.min(1,THUMB_EDGE/Math.max(s.w,s.h));
+const bmp=await decodeBitmap(blob,Math.max(1,Math.round(s.w*k)),Math.max(1,Math.round(s.h*k)));
+try{return await makeThumb(bmp.src,bmp.w,bmp.h);}finally{bmp.close();}
+}catch{return null;}
+}
+async function ingestFile(file,mode){
+const orig=file.size||0,ext=(file.type.split('/')[1]||'raw').replace('svg+xml','svg').toUpperCase();
+const keep=async(w,h,thumb)=>({blob:file,meta:{fmt:ext,w:w||0,h:h||0,origSize:orig,finalSize:orig},thumb:thumb===undefined?await thumbFromBlob(file):thumb});
+if(mode==='original'||NO_RESIZE.test(file.type))return keep();
+try{
+const s=await probeSize(file);
+const k=Math.min(1,(OPT[mode]||OPT.smart)[0]/Math.max(s.w,s.h));
+const bmp=await decodeBitmap(file,Math.max(1,Math.round(s.w*k)),Math.max(1,Math.round(s.h*k)));
+const w=bmp.w,h=bmp.h,c=mkCanvas(w,h);
+c.getContext('2d').drawImage(bmp.src,0,0,w,h);
+bmp.close();
+const thumb=await makeThumb(c,w,h);
+const{blob,fmt}=await encodeCanvas(c,mode,/png|gif|webp/.test(file.type));
+freeCanvas(c);
+if(!blob||(k===1&&blob.size>=orig))return keep(w,h,thumb);
+return{blob,meta:{fmt,w,h,origSize:orig,finalSize:blob.size},thumb};
+}catch{return keep();}
+}
+const cyrb53=(u8,seed=0)=>{
+let h1=0xdeadbeef^seed,h2=0x41c6ce57^seed;
+for(let i=0;i<u8.length;i++){const ch=u8[i];h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677);}
+h1=Math.imul(h1^(h1>>>16),2246822507);h1^=Math.imul(h2^(h2>>>13),3266489909);
+h2=Math.imul(h2^(h2>>>16),2246822507);h2^=Math.imul(h1^(h1>>>13),3266489909);
+return 4294967296*(2097151&h2)+(h1>>>0);
+};
+async function blobId(blob){
+if(blob.size>16*1048576)return'u'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const u8=new Uint8Array(await blob.arrayBuffer());
+return blob.size.toString(36)+'-'+cyrb53(u8).toString(36)+cyrb53(u8,7).toString(36);
+}
+const LAZY_PH='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+const isAvatarBind=v=>v?.type==='bgm-avatar'&&(v.role==='user'||v.role==='char');
+const isPh=s=>!s||s===LAZY_PH||s==='none';
+let avScope='';
+const avCache=new Map();
+function normUserAv(src,doc,isFile=false){
+if(isPh(src))return'';
+try{
+if(isFile&&!/^(?:[a-z][a-z0-9+.-]*:|\/|\.\/|\.\.\/|User Avatars\/)/i.test(src))return new URL('User Avatars/'+encodeURIComponent(src),doc.baseURI).href;
+const u=new URL(src,doc.baseURI);
+if(/\/thumbnail\/?$/.test(u.pathname)&&u.searchParams.get('type')==='persona'){
+const f=u.searchParams.get('file');
+if(f)return new URL('User Avatars/'+encodeURIComponent(f),new URL('./',u)).href;
+}
+return u.href;
+}catch{return'';}
+}
+function getLiveAvatarUrl(role){
+const hosts=[W];
+try{if(W.parent&&W.parent!==W&&W.parent.document)hosts.push(W.parent);}catch{}
+for(const h of hosts){
+const doc=h.document;
+let ctx;try{ctx=h.SillyTavern?.getContext?.();}catch{}
+const pick=sel=>{
+for(const im of Array.from(doc.querySelectorAll(sel)).reverse()){
+const s=[im.getAttribute('data-bai-bai-toolkit-lazy-avatar-src'),im.getAttribute('src'),im.currentSrc].find(x=>!isPh(x));
+if(s&&!s.includes('data:image/svg+xml'))return role==='user'?normUserAv(s,doc):new URL(s,doc.baseURI).href;
+}
+return'';
+};
+if(role==='user'){
+const sel=pick('#user_avatar_block .avatar.selected img, #user_avatar_block .avatar-container.selected img, #user_avatar_block .selected .avatar img');
+if(sel)return sel;
+const av=ctx?.user_avatar||ctx?.userAvatar||h.user_avatar;
+if(typeof av==='string'&&!isPh(av)){const o=normUserAv(av,doc,true);if(o)return o;}
+}else{
+const ch=ctx?.characters?.[ctx.characterId];
+if(ch?.avatar&&ch.avatar!=='none')return new URL('characters/'+encodeURIComponent(ch.avatar),doc.baseURI).href;
+}
+const msg=pick(role==='user'?'#chat .mes[is_user="true"] .avatar img':'#chat .mes[is_user="false"]:not([is_system="true"]) .avatar img');
+if(msg)return msg;
+if(role==='char'){
+const pv=pick('#avatar_load_preview img, img#avatar_load_preview');
+if(pv)return pv;
+}
+}
+throw new Error(role==='user'?'未找到当前 user 头像，请先选择头像或发送一条消息':'未找到当前 char 头像，请先打开角色聊天');
+}
+function resolveAvatar(v){
+if(!isAvatarBind(v))return'';
+let sc=avScope;
+try{const c=W.SillyTavern?.getContext?.();if(c)sc=JSON.stringify([c.characterId,c.groupId,c.chatId]);}catch{}
+if(sc!==avScope){avScope=sc;avCache.clear();}
+try{
+const u=getLiveAvatarUrl(v.role).replace(/'/g,'%27');
+if(u&&!u.startsWith('blob:')){avCache.set(v.role,u);return u;}
+}catch{}
+return avCache.get(v.role)||'';
+}
+const palKey=SCRIPT_PREFIX+'_palette';
+const themeKey=SCRIPT_PREFIX+'_theme';
+const optKey=SCRIPT_PREFIX+'_optMode';
+let pal=(()=>{const v=store.json(palKey,{});return isObj(v)?v:{};})();
+let dark=store.raw(themeKey)?store.raw(themeKey)==='dark':!!(W.matchMedia&&W.matchMedia('(prefers-color-scheme: dark)').matches);
+let optMode=store.raw(optKey)||'smart';
+if(!OPT_MODES.some(m=>m.id===optMode))optMode='smart';
+const presetOf=id=>PRESETS.find(p=>p.id===id)||PRESETS[0];
+const modeKey=()=>dark?'d':'l';
+const palColors=()=>pal.preset==='custom'&&pal.custom?pal.custom[modeKey()]:presetOf(pal.preset)[modeKey()];
+const savePal=()=>store.setJson(palKey,pal);
+function startCustomPal(){
+if(pal.preset==='custom'&&pal.custom)return;
+const p=presetOf(pal.preset);
+pal={preset:'custom',custom:{base:p.id,l:[...p.l],d:[...p.d]}};
+}
+const SHARED_CSS=`
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--mut,#888) 32%,transparent) transparent}
+*::-webkit-scrollbar{width:5px;height:5px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--mut,#888) 30%,transparent)}
+*::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--acc,#666) 55%,transparent)}
+:host{all:initial}*{box-sizing:border-box;margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
+.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+.ov.open{display:flex}
+.sheet{position:relative;width:min(540px,calc(100vw - 28px));height:min(80dvh,760px);overflow:hidden;display:flex;flex-direction:column;background:var(--sheet);border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.26),0 0 0 1px var(--hair);animation:popIn .2s cubic-bezier(.2,.85,.25,1)}
+@keyframes popIn{from{opacity:0;transform:scale(.95) translateY(8px)}}
+.hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:15px 14px 10px}
+.hl,.hr{display:flex;align-items:center;gap:6px;flex:none}
+.ib{width:36px;height:36px;border-radius:50%;background:var(--card);box-shadow:var(--sh);display:grid;place-items:center;transition:transform .12s,opacity .15s}
+.ib:active{transform:scale(.93)}.ib.on{background:var(--acc);color:var(--accfg)}.ib:disabled{opacity:.36;pointer-events:none}
+.ttl{flex:1;min-width:0;text-align:center;line-height:1.28;padding:0 2px}
+.ttl b{display:block;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttl small{display:block;color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg{position:relative;flex:none;display:grid;grid-template-columns:repeat(var(--n,4),1fr);margin:2px 16px 10px;padding:4px;border-radius:999px;background:var(--fs)}
+.seg::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/var(--n,4));border-radius:999px;background:var(--card);box-shadow:var(--sh);transform:translateX(calc(var(--i,0)*100%));transition:transform .26s cubic-bezier(.3,.8,.3,1)}
+.seg button{position:relative;height:35px;color:var(--mut);font-size:13.5px;font-weight:600;transition:color .2s;white-space:nowrap}.seg button.on{color:var(--text)}
+.seg.mini{--n:2;margin:0;width:142px;background:var(--field)}.seg.mini::before{background:var(--sheet)}.seg.mini button{height:30px;font-size:13px}
+.pane{display:none;flex:1;min-height:0;flex-direction:column;gap:11px;padding:2px 16px 16px;overflow-y:auto;overscroll-behavior:contain}
+.pane.on{display:flex}#p-main{overflow:hidden}
+.card{flex:none;background:var(--card);border-radius:22px;padding:15px;display:flex;flex-direction:column;gap:11px;box-shadow:var(--sh)}
+h3{font-size:15px;font-weight:700}
+.inp{width:100%;height:40px;border-radius:999px;padding:0 16px;background:var(--field);outline:none;border:1.5px solid transparent;font-size:13.5px}
+.inp:focus{border-color:var(--acc)}::placeholder{color:var(--mut);opacity:.9}
+.sf{position:relative;flex:1}.sf svg{position:absolute;left:13px;top:50%;margin-top:-8px;color:var(--mut);pointer-events:none}.sf .inp{padding-left:36px;background:var(--fs)}
+.tools{flex:none;display:flex;gap:8px;align-items:center}
+.chips{flex:none;display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;height:30px;padding:0 12px;border-radius:999px;color:var(--mut);font-size:13px;font-weight:600;background:var(--fs);transition:.15s}
+.chips button i{font-style:normal;opacity:.75;margin-left:3px}.chips button.on{background:var(--acc);color:var(--accfg)}
+.chips .sp{flex:1}.chips .rst{background:none;font-weight:500;padding:0 6px;color:var(--red)}.chips .rst:disabled{opacity:.35;color:var(--mut)}
+.list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:10px;padding-bottom:4px}
+.it{position:relative;background:var(--card);border-radius:20px;padding:13px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--sh);border:1.5px solid transparent;contain:layout style;content-visibility:auto;contain-intrinsic-size:auto 132px}
+.it.on{border-color:var(--acc)}
+.it-top{display:flex;gap:11px;align-items:flex-start}
+.pv{width:76px;height:76px;flex:none;border-radius:15px;background:var(--field);overflow:hidden;position:relative;display:grid;place-items:center;cursor:zoom-in;border:1px solid var(--hair)}
+.pv img{width:100%;height:100%;object-fit:cover;display:block}.pv svg{display:none;color:var(--mut);opacity:.45}
+.mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.nm{font-weight:700;font-size:14.5px;line-height:1.3;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.nmt{flex:1 1 100%;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.nx{border:0;cursor:pointer;display:inline-flex;align-items:center;gap:2px;font:inherit;font-size:11px;font-weight:600}
+.nx svg{transition:transform .2s}
+.nx[aria-expanded=true]{background:var(--acc);color:var(--accfg)}
+.nx[aria-expanded=true] svg{transform:rotate(180deg)}
+.nlist{flex:1 1 100%;display:none;flex-wrap:wrap;gap:4px;max-height:96px;overflow:auto;padding-top:2px}
+.nlist.open{display:flex}
+.nlist span{font-size:11px;font-weight:500;color:var(--mut);background:var(--field);padding:2px 8px;border-radius:999px}
+.sub{font-size:12px;color:var(--mut);font-family:ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:11px;font-weight:600;color:var(--mut);background:var(--badge);padding:2px 8px;border-radius:999px;white-space:nowrap}
+.tag.cur{background:var(--acc);color:var(--accfg)}.tag.ok{background:color-mix(in srgb,#2b8a3e 16%,var(--card));color:#2b8a3e}
+.acts{display:flex;gap:7px;flex-wrap:wrap}
+.sb{height:34px;padding:0 12px;border-radius:999px;background:var(--field);font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;white-space:nowrap;transition:transform .1s,opacity .15s}
+.sb:active{transform:scale(.97)}.sb.pri{background:var(--btn);color:var(--accfg);box-shadow:var(--shadow)}
+.sb.dg{color:var(--red)}.sb.dg.arm{background:var(--red);color:#fff}
+.btn{height:44px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--accfg);font-size:14.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow);transition:transform .1s}
+.btn:active{transform:scale(.97)}.btn:disabled{opacity:.45;pointer-events:none}.btn.wide{width:100%}
+.btn.ghost{background:var(--field);color:var(--text);box-shadow:none}.btn{white-space:nowrap}.row>.btn.ghost{flex:1;min-width:0;padding:0 8px;gap:5px;font-size:14px}.btn.nuke{background:transparent;border:1.5px solid var(--red);color:var(--red);box-shadow:none}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.hint{color:var(--mut);font-size:12.5px;line-height:1.55}
+.stat{font-size:13.5px;color:var(--mut);background:var(--field);padding:10px 14px;border-radius:14px;font-family:ui-monospace,Menlo,monospace;display:flex;justify-content:space-between}
+.empty{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--mut);padding:44px 16px;text-align:center;background:var(--card);border-radius:22px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:96px;padding:14px;border:2px dashed color-mix(in srgb,var(--mut) 45%,transparent);border-radius:20px;background:var(--field);color:var(--mut);text-align:center;cursor:pointer}
+.drop.over{border-color:var(--acc);color:var(--text)}
+.opt-list{display:flex;flex-direction:column;gap:8px}
+.opt-item{display:flex;align-items:center;justify-content:space-between;padding:11px 15px;border-radius:16px;background:var(--field);font-size:14px;font-weight:600;border:1.5px solid transparent;transition:.15s}
+.opt-item.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--card))}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.tl{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:16px;background:var(--field);font-size:12.5px;font-weight:600;box-shadow:inset 0 0 0 2px transparent}
+.tl.on{box-shadow:inset 0 0 0 2px var(--acc)}.tl i{display:block;height:30px;border-radius:10px;box-shadow:0 0 0 1px var(--hair)}
+.picks{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.cp{display:flex;align-items:center;gap:9px;padding:7px 11px 7px 7px;border-radius:999px;background:var(--field);cursor:pointer}
+.cp input{-webkit-appearance:none;appearance:none;flex:none;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;box-shadow:0 0 0 1.5px var(--hair)}
+.cp input::-webkit-color-swatch-wrapper{padding:0}.cp input::-webkit-color-swatch{border:0;border-radius:50%}.cp input::-moz-color-swatch{border:0;border-radius:50%}
+.cp b{display:block;font-size:13.5px;line-height:1.2}.cp code{font:11.5px ui-monospace,Menlo,monospace;color:var(--mut)}
+.av-box{position:relative}
+.av-pop{position:absolute;right:0;top:34px;z-index:10;background:var(--card);border:1px solid var(--hair);border-radius:14px;padding:5px;box-shadow:0 8px 24px rgba(0,0,0,.22);display:none;flex-direction:column;gap:4px;min-width:118px}
+.av-pop.on{display:flex}
+.av-pop button{padding:6px 10px;border-radius:9px;font-size:12.5px;text-align:left;font-weight:600;background:var(--field)}.av-pop button:hover{background:var(--acc);color:var(--accfg)}
+.ps-row{display:flex;align-items:center;gap:8px;padding:10px 13px;border-radius:16px;background:var(--field)}
+.ps-row b,.ps-row span{flex:1;font-size:13.5px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb{position:absolute;inset:0;z-index:20;background:rgba(12,14,20,.9);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px;cursor:zoom-out}
+.lb img{max-width:100%;max-height:calc(100% - 48px);border-radius:14px;object-fit:contain;box-shadow:0 12px 32px rgba(0,0,0,.5)}
+.lb button{padding:7px 18px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font-size:13px;border:1px solid rgba(255,255,255,.28)}
+.cr{position:absolute;inset:0;z-index:25;display:flex;flex-direction:column;background:#0d0f13;color:#e9ecf2;animation:crIn .18s ease-out;-webkit-user-select:none;user-select:none}
+@keyframes crIn{from{opacity:0}}
+.cr-hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 6px}
+.cr-hd b{font-size:15px;font-weight:700;letter-spacing:.5px}
+.cr-x{width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.09);color:#fff;display:grid;place-items:center}
+.cr-ok{height:38px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--accfg);font-weight:700;font-size:14px;box-shadow:var(--shadow)}
+.cr-ok:disabled{opacity:.6}
+.cr-stage{position:relative;flex:1;min-height:140px;touch-action:none}
+.cr-stage canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.cr-pn{flex:none;display:flex;flex-direction:column;gap:9px;padding:8px 14px 16px}
+.cr-chips,.cr-tools{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
+.cr-chips::-webkit-scrollbar,.cr-tools::-webkit-scrollbar{display:none}
+.cr-chips button,.cr-tools button{flex:none;height:32px;padding:0 13px;border-radius:999px;background:rgba(255,255,255,.09);color:#cfd4de;font-size:12.5px;font-weight:600;white-space:nowrap;transition:background .15s,color .15s}
+.cr-chips button.on,.cr-tools button.on{background:#f2f4f8;color:#14161b}
+.cr-tools .sp{flex:1;min-width:2px}
+.cr-rot{display:flex;align-items:center;gap:10px;font-size:12px;color:#97a0af}
+.cr-rot input{flex:1;accent-color:var(--acc);height:24px}
+.cr-rot output{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+.cr-info{font-size:11.5px;color:#7f8897;text-align:center}
+.toast{position:absolute;top:14px;left:50%;transform:translate(-50%,-16px);opacity:0;pointer-events:none;max-width:88%;padding:9px 16px;border-radius:999px;background:#262325;color:#fff;font-size:13.5px;text-align:center;transition:.22s;z-index:30}
+.toast.show{opacity:1;transform:translate(-50%,0)}.toast.err{background:#c93a3f}
+`;
+function syncViewport(uiObj){
+if(!uiObj||!uiObj.ov.classList.contains('open'))return;
+const vv=W.visualViewport;
+const vw=Math.round(vv?vv.width:(W.innerWidth||D.documentElement.clientWidth||360));
+const vh=Math.round(vv?vv.height:(W.innerHeight||D.documentElement.clientHeight||640));
+const ox=Math.round(vv?vv.offsetLeft:0),oy=Math.round(vv?vv.offsetTop:0);
+const padX=vw>=640?24:14,padY=Math.max(20,Math.round(vh*0.08));
+Object.assign(uiObj.ov.style,{left:ox+'px',top:oy+'px',width:vw+'px',height:vh+'px'});
+Object.assign(uiObj.sheet.style,{width:Math.min(540,Math.max(280,vw-padX*2))+'px',height:Math.min(760,Math.max(360,vh-padY*2))+'px'});
+}
+function paintUI(ui){
+if(!ui)return;
+const c=palColors(),st=ui.ov.style;
+['sheet','card','text','acc'].forEach((k,i)=>st.setProperty('--'+k,c[i]));
+st.setProperty('--accfg',hexLum(c[3])>0.55?'#27232a':'#fff');
+st.colorScheme=hexLum(c[0])<0.5?'dark':'light';
+ui.themeBtn.innerHTML=dark?ICON.sun:ICON.moon;
+}
+function renderLookSection(ui){
+ui.modeSeg.style.setProperty('--i',dark?1:0);
+ui.modeSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',(b.dataset.m==='d')===dark));
+const cur=pal.preset==='custom'&&pal.custom;
+const src=cur||presetOf(pal.preset),sel=pal.preset||'rose';
+ui.tiles.innerHTML=[...PRESETS,{id:'custom',name:'自定义',l:src.l,d:src.d}].map(p=>{
+const[s,c,,a]=p[modeKey()];
+return`<button class="tl${p.id === sel ? ' on' : ''}" data-id="${p.id}"><i style="background:linear-gradient(90deg,${s} 0 34%,${c} 34% 67%,${a} 67%)"></i>${p.name}</button>`;
+}).join('');
+const c=palColors();
+ui.picks.forEach((inp,i)=>{inp.value=c[i];inp.parentNode.querySelector('code').textContent=c[i];});
+ui.palReset.disabled=pal.preset!=='custom';
+ui.optList.innerHTML=OPT_MODES.map(m=>`<button class="opt-item${optMode === m.id ? ' on' : ''}" data-opt="${m.id}"><span>${m.name}</span>${optMode === m.id ? '<span>✓</span>' : ''}</button>`).join('');
+}
+const CROP_MIN=40,CROP_PAD=14,CROP_PROXY=2048,CROP_MAXS=16,RAD=Math.PI/180;
+function cropGeom(SW,SH){
+const bw=b=>b.r-b.l,bh=b=>b.b-b.t;
+const corners=b=>[[b.l,b.t],[b.r,b.t],[b.r,b.b],[b.l,b.b]];
+const local=(b,ang)=>{
+const c=Math.cos(ang*RAD),s=Math.sin(ang*RAD),hx=bw(b)/2,hy=bh(b)/2;
+return[[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].map(([x,y])=>[c*x+s*y,-s*x+c*y]);
+};
+const minScale=(b,ang)=>{
+let m=0;
+for(const[x,y]of local(b,ang))m=Math.max(m,Math.abs(x)*2/SW,Math.abs(y)*2/SH);
+return m;
+};
+const covers=(b,st)=>{
+const a=st.ang*RAD,cs=Math.cos(a),sn=Math.sin(a),hw=SW*st.s/2+0.5,hh=SH*st.s/2+0.5;
+for(const[x,y]of corners(b)){
+const dx=x-st.cx,dy=y-st.cy;
+if(Math.abs(cs*dx+sn*dy)>hw||Math.abs(-sn*dx+cs*dy)>hh)return false;
+}
+return true;
+};
+const fit=(st,b,cover)=>{
+const o={...st};
+const lo=cover?minScale(b,o.ang):0.02;
+o.s=Math.min(Math.max(o.s,lo),Math.max(CROP_MAXS,lo));
+if(cover){
+const bx=(b.l+b.r)/2,by=(b.t+b.b)/2,a=o.ang*RAD,cs=Math.cos(a),sn=Math.sin(a);
+const hw=SW*o.s/2,hh=SH*o.s/2;
+let mx=0,my=0;
+for(const[x,y]of local(b,o.ang)){mx=Math.max(mx,Math.abs(x));my=Math.max(my,Math.abs(y));}
+const dx=bx-o.cx,dy=by-o.cy;
+let lx=cs*dx+sn*dy,ly=-sn*dx+cs*dy;
+const ex=Math.max(0,hw-mx),ey=Math.max(0,hh-my);
+lx=Math.min(Math.max(lx,-ex),ex);ly=Math.min(Math.max(ly,-ey),ey);
+o.cx=bx-(cs*lx-sn*ly);o.cy=by-(sn*lx+cs*ly);
+}
+return o;
+};
+return{bw,bh,corners,minScale,covers,fit};
+}
+const lerpBox=(a,b,t)=>({l:a.l+(b.l-a.l)*t,t:a.t+(b.t-a.t)*t,r:a.r+(b.r-a.r)*t,b:a.b+(b.b-a.b)*t});
+function openCropper(sheetEl,file,{ratios,mode}={}){
+return new Promise(async resolve=>{
+if(!isBlob(file)||NO_RESIZE.test(file.type))return resolve({keep:true});
+let size,proxy;
+try{
+size=await probeSize(file);
+const pk=Math.min(1,CROP_PROXY/Math.max(size.w,size.h));
+proxy=await decodeBitmap(file,Math.max(1,Math.round(size.w*pk)),Math.max(1,Math.round(size.h*pk)));
+}catch{return resolve({keep:true});}
+const SW=size.w,SH=size.h,PK=proxy.w/SW;
+const G=cropGeom(SW,SH),{bw,bh}=G;
+sheetEl.querySelector('.cr')?.remove();
+const root=D.createElement('div');
+root.className='cr';
+root.innerHTML=`<div class="cr-hd"><button class="cr-x" data-a="cancel" aria-label="取消">${ICON.x}</button><b>裁剪</b><button class="cr-ok" data-a="ok">完成</button></div><div class="cr-stage"><canvas></canvas></div><div class="cr-pn"><div class="cr-chips">${ratios.map((r, i) => `<button data-r="${r[1]}"${i === 0 ? ' class="on"' : ''}>${r[0]}</button>`).join('')}</div><div class="cr-tools"><button data-a="rotL">↺ 90°</button><button data-a="rotR">↻ 90°</button><button data-a="flip">⇋ 镜像</button><span class="sp"></span><button data-a="blank" title="允许图片小于裁剪框，空白处透明">留白</button><button data-a="reset">重置</button></div><div class="cr-rot"><span>角度</span><input type="range" min="-45" max="45" step="0.5" value="0"><output>0°</output></div><div class="cr-info"></div></div>`;
+sheetEl.appendChild(root);
+const stage=root.querySelector('.cr-stage'),cv=root.querySelector('canvas'),ctx=cv.getContext('2d');
+const slider=root.querySelector('.cr-rot input'),sOut=root.querySelector('.cr-rot output');
+const info=root.querySelector('.cr-info'),okBtn=root.querySelector('.cr-ok');
+const chipEls=[...root.querySelectorAll('.cr-chips button')];
+let VW=0,VH=0,dpr=1;
+let v={cx:0,cy:0,s:1,ang:0,fx:1};
+let box={l:0,t:0,r:0,b:0};
+let q90=0,fine=0;
+let ratio=ratios[0][1],rflip=false,cover=true,g=null,busy=false,raf=0,anim=0,init=null;
+const ptrs=new Map();
+const fitV=()=>{v=G.fit(v,box,cover);};
+const snap=()=>({v:{...v},box:{...box}});
+const req=()=>{if(!raf)raf=W.requestAnimationFrame(draw);};
+function fitAll(){
+const s=Math.min((VW-CROP_PAD*2)/SW,(VH-CROP_PAD*2)/SH);
+v={cx:VW/2,cy:VH/2,s,ang:0,fx:1};
+box={l:VW/2-SW*s/2,t:VH/2-SH*s/2,r:VW/2+SW*s/2,b:VH/2+SH*s/2};
+q90=0;fine=0;ratio=ratios[0][1];rflip=false;
+}
+function layout(first){
+const r=stage.getBoundingClientRect();
+const w=Math.max(120,Math.round(r.width)),h=Math.max(120,Math.round(r.height));
+dpr=Math.min(W.devicePixelRatio||1,2);
+cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
+if(first){VW=w;VH=h;fitAll();init=snap();}
+else if(w!==VW||h!==VH){
+const f=Math.min(w/VW,h/VH),mx=x=>w/2+(x-VW/2)*f,my=y=>h/2+(y-VH/2)*f;
+const mb=b=>({l:mx(b.l),t:my(b.t),r:mx(b.r),b:my(b.b)});
+v={...v,cx:mx(v.cx),cy:my(v.cy),s:v.s*f};
+box=mb(box);
+init={v:{...init.v,cx:mx(init.v.cx),cy:my(init.v.cy),s:init.v.s*f},box:mb(init.box)};
+VW=w;VH=h;
+}
+draw();
+}
+const ratioVal=()=>{
+if(ratio==='free')return null;
+if(ratio==='orig')return(Math.abs(q90)%2)?SH/SW:SW/SH;
+const r=parseFloat(ratio)||1;
+return rflip?1/r:r;
+};
+function boxForRatio(){
+const r=ratioVal();
+if(!r)return box;
+const aw=VW-CROP_PAD*2,ah=VH-CROP_PAD*2;
+let w,h;if(aw/ah>r){h=ah;w=h*r;}else{w=aw;h=w/r;}
+return{l:(VW-w)/2,t:(VH-h)/2,r:(VW+w)/2,b:(VH+h)/2};
+}
+function animateTo(nv,nb,ms=200){
+W.cancelAnimationFrame(anim);
+const v0={...v},b0={...box},t0=performance.now();
+const step=now=>{
+const k=Math.min(1,(now-t0)/ms),e=1-Math.pow(1-k,3);
+for(const key of['cx','cy','s','ang','fx'])v[key]=v0[key]+(nv[key]-v0[key])*e;
+for(const key of['l','t','r','b'])box[key]=b0[key]+(nb[key]-b0[key])*e;
+draw();
+anim=k<1?W.requestAnimationFrame(step):0;
+};
+anim=W.requestAnimationFrame(step);
+}
+function rotated(deg){
+const bx=(box.l+box.r)/2,by=(box.t+box.b)/2,a=deg*RAD,cs=Math.cos(a),sn=Math.sin(a);
+const dx=v.cx-bx,dy=v.cy-by;
+return{...v,ang:v.ang+deg,cx:bx+cs*dx-sn*dy,cy:by+sn*dx+cs*dy};
+}
+function zoomAt(px,py,f){
+const lo=cover?G.minScale(box,v.ang):0.02,hi=Math.max(CROP_MAXS,lo);
+const ns=Math.min(Math.max(v.s*f,lo),hi),k=ns/v.s;
+v.cx=px+(v.cx-px)*k;v.cy=py+(v.cy-py)*k;v.s=ns;
+fitV();
+}
+function outDims(){
+const cap=(OPT[mode]||OPT.smart)[0];
+const w=bw(box)/v.s,h=bh(box)/v.s,f=Math.min(1,cap/Math.max(w,h));
+return{w:Math.max(1,Math.round(w*f)),h:Math.max(1,Math.round(h*f))};
+}
+let lastInfo='';
+function draw(){
+raf=0;
+if(!VW)return;
+ctx.setTransform(dpr,0,0,dpr,0,0);
+ctx.clearRect(0,0,VW,VH);
+ctx.save();
+ctx.translate(v.cx,v.cy);ctx.rotate(v.ang*RAD);ctx.scale(v.s*v.fx*SW/proxy.w,v.s*SH/proxy.h);
+ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='low';
+ctx.drawImage(proxy.src,-proxy.w/2,-proxy.h/2);
+ctx.restore();
+const{l,t,r,b}=box,w=r-l,h=b-t;
+ctx.fillStyle='rgba(6,8,12,.62)';
+ctx.beginPath();ctx.rect(0,0,VW,VH);ctx.rect(l,t,w,h);ctx.fill('evenodd');
+ctx.lineWidth=1;ctx.strokeStyle='rgba(255,255,255,.92)';
+ctx.strokeRect(l+.5,t+.5,w-1,h-1);
+if(g){
+ctx.strokeStyle='rgba(255,255,255,.32)';ctx.beginPath();
+for(let i=1;i<=2;i++){ctx.moveTo(l+w*i/3,t);ctx.lineTo(l+w*i/3,b);ctx.moveTo(l,t+h*i/3);ctx.lineTo(r,t+h*i/3);}
+ctx.stroke();
+}
+ctx.strokeStyle='#fff';ctx.lineWidth=3.5;ctx.lineCap='round';ctx.lineJoin='round';
+const L=Math.min(20,w/3,h/3);
+ctx.beginPath();
+ctx.moveTo(l,t+L);ctx.lineTo(l,t);ctx.lineTo(l+L,t);
+ctx.moveTo(r-L,t);ctx.lineTo(r,t);ctx.lineTo(r,t+L);
+ctx.moveTo(r,b-L);ctx.lineTo(r,b);ctx.lineTo(r-L,b);
+ctx.moveTo(l+L,b);ctx.lineTo(l,b);ctx.lineTo(l,b-L);
+const mx=(l+r)/2,my=(t+b)/2;
+if(w>100){ctx.moveTo(mx-11,t);ctx.lineTo(mx+11,t);ctx.moveTo(mx-11,b);ctx.lineTo(mx+11,b);}
+if(h>100){ctx.moveTo(l,my-11);ctx.lineTo(l,my+11);ctx.moveTo(r,my-11);ctx.lineTo(r,my+11);}
+ctx.stroke();
+const o=outDims(),txt=`输出 ${o.w} × ${o.h} px`;
+if(txt!==lastInfo){lastInfo=txt;info.textContent=txt;}
+const fs=fine.toFixed(1).replace(/\.0$/,'')+'°';
+if(sOut.textContent!==fs){sOut.textContent=fs;slider.value=fine;}
+}
+const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
+function hit(x,y,type){
+const{l,t,r,b}=box;
+const H=Math.min(type==='mouse'?14:26,Math.min(r-l,b-t)/3);
+const dL=Math.abs(x-l),dR=Math.abs(x-r),dT=Math.abs(y-t),dB=Math.abs(y-b);
+const inX=x>l-H&&x<r+H,inY=y>t-H&&y<b+H;
+const wx=dL<H&&dL<=dR?'w':dR<H?'e':'',wy=dT<H&&dT<=dB?'n':dB<H?'s':'';
+if(wx&&wy&&inX&&inY)return wy+wx;
+if(wy&&inX)return wy;
+if(wx&&inY)return wx;
+return'';
+}
+const CUR={n:'ns-resize',s:'ns-resize',e:'ew-resize',w:'ew-resize',nw:'nwse-resize',se:'nwse-resize',ne:'nesw-resize',sw:'nesw-resize'};
+function resizeBox(px,py){
+const b0=g.b0,dx=px-g.x0,dy=py-g.y0,h=g.h;
+const bd={l:6,t:6,r:VW-6,b:VH-6},r0=ratioVal();
+let nb;
+if(!r0){
+nb={...b0};
+if(h.includes('w'))nb.l=Math.min(Math.max(b0.l+dx,bd.l),b0.r-CROP_MIN);
+if(h.includes('e'))nb.r=Math.max(Math.min(b0.r+dx,bd.r),b0.l+CROP_MIN);
+if(h.includes('n'))nb.t=Math.min(Math.max(b0.t+dy,bd.t),b0.b-CROP_MIN);
+if(h.includes('s'))nb.b=Math.max(Math.min(b0.b+dy,bd.b),b0.t+CROP_MIN);
+}else{
+const w0=bw(b0),h0=bh(b0);
+const sx=h.includes('w')?-1:h.includes('e')?1:0,sy=h.includes('n')?-1:h.includes('s')?1:0;
+let nw=w0+sx*dx,nh=h0+sy*dy;
+if(sx&&sy){if(Math.abs(nw/w0-1)>=Math.abs(nh/h0-1))nh=nw/r0;else nw=nh*r0;}
+else if(sx)nh=nw/r0;else nw=nh*r0;
+const mcx=(b0.l+b0.r)/2,mcy=(b0.t+b0.b)/2;
+const maxW=Math.min(
+sx<0?b0.r-bd.l:sx>0?bd.r-b0.l:2*Math.min(mcx-bd.l,bd.r-mcx),
+(sy<0?b0.b-bd.t:sy>0?bd.b-b0.t:2*Math.min(mcy-bd.t,bd.b-mcy))*r0);
+nw=Math.max(Math.max(CROP_MIN,CROP_MIN*r0),Math.min(nw,maxW));nh=nw/r0;
+const l=sx<0?b0.r-nw:sx>0?b0.l:mcx-nw/2,t=sy<0?b0.b-nh:sy>0?b0.t:mcy-nh/2;
+nb={l,t,r:l+nw,b:t+nh};
+}
+if(cover&&!G.covers(nb,v)){
+let lo=0,hi=1;
+for(let i=0;i<12;i++){const m=(lo+hi)/2;G.covers(lerpBox(box,nb,m),v)?lo=m:hi=m;}
+nb=lerpBox(box,nb,lo);
+}
+box=nb;fitV();
+}
+cv.addEventListener('pointerdown',e=>{
+if(busy)return;
+e.preventDefault();
+W.cancelAnimationFrame(anim);anim=0;
+try{cv.setPointerCapture(e.pointerId);}catch{}
+const p=pos(e);ptrs.set(e.pointerId,{x:p.x,y:p.y});
+if(ptrs.size===1){
+const hh=hit(p.x,p.y,e.pointerType);
+g=hh?{t:'rs',h:hh,x0:p.x,y0:p.y,b0:{...box}}:{t:'pan',x:p.x,y:p.y};
+}else if(ptrs.size===2){
+const[a,b]=[...ptrs.values()];
+g={t:'pz',d:Math.hypot(a.x-b.x,a.y-b.y)||1,mx:(a.x+b.x)/2,my:(a.y+b.y)/2};
+}
+req();
+});
+cv.addEventListener('pointermove',e=>{
+const p=ptrs.get(e.pointerId),n=pos(e);
+if(!p){if(e.pointerType==='mouse'&&!busy)cv.style.cursor=CUR[hit(n.x,n.y,'mouse')]||'grab';return;}
+p.x=n.x;p.y=n.y;
+if(!g)return;
+if(g.t==='pan'&&ptrs.size===1){v.cx+=n.x-g.x;v.cy+=n.y-g.y;g.x=n.x;g.y=n.y;fitV();}
+else if(g.t==='rs'&&ptrs.size===1)resizeBox(n.x,n.y);
+else if(g.t==='pz'&&ptrs.size===2){
+const[a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y)||1,mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+v.cx+=mx-g.mx;v.cy+=my-g.my;
+zoomAt(mx,my,d/g.d);
+g.d=d;g.mx=mx;g.my=my;
+}
+req();
+});
+const up=e=>{
+if(!ptrs.delete(e.pointerId))return;
+try{cv.releasePointerCapture(e.pointerId);}catch{}
+if(ptrs.size===1){const p=[...ptrs.values()][0];g={t:'pan',x:p.x,y:p.y};}
+else if(!ptrs.size)g=null;
+req();
+};
+cv.addEventListener('pointerup',up);
+cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{
+e.preventDefault();
+if(busy)return;
+W.cancelAnimationFrame(anim);anim=0;
+const p=pos(e);
+zoomAt(p.x,p.y,Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)));
+req();
+},{passive:false});
+const setRatio=val=>{
+if(val===ratio&&val!=='free'&&val!=='orig'&&Math.abs((parseFloat(val)||1)-1)>1e-3)rflip=!rflip;
+else{ratio=val;rflip=false;}
+chipEls.forEach(c=>c.classList.toggle('on',c.dataset.r===ratio));
+if(ratio==='free')return;
+const nb=boxForRatio();
+animateTo(G.fit(v,nb,cover),nb);
+};
+const rot90=d=>{
+q90+=d/90;
+const nv=rotated(d);
+const nb=ratio==='orig'?boxForRatio():box;
+animateTo(G.fit(nv,nb,cover),nb);
+};
+const flipH=()=>{
+const bx=(box.l+box.r)/2;
+v={...v,cx:2*bx-v.cx,fx:-v.fx,ang:-v.ang};
+q90=-q90;fine=-fine;
+fitV();req();
+};
+const reset=()=>{
+const keepCover=cover;
+W.cancelAnimationFrame(anim);
+const cur=snap();
+fitAll();const tv={...v},tb={...box};
+v=cur.v;box=cur.box;cover=keepCover;
+chipEls.forEach((c,i)=>c.classList.toggle('on',i===0));
+animateTo(tv,tb);
+};
+slider.addEventListener('input',()=>{
+if(busy)return;
+W.cancelAnimationFrame(anim);anim=0;
+const nf=parseFloat(slider.value)||0;
+v=rotated(q90*90+nf-v.ang);fine=nf;
+fitV();req();
+});
+slider.addEventListener('dblclick',()=>{slider.value=0;slider.dispatchEvent(new Event('input'));});
+const dirty=()=>{
+const a=init.v,c=v,b0=init.box;
+return Math.abs(a.cx-c.cx)>0.5||Math.abs(a.cy-c.cy)>0.5||Math.abs(a.s-c.s)>1e-4||Math.abs(a.ang-c.ang)>0.01||a.fx!==c.fx||
+['l','t','r','b'].some(k=>Math.abs(b0[k]-box[k])>0.5);
+};
+let ro=null;
+const onKey=e=>{if(e.key==='Escape')end({cancelled:true});else if(e.key==='Enter')finish();};
+function end(res){
+W.cancelAnimationFrame(raf);W.cancelAnimationFrame(anim);
+ro?.disconnect();W.removeEventListener('keydown',onKey,true);
+proxy.close();root.remove();
+resolve(res);
+}
+async function finish(){
+if(busy)return;
+busy=true;okBtn.disabled=true;okBtn.textContent='处理中…';
+try{
+if(!dirty())return end({keep:true});
+const o=outDims(),hole=!G.covers(box,v);
+let full=proxy;
+if(PK<0.999){try{full=await decodeBitmap(file,SW,SH);}catch{full=proxy;}}
+const c=mkCanvas(o.w,o.h),x=c.getContext('2d');
+x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+const sx=o.w/bw(box),sy=o.h/bh(box);
+x.setTransform(sx,0,0,sy,-box.l*sx,-box.t*sy);
+x.translate(v.cx,v.cy);x.rotate(v.ang*RAD);
+x.scale(v.s*v.fx*SW/full.w,v.s*SH/full.h);
+x.drawImage(full.src,-full.w/2,-full.h/2);
+if(full!==proxy)full.close();
+const thumb=await makeThumb(c,o.w,o.h);
+const{blob,fmt}=await encodeCanvas(c,mode,hole);
+freeCanvas(c);
+if(!blob)throw new Error('编码失败');
+end({blob,meta:{fmt,w:o.w,h:o.h,origSize:file.size,finalSize:blob.size},thumb});
+}catch{
+busy=false;okBtn.disabled=false;okBtn.textContent='完成';
+end({keep:true});
+}
+}
+root.addEventListener('click',e=>{
+const el=e.target.closest('button');if(!el||busy)return;
+if(el.dataset.r)return setRatio(el.dataset.r);
+const a=el.dataset.a;
+if(a==='cancel')end({cancelled:true});
+else if(a==='ok')finish();
+else if(a==='rotL')rot90(-90);
+else if(a==='rotR')rot90(90);
+else if(a==='flip')flipH();
+else if(a==='reset')reset();
+else if(a==='blank'){
+cover=!cover;el.classList.toggle('on',!cover);
+if(cover)animateTo(G.fit(v,box,true),{...box});
+}
+});
+W.addEventListener('keydown',onKey,true);
+layout(true);
+W.requestAnimationFrame(()=>layout(false));
+if(typeof W.ResizeObserver==='function'){ro=new W.ResizeObserver(()=>layout(false));ro.observe(stage);}
+});
+}
+let isNuking=false;
+const DB_VER=1;
+const DB_NEW=DB_NAME+'_v3';
+function openLegacyDb(){
+return new Promise(res=>{
+let req;try{req=indexedDB.open(DB_NAME);}catch{return res(null);}
+req.onsuccess=()=>res(req.result);
+req.onerror=()=>res(null);
+req.onblocked=()=>res(null);
+});
+}
+const dropLegacyDb=()=>{try{indexedDB.deleteDatabase(DB_NAME);}catch{}};
+const isReq=o=>!!o&&typeof o==='object'&&'readyState'in o&&'result'in o;
+const IDB={
+_db:null,_ready:null,_q:Promise.resolve(),
+_open(){
+return new Promise((res,rej)=>{
+const timer=setTimeout(()=>rej(new Error('数据库打开超时')),8000);
+const req=indexedDB.open(DB_NEW,DB_VER);
+req.onupgradeneeded=()=>{
+const db=req.result;
+for(const n of NEW_STORES)if(!db.objectStoreNames.contains(n))db.createObjectStore(n);
+};
+req.onsuccess=()=>{
+clearTimeout(timer);
+const db=req.result;
+db.onversionchange=()=>{db.close();this._db=null;this._ready=null;};
+res(db);
+};
+req.onerror=()=>{clearTimeout(timer);rej(req.error||new Error('数据库打开失败'));};
+});
+},
+ready(){
+if(isNuking)return Promise.reject(new Error('Nuking'));
+if(!this._ready){
+this._ready=this._open()
+.then(async db=>{this._db=db;try{await migrateLegacy(db);}catch(e){console.warn('[换图] 旧数据迁移未完成，将在下次重试',e);}return db;})
+.catch(e=>{this._ready=null;throw e;});
+}
+return this._ready;
+},
+_tx(db,names,mode,fn){
+return new Promise((res,rej)=>{
+let out,t;
+try{t=db.transaction(names,mode);}catch(e){return rej(e);}
+t.oncomplete=()=>res(isReq(out)?out.result:out);
+t.onerror=()=>rej(t.error||new Error('事务失败'));
+t.onabort=()=>rej(t.error||new Error('事务中止'));
+try{out=fn(t);}catch(e){try{t.abort();}catch{}rej(e);}
+});
+},
+async run(names,mode,fn){return this._tx(await this.ready(),names,mode,fn);},
+mutate(fn){const p=this._q.then(fn);this._q=p.catch(()=>{});return p;},
+async _putImage(db,blob,meta,thumb){
+const id=await blobId(blob);
+const has=await this._tx(db,'bmeta','readonly',t=>t.objectStore('bmeta').count(id));
+if(!has){
+await this._tx(db,['blobs','bmeta','thumbs'],'readwrite',t=>{
+t.objectStore('blobs').put(blob,id);
+t.objectStore('bmeta').put({size:blob.size,type:blob.type||'',fmt:meta?.fmt||'',w:meta?.w||0,h:meta?.h||0,orig:meta?.origSize||blob.size,t:Date.now()},id);
+if(thumb)t.objectStore('thumbs').put(thumb,id);
+});
+}else if(thumb){
+await this._tx(db,'thumbs','readwrite',t=>t.objectStore('thumbs').count(id).onsuccess=e=>{if(!e.target.result)t.objectStore('thumbs').put(thumb,id);});
+}
+return id;
+},
+putImage(blob,meta,thumb){return this.mutate(async()=>this._putImage(await this.ready(),blob,meta,thumb));},
+blob(id){return this.run('blobs','readonly',t=>t.objectStore('blobs').get(id));},
+thumb(id){return this.run('thumbs','readonly',t=>t.objectStore('thumbs').get(id));},
+setThumb(id,b){
+return this.mutate(async()=>{
+const db=await this.ready();
+if(await this._tx(db,'bmeta','readonly',t=>t.objectStore('bmeta').count(id)))await this._tx(db,'thumbs','readwrite',t=>t.objectStore('thumbs').put(b,id));
+});
+},
+async metas(ids){
+const uniq=[...new Set(ids)];
+if(!uniq.length)return new Map();
+const rs=await this.run('bmeta','readonly',t=>uniq.map(id=>t.objectStore('bmeta').get(id)));
+return new Map(uniq.map((id,i)=>[id,rs[i].result]).filter(([,m])=>m));
+},
+async getMap(key){const r=await this.run('maps','readonly',t=>t.objectStore('maps').get(key));return r?.items||{};},
+async _putMap(db,key,items){await this._tx(db,'maps','readwrite',t=>t.objectStore('maps').put({items},key));},
+setMap(key,items){return this.mutate(async()=>{const db=await this.ready();await this._putMap(db,key,items);await this._gc(db);return items;});},
+editMap(key,fn){
+return this.mutate(async()=>{
+const db=await this.ready();
+const r=await this._tx(db,'maps','readonly',t=>t.objectStore('maps').get(key));
+const items=r?.items||{};
+await fn(items);
+await this._putMap(db,key,items);
+await this._gc(db);
+return items;
+});
+},
+commitImage(key,url,blob,meta,thumb){
+return this.mutate(async()=>{
+const db=await this.ready();
+const id=await this._putImage(db,blob,meta,thumb);
+const r=await this._tx(db,'maps','readonly',t=>t.objectStore('maps').get(key));
+const items=r?.items||{};
+items[url]={k:'blob',id};
+await this._putMap(db,key,items);
+await this._gc(db);
+return id;
+});
+},
+remapIds(m){
+return this.mutate(async()=>{
+const db=await this.ready(),hasP=db.objectStoreNames.contains('presets'),names=hasP?['maps','presets']:['maps'];
+const fix=items=>{let ch=false;for(const e of Object.values(items||{}))if(e?.k==='blob'&&m[e.id]){e.id=m[e.id];ch=true;}return ch;};
+const rs=await this._tx(db,names,'readonly',t=>[t.objectStore('maps').getAllKeys(),t.objectStore('maps').getAll(),hasP?t.objectStore('presets').getAllKeys():null,hasP?t.objectStore('presets').getAll():null]);
+const[mk,mv,pk,pv]=rs.map(r=>r?.result||[]);
+await this._tx(db,names,'readwrite',t=>{
+mk.forEach((k,i)=>{if(fix(mv[i]?.items))t.objectStore('maps').put(mv[i],k);});
+pk.forEach((k,i)=>{let ch=false;(pv[i]||[]).forEach(p=>{if(fix(p.items))ch=true;});if(ch)t.objectStore('presets').put(pv[i],k);});
+});
+await this._gc(db);
+});
+},
+async _gc(db){
+const hasPresets=db.objectStoreNames.contains('presets');
+const rs=await this._tx(db,hasPresets?['maps','presets','bmeta']:['maps','bmeta'],'readonly',t=>[
+t.objectStore('maps').getAll(),t.objectStore('bmeta').getAllKeys(),hasPresets?t.objectStore('presets').getAll():null,
+]);
+const used=new Set();
+const scan=items=>{for(const e of Object.values(items||{}))if(e?.k==='blob')used.add(e.id);};
+(rs[0].result||[]).forEach(m=>scan(m?.items));
+(rs[2]?.result||[]).forEach(list=>(list||[]).forEach(p=>scan(p.items)));
+const dead=(rs[1].result||[]).filter(k=>!used.has(k));
+if(!dead.length)return 0;
+await this._tx(db,['blobs','bmeta','thumbs'],'readwrite',t=>dead.forEach(id=>{t.objectStore('blobs').delete(id);t.objectStore('bmeta').delete(id);t.objectStore('thumbs').delete(id);}));
+return dead.length;
+},
+gc(){return this.mutate(async()=>this._gc(await this.ready()));},
+async stats(){
+const db=await this.ready();
+const hasPresets=db.objectStoreNames.contains('presets');
+const rs=await this._tx(db,hasPresets?['maps','presets','bmeta']:['maps','bmeta'],'readonly',t=>[
+t.objectStore('maps').getAllKeys(),t.objectStore('maps').getAll(),
+t.objectStore('bmeta').getAllKeys(),t.objectStore('bmeta').getAll(),
+hasPresets?t.objectStore('presets').getAllKeys():null,hasPresets?t.objectStore('presets').getAll():null,
+]);
+const R=i=>rs[i]?.result||[];
+return{
+maps:new Map(R(0).map((k,i)=>[k,R(1)[i]?.items||{}])),
+metas:new Map(R(2).map((k,i)=>[k,R(3)[i]])),
+presets:new Map(R(4).map((k,i)=>[k,R(5)[i]||[]])),
+};
+},
+deleteKey(key){
+return this.mutate(async()=>{
+const db=await this.ready();
+await this._tx(db,db.objectStoreNames.contains('presets')?['maps','presets']:['maps'],'readwrite',t=>{
+t.objectStore('maps').delete(key);
+if(db.objectStoreNames.contains('presets'))t.objectStore('presets').delete(key);
+});
+await this._gc(db);
+});
+},
+async clearAll(){
+isNuking=true;
+try{if(this._db){this._db.close();this._db=null;}this._ready=null;}catch{}
+return new Promise(res=>{
+dropLegacyDb();
+const req=indexedDB.deleteDatabase(DB_NEW);
+req.onsuccess=req.onerror=req.onblocked=()=>{isNuking=false;res();};
+});
+},
+};
+async function legacyToItems(db,old){
+const items={};
+for(const[url,val]of Object.entries(old||{})){
+if(typeof val==='string')items[url]={k:'link',url:val};
+else if(val&&val.type==='bgm-avatar'&&(val.role==='user'||val.role==='char'))items[url]={k:'avatar',role:val.role};
+else{
+const b=isBlob(val)?val:(val&&isBlob(val.data)?val.data:null);
+if(b){const m=val.meta||{};items[url]={k:'blob',id:await IDB._putImage(db,b,{fmt:m.fmt,origSize:m.origSize},null)};}
+}
+}
+return items;
+}
+async function recompressAll(mode='compact'){
+const st=await IDB.stats(),cap=OPT[mode][0],remap={};
+let saved=0,n=0;
+for(const[id,m]of st.metas){
+if(!m||NO_RESIZE.test(m.type||'')||(m.size<150*1024&&Math.max(m.w,m.h)<=cap))continue;
+const b=await IDB.blob(id);
+if(!isBlob(b))continue;
+const r=await ingestFile(b,mode);
+if(r.blob===b||r.blob.size>b.size*0.9)continue;
+remap[id]=await IDB.putImage(r.blob,{...r.meta,origSize:m.orig||b.size},r.thumb);
+saved+=b.size-r.blob.size;n++;
+}
+if(n)await IDB.remapIds(remap);
+return{n,saved};
+}
+const liveUrls=new Map();
+async function urlOfImage(id){
+if(liveUrls.has(id))return liveUrls.get(id);
+const b=await IDB.blob(id);
+if(!isBlob(b))return'';
+const u=URL.createObjectURL(b);
+liveUrls.set(id,u);
+return u;
+}
+function pruneUrls(keep){
+for(const[id,u]of liveUrls)if(!keep.has(id)){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+}
+const thumbUrls=new Map();
+async function thumbUrlOf(id){
+if(thumbUrls.has(id))return thumbUrls.get(id);
+let tb=await IDB.thumb(id);
+if(!isBlob(tb)){
+const full=await IDB.blob(id);
+tb=full?await thumbFromBlob(full):null;
+if(tb)IDB.setThumb(id,tb).catch(()=>{});
+else if(full)return urlOfImage(id);
+}
+if(!tb)return'';
+const u=URL.createObjectURL(tb);
+thumbUrls.set(id,u);
+return u;
+}
+function dropThumbUrls(){thumbUrls.forEach(u=>{try{URL.revokeObjectURL(u);}catch{}});thumbUrls.clear();}
+function onTavern(name,fn){
+try{
+const on=typeof eventOn==='function'?eventOn:W.eventOn,evs=typeof tavern_events!=='undefined'?tavern_events:W.tavern_events;
+if(on&&evs?.[name])on(evs[name],fn);
+}catch{}
+}
+const modalOpen=()=>!!ui?.ov?.classList.contains('open');
+let currentOverrides={};
+let urlMapping={};
+let boundAvatars=new Set();
+let lastAvSig='';
+let currentSource=store.raw('ST_RIS_Source')||'all';
+let searchQuery='';
+let filterMode='all';
+D.querySelectorAll(`[${TAG_ATTR}]`).forEach(e=>e.remove());
+async function migrateLegacy(db){
+if(await IDB._tx(db,'kv','readonly',t=>t.objectStore('kv').get('legacy_done')))return;
+const ldb=await openLegacyDb();
+if(!ldb)return;
+try{
+if(ldb.objectStoreNames.contains(STORE_NAME)){
+const old=await IDB._tx(ldb,STORE_NAME,'readonly',t=>t.objectStore(STORE_NAME).get('overrides'));
+if(old){
+const items=await legacyToItems(db,old);
+const cur=await IDB._tx(db,'maps','readonly',t=>t.objectStore('maps').get(MAP_KEY));
+await IDB._tx(db,'maps','readwrite',t=>t.objectStore('maps').put({items:{...items,...(cur?.items||{})}},MAP_KEY));
+}
+}
+if(ldb.objectStoreNames.contains('regex_sources')){
+const src=await IDB._tx(ldb,'regex_sources','readonly',t=>t.objectStore('regex_sources').get('sources'));
+const have=await IDB._tx(db,'regex_sources','readonly',t=>t.objectStore('regex_sources').get('sources'));
+if(Array.isArray(src)&&src.length&&!have)await IDB._tx(db,'regex_sources','readwrite',t=>t.objectStore('regex_sources').put(src,'sources'));
+}
+await IDB._tx(db,'kv','readwrite',t=>t.objectStore('kv').put(true,'legacy_done'));
+}finally{try{ldb.close();}catch{}}
+dropLegacyDb();
+}
+const DB={
+loadRegexSources:async()=>(await IDB.run('regex_sources','readonly',t=>t.objectStore('regex_sources').get('sources')))||[],
+saveRegexSources:a=>IDB.mutate(async()=>{const db=await IDB.ready();await IDB._tx(db,'regex_sources','readwrite',t=>t.objectStore('regex_sources').put(a,'sources'));}),
+nuke:()=>IDB.clearAll(),
+};
+const getScriptName=o=>o.script_name||o.scriptName||'未命名正则';
+const isRegexEnabled=o=>typeof o.enabled==='boolean'?o.enabled:true;
+const CMT_TOKEN=/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(?<![:\w\/])\/\/[^\r\n]*|\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/g;
+const CMT_EDGE_L=/^[\s=\-+#*·•|/\\_～~>《》【】\[\]]+/;
+const CMT_EDGE_R=/[\s=\-+#*·•|/\\_～~<《》【】\[\]]+$/;
+const CMT_NUM=/^(?:\d{1,2}|[①-⑳]|[一二三四五六七八九十]{1,3})\s*[.、)）:：\-]\s*(?!\d)/;
+const CMT_BAD=/^(?:@|https?:|www\.|author|version|ver\.?\s*\d|license|copyright|by\s|created|updated|date\b|作者|版本|更新|声明|请勿|禁止|转载|二改|三改|群号|qq)/i;
+function commentLines(raw){
+return raw.replace(/^\/\*+|\*+\/$/g,'').replace(/^<!--|-->$/g,'').replace(/^\/\/+/,'')
+.split(/\r?\n/)
+.map(l=>l.replace(CMT_EDGE_L,'').replace(CMT_EDGE_R,'').replace(CMT_NUM,'').replace(/\s+/g,' ').trim())
+.filter(Boolean);
+}
+const CMT_EMOJI=/^[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\s→←↑↓⬆⬇➡⬅▶▷►◆◇●○■□★☆※]+/u;
+const CMT_HINT=/\s*[（(][^）)]*(?:换成|替换|改成|改为|填入|填写|填你|你的|自行|https?:|\.\.\.|…)[^）)]*[）)]\s*$/;
+function validLabel(l){
+const t=l.replace(CMT_EMOJI,'').replace(CMT_HINT,'').trim();
+if(t.length>=2&&/\p{L}/u.test(t))l=t;
+if(l.length<2||l.length>60)return'';
+if(/[{};]/.test(l)||/url\(|#[0-9a-f]{3,8}\b/i.test(l))return'';
+if(/^[\w-]+\s*:\s*\S/.test(l)||CMT_BAD.test(l)||!/\p{L}/u.test(l))return'';
+return l.length>36?l.slice(0,36)+'…':l;
+}
+const cmtCache={text:null,info:null};
+function analyzeText(text){
+if(cmtCache.text===text)return cmtCache.info;
+const cmts=[];
+const masked=text.replace(CMT_TOKEN,(m,off)=>{
+const c=m[0];
+if(c==='"'||c==="'")return m;
+if(c==='/'||c==='<')cmts.push({s:off,e:off+m.length,raw:m,label:undefined});
+return m.replace(/[^\r\n]/g,' ');
+});
+const info={cmts,masked,lines:null};
+return(cmtCache.text=text,cmtCache.info=info);
+}
+function buildLines(text,masked,cmts){
+const starts=[0];
+for(let i=text.indexOf('\n');i>=0;i=text.indexOf('\n',i+1))starts.push(i+1);
+const n=starts.length;
+const lineOf=pos=>{let lo=0,hi=n-1;while(lo<hi){const m=(lo+hi+1)>>1;if(starts[m]<=pos)lo=m;else hi=m-1;}return lo;};
+const inC=new Uint8Array(n);
+cmts.forEach(c=>{for(let i=lineOf(c.s),b=lineOf(Math.max(c.s,c.e-1));i<=b;i++)inC[i]=1;});
+const kind=new Array(n);
+for(let i=0;i<n;i++){
+const s=starts[i],e=i+1<n?starts[i+1]-1:text.length,t=text.slice(s,e),m=masked.slice(s,e);
+kind[i]=!/\S/.test(t)?'blank':/[{}]/.test(m)?'B':/\S/.test(m)?'D':inC[i]?'C':'D';
+}
+const runs=[],runOf=new Array(n).fill(-1);
+for(let i=0;i<n;){
+if(kind[i]!=='D'&&kind[i]!=='C'){i++;continue;}
+const items=[];
+for(;i<n&&(kind[i]==='D'||kind[i]==='C');i++){
+const last=items[items.length-1];
+if(kind[i]==='C'&&last&&last.t==='C')last.to=i;else items.push({t:kind[i],from:i,to:i});
+runOf[i]=runs.length;
+}
+runs.push({items,mode:''});
+}
+let head=0,tail=0;
+for(const r of runs){
+const sC=r.items[0].t==='C',eC=r.items[r.items.length-1].t==='C';
+if(sC&&!eC){r.mode='head';head++;}else if(!sC&&eC){r.mode='tail';tail++;}
+}
+const vote=tail>head?'tail':'head';
+runs.forEach(r=>{if(!r.mode)r.mode=vote;});
+return{starts,kind,runs,runOf,lineOf,n};
+}
+const cmtFirst=(cmts,pos)=>{let lo=0,hi=cmts.length;while(lo<hi){const m=(lo+hi)>>1;if(cmts[m].s<pos)lo=m+1;else hi=m;}return lo;};
+const cmtLabel=c=>(c.label===undefined?(c.label=commentLines(c.raw).map(validLabel).find(Boolean)||''):c.label);
+function runLabel(text,info,line){
+const L=info.lines||(info.lines=buildLines(text,info.masked,info.cmts));
+const rid=L.runOf[line];
+if(rid<0)return'';
+const{items,mode}=L.runs[rid];
+const idx=items.findIndex(it=>it.t==='D'&&it.from===line);
+if(idx<0)return'';
+const step=mode==='tail'?1:-1;
+for(let i=idx+step;i>=0&&i<items.length;i+=step){
+const it=items[i];
+if(it.t==='D'){
+const ls=L.starts[it.from],le=it.from+1<L.n?L.starts[it.from+1]:text.length;
+for(let k=cmtFirst(info.cmts,ls);k<info.cmts.length&&info.cmts[k].s<le;k++)if(/\S/.test(info.masked.slice(ls,info.cmts[k].s)))return'';
+continue;
+}
+const a=L.starts[it.from],b=it.to+1<L.n?L.starts[it.to+1]:text.length;
+const inGrp=info.cmts.filter(c=>c.s>=a&&c.s<b);
+if(step<0)inGrp.reverse();
+for(const c of inGrp){const l=cmtLabel(c);if(l)return l;}
+}
+return'';
+}
+function findLabel(text,info,pos,end,{near=1200,reach=1500,section=true}={}){
+const{cmts,masked}=info;
+const ls=text.lastIndexOf('\n',pos-1)+1;
+let le=text.indexOf('\n',end);if(le<0)le=text.length;
+let l;
+for(let i=cmtFirst(cmts,end);i<cmts.length&&cmts[i].s<=le;i++)if((l=cmtLabel(cmts[i])))return l;
+for(let i=cmtFirst(cmts,pos)-1;i>=0&&cmts[i].s>=ls;i--)if((l=cmtLabel(cmts[i])))return l;
+if((l=runLabel(text,info,(info.lines||(info.lines=buildLines(text,masked,cmts))).lineOf(pos))))return l;
+const isVar=/--[\w-]+\s*:\s*$/.test(masked.slice(ls,pos));
+const above=lineStart=>{
+let bound=lineStart;
+for(let i=cmtFirst(cmts,lineStart)-1;i>=0;i--){
+const c=cmts[i];
+if(/\S/.test(masked.slice(Math.min(c.e,bound),bound))||(masked.slice(Math.min(c.e,bound),bound).match(/\n/g)||[]).length>2)return'';
+if(pos-c.e>near)return'';
+if(/\S/.test(masked.slice(text.lastIndexOf('\n',c.s-1)+1,c.s)))return'';
+if((l=cmtLabel(c)))return l;
+bound=c.s;
+}
+return'';
+};
+if((l=above(ls)))return l;
+const open=masked.lastIndexOf('{',pos);
+if(!isVar&&open>=0&&masked.lastIndexOf('}',pos)<open){
+let ne=text.indexOf('\n',open);if(ne<0)ne=text.length;
+for(let i=cmtFirst(cmts,open);i<cmts.length&&cmts[i].s<=ne&&cmts[i].s<pos;i++)if((l=cmtLabel(cmts[i])))return l;
+const bnd=Math.max(masked.lastIndexOf('}',open),masked.lastIndexOf(';',open),masked.lastIndexOf('{',open-1))+1;
+let ss=bnd;while(ss<open&&/\s/.test(masked[ss]))ss++;
+const sl=text.lastIndexOf('\n',ss-1)+1;
+for(let i=cmtFirst(cmts,ss)-1;i>=0&&cmts[i].s>=sl;i--)if((l=cmtLabel(cmts[i])))return l;
+if((l=above(sl)))return l;
+}
+const banner=c=>{
+const ls0=text.lastIndexOf('\n',c.s-1)+1;
+if(/\S/.test(masked.slice(ls0,c.s)))return false;
+if(/[=\-*#~]{3,}/.test(c.raw))return true;
+const before=text.slice(0,ls0);
+const headStart=ls0===0||/\n[ \t]*\r?\n[ \t]*$/.test(before)||/\{[ \t]*\r?\n[ \t]*$/.test(before);
+return headStart&&(/^[ \t]*\r?\n[ \t]*\r?\n/.test(text.slice(c.e,c.e+40))||/^[^\n]*\n[ \t]*\r?\n/.test(text.slice(c.e,c.e+80)));
+};
+if(!section)return'';
+for(let i=cmtFirst(cmts,pos)-1;i>=0&&pos-cmts[i].e<=reach;i--)if(banner(cmts[i])&&(l=cmtLabel(cmts[i])))return l;
+return'';
+}
+function extractRegexHint(rs,matchIndex,tagSlice){
+const l=findLabel(rs,analyzeText(rs),matchIndex,matchIndex,{near:400,reach:260});
+if(l)return l;
+if(tagSlice){
+const attr=tagSlice.match(/(?:alt|title|aria-label|data-name|name)\s*=\s*["']([^"']+)["']/i)
+||tagSlice.match(/(?:id|class)\s*=\s*["']([^"']+)["']/i);
+const t=attr?.[1]?.trim();
+if(t)return t.slice(0,36);
+}
+return'';
+}
+function extractImagesFromRegex(obj){
+const rs=obj.replace_string||obj.replaceString;
+if(!rs)return[];
+const results=[],seen=new Set();
+const pats=[
+/(?:src|href)\s*=\s*["']\s*(https?:\/\/[^"'\s]+?)\s*["']/gi,
+/url\(\s*["']?\s*(https?:\/\/[^"')\s]+?)["']?\s*\)/gi
+];
+pats.forEach(p=>{
+let m;
+while((m=p.exec(rs))!==null){
+const u=m[1].trim();
+if(!u||u.length<10||/\.(woff2?|ttf|otf|eot|css|js)(\?|$)/i.test(u)||/fonts?(api|\.)|gstatic/i.test(u))continue;
+if(/@import\s*$/.test(rs.substring(0,m.index).trim())||seen.has(u))continue;
+seen.add(u);
+const ts=rs.lastIndexOf('<',m.index),te=rs.indexOf('>',m.index+u.length);
+const tagSlice=(ts>=0&&te>=0)?rs.substring(ts,te+1):'';
+results.push({url:u,hint:extractRegexHint(rs,m.index,tagSlice)});
+}
+});
+return results;
+}
+function fetchRegexesBySource(source,debugLog){
+const results=[];
+const getter=W.getTavernRegexes||window.getTavernRegexes;
+if(typeof getter!=='function'){debugLog.push('⚠️ getTavernRegexes 接口不可用');return results;}
+const pull=(opt,label)=>{
+try{
+const arr=getter(opt)||[];
+let valid=0;
+arr.forEach(r=>{if(r.replace_string){results.push({...r,_source:label});valid++;}});
+debugLog.push(`✓ ${label}: 共 ${arr.length} 条，有效替换 ${valid} 条`);
+}catch(e){debugLog.push(`✗ ${label}: ${e.message || e}`);}
+};
+if(source==='global'||source==='all')pull({type:'global'},'全局');
+if(source==='preset'||source==='all')pull({type:'preset',name:'in_use'},'预设');
+if(source==='character'||source==='all')pull({type:'character',name:'current'},'角色');
+return results;
+}
+async function getAllImages(source){
+const debugLog=[`=== 读取来源: ${source} ===`];
+const allRegex=fetchRegexesBySource(source,debugLog);
+if(source==='all'||source==='imported'){
+const imp=await DB.loadRegexSources();
+imp.forEach(r=>{if(r.replace_string||r.replaceString)allRegex.push({...r,_source:'导入'});});
+if(imp.length)debugLog.push(`✓ 手动导入: ${imp.length} 条`);
+}
+const seen=new Set(),unique=[];
+allRegex.forEach(r=>{
+const k=r.id||`${getScriptName(r)}||${r.find_regex || r.findRegex || ''}`;
+if(!seen.has(k)){seen.add(k);unique.push(r);}
+});
+const allImages=new Map();
+unique.forEach(r=>{
+extractImagesFromRegex(r).forEach(img=>{
+const name=getScriptName(r),src=r._source||'',enabled=isRegexEnabled(r);
+const ex=allImages.get(img.url);
+if(!ex)allImages.set(img.url,{url:img.url,names:[name],hint:img.hint,regexSource:src,enabled});
+else{
+if(name&&!ex.names.includes(name))ex.names.push(name);
+if(!ex.hint&&img.hint)ex.hint=img.hint;
+ex.enabled=ex.enabled||enabled;
+}
+});
+});
+debugLog.push(`=== 汇总: ${unique.length} 条正则 · ${allImages.size} 张图片 ===`);
+const images=Array.from(allImages.values(),it=>({...it,scriptName:it.names[0],fullNames:it.names.join('、')}));
+return{images,regexCount:unique.length,debugLog};
+}
+let applyVer=0;
+async function loadAndApply(){
+if(isNuking)return;
+const ver=++applyVer;
+let items;
+try{items=await IDB.getMap(MAP_KEY);}catch{return;}
+const mapping={},keep=new Set();
+for(const[u,e]of Object.entries(items)){
+let val='';
+if(e.k==='blob'){val=await urlOfImage(e.id);if(val)keep.add(e.id);}
+else if(e.k==='avatar')val=resolveAvatar({type:'bgm-avatar',role:e.role});
+else if(e.k==='link')val=e.url;
+if(val)mapping[u]=val;
+}
+if(ver!==applyVer||isNuking)return;
+currentOverrides=items;
+urlMapping=mapping;
+boundAvatars=new Set(Object.values(items).filter(e=>e?.k==='avatar').map(e=>e.role));
+lastAvSig=JSON.stringify([...boundAvatars].sort().map(r=>[r,resolveAvatar({type:'bgm-avatar',role:r})]));
+applyToDOM();
+injectCSS();
+pruneUrls(keep);
+}
+function applyToDOM(){
+const urls=Object.keys(urlMapping);
+const imgs=D.querySelectorAll('#chat img, .mes_text img, .mes_block img');
+if(!imgs.length)return;
+for(let i=0;i<imgs.length;i++){
+const img=imgs[i];
+const orig=img.dataset.risOriginal||img.getAttribute('src')||'';
+if(!urls.length){
+if(img.dataset.risOriginal){img.src=img.dataset.risOriginal;delete img.dataset.risOriginal;}
+continue;
+}
+if(urlMapping[orig]){
+const target=urlMapping[orig];
+if(img.getAttribute('src')!==target){img.dataset.risOriginal=orig;img.setAttribute('src',target);}
+}else if(!img.dataset.risOriginal){
+for(let j=0;j<urls.length;j++){
+const ou=urls[j];
+if(orig===ou||orig.includes(ou)||ou.includes(orig)){
+const target=urlMapping[ou];
+if(img.getAttribute('src')!==target){img.dataset.risOriginal=orig;img.setAttribute('src',target);}
+break;
+}
+}
+}else if(!urlMapping[img.dataset.risOriginal]){
+img.src=img.dataset.risOriginal;delete img.dataset.risOriginal;
+}
+}
+}
+function injectCSS(){
+D.getElementById(OVERRIDE_CSS_ID)?.remove();
+const urls=Object.keys(urlMapping);
+if(!urls.length)return;
+const s=D.createElement('style');
+s.id=OVERRIDE_CSS_ID;
+const q=x=>String(x).replace(/["\\\n]/g,m=>'\\'+(m==='\n'?'a ':m));
+s.textContent=urls.map(u=>`img[src="${q(u)}"]{content:url("${q(urlMapping[u])}")!important}`).join('\n');
+D.head.appendChild(s);
+}
+setInterval(()=>{
+if(isNuking||!boundAvatars.size)return;
+const sig=JSON.stringify([...boundAvatars].sort().map(r=>[r,resolveAvatar({type:'bgm-avatar',role:r})]));
+if(sig!==lastAvSig)loadAndApply();
+},1000);
+let refreshHook=null,lastRegexSig='',regexSyncVersion=0;
+const regexSig=async()=>{
+try{
+const live=fetchRegexesBySource('all',[]).map(r=>({
+id:r.id,name:getScriptName(r),enabled:isRegexEnabled(r),
+find:r.find_regex??r.findRegex??'',replace:r.replace_string??r.replaceString??'',
+data:r
+}));
+const imported=await DB.loadRegexSources();
+return JSON.stringify([live,imported]);
+}catch{return'';}
+};
+const syncRegex=async()=>{
+const version=++regexSyncVersion;
+const sig=await regexSig();
+if(version!==regexSyncVersion||!sig||sig===lastRegexSig)return;
+lastRegexSig=sig;
+await loadAndApply();
+if(modalOpen())await refreshHook?.();
+};
+const scheduleSync=(()=>{let t=0;return()=>{clearTimeout(t);t=setTimeout(syncRegex,250);};})();
+['CHAT_CHANGED','SETTINGS_UPDATED','CHARACTER_PAGE_LOADED','PRESET_CHANGED','EXTENSION_SETTINGS_LOADED'].forEach(ev=>onTavern(ev,scheduleSync));
+(function watchRegexList(n){
+const els=['#saved_regex_scripts','#saved_scoped_scripts','#saved_preset_scripts'].map(s=>D.querySelector(s)).filter(Boolean);
+if(els.length){
+const mo=new W.MutationObserver(scheduleSync);
+els.forEach(el=>mo.observe(el,{childList:true,subtree:true,attributes:true,characterData:true}));
+els.forEach(el=>el.addEventListener('change',scheduleSync,true));
+}
+else if(n<30)setTimeout(()=>watchRegexList(n+1),1000);
+})(0);
+setInterval(scheduleSync,800);
+let rafPending=false;
+const observer=new MutationObserver(()=>{
+if(!Object.keys(urlMapping).length||rafPending)return;
+rafPending=true;
+requestAnimationFrame(()=>{rafPending=false;applyToDOM();});
+});
+function startObserver(){
+const c=D.getElementById('chat');
+if(c)observer.observe(c,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});
+else setTimeout(startObserver,1000);
+}
+async function exportBackupPack(toast){
+const map=await IDB.getMap(MAP_KEY),srcs=await DB.loadRegexSources();
+const entries=Object.entries(map);
+if(!entries.length&&!srcs.length)return toast('暂无可导出的替换配置',1);
+const metas=await IDB.metas(entries.filter(([,e])=>e.k==='blob').map(([,e])=>e.id));
+const items=[],blobs=[];
+for(const[url,e]of entries){
+if(e.k==='avatar')items.push({url,kind:'avatar',role:e.role});
+else if(e.k==='link')items.push({url,kind:'link',link:e.url});
+else if(e.k==='blob'){
+const b=await IDB.blob(e.id),m=metas.get(e.id)||{};
+if(isBlob(b)){
+items.push({url,kind:'blob',size:b.size,type:b.type||m.type||'image/webp',meta:{fmt:m.fmt||'PACK',finalSize:b.size,origSize:m.orig||b.size}});
+blobs.push(b);
+}
+}
+}
+const enc=new TextEncoder(),hb=enc.encode(JSON.stringify({v:1,items,sources:srcs})),head=new Uint8Array(12);
+head.set(enc.encode(MAGIC));
+new DataView(head.buffer).setUint32(8,hb.length,true);
+const a=D.createElement('a');
+a.href=URL.createObjectURL(new Blob([head,hb,...blobs],{type:'application/octet-stream'}));
+a.download=`regex-img-pack-${new Date().toISOString().slice(0, 10)}.rispack`;
+D.body.appendChild(a);a.click();a.remove();
+setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+toast(`已导出 ${items.length} 项替换与 ${srcs.length} 条导入正则`);
+}
+async function importBackupPack(file,toast,refresh){
+try{
+const head=new Uint8Array(await file.slice(0,12).arrayBuffer());
+if(head.length<12||String.fromCharCode(...head.slice(0,8))!==MAGIC)return toast('无效的正则换图备份包',1);
+const hl=new DataView(head.buffer).getUint32(8,true);
+const meta=JSON.parse(await file.slice(12,12+hl).text());
+const add={};
+let off=12+hl,ok=0;
+for(const it of meta.items||[]){
+if(it.kind==='avatar'){add[it.url]={k:'avatar',role:it.role};ok++;continue;}
+if(it.kind==='link'&&it.link){add[it.url]={k:'link',url:it.link};ok++;continue;}
+const blob=file.slice(off,off+it.size,it.type||'image/webp');
+off+=it.size;
+if(blob.size!==it.size||!it.url)continue;
+const m=it.meta||{};
+add[it.url]={k:'blob',id:await IDB.putImage(blob,{fmt:m.fmt||'PACK',origSize:m.origSize||blob.size},null)};
+ok++;
+}
+await IDB.editMap(MAP_KEY,d=>Object.assign(d,add));
+if(Array.isArray(meta.sources)&&meta.sources.length){
+const curSrcs=await DB.loadRegexSources();
+const ids=new Set(curSrcs.map(s=>s.id||getScriptName(s)));
+meta.sources.forEach(r=>{const k=r.id||getScriptName(r);if(!ids.has(k)){curSrcs.push(r);ids.add(k);}});
+await DB.saveRegexSources(curSrcs);
+}
+await loadAndApply();
+toast(`已恢复 ${ok} 项替换配置`);
+refresh();
+}catch{toast('备份包解析失败',1);}
+}
+let ui=null;
+const TABS=['main','import','clean','look'];
+const RATIOS=[['自由','free'],['原图比例','orig'],['1:1 头像','1'],['4:3','1.3333'],['16:9 横幅','1.7778'],['5:2 状态栏','2.5'],['9:16 立绘','0.5625']];
+const EXTRA_CSS=`.src-bar{flex:none;display:flex;gap:5px;padding:0 16px 8px;overflow-x:auto;scrollbar-width:none}.src-bar::-webkit-scrollbar{display:none}.src-pill{flex:none;height:28px;padding:0 11px;border-radius:999px;background:var(--fs);color:var(--mut);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px}.src-pill b{font-size:11px;padding:0 5px;border-radius:999px;background:var(--badge);color:inherit}.src-pill.on{background:var(--acc);color:var(--accfg)}.src-pill.on b{background:rgba(255,255,255,.22);color:inherit}.dbg{background:var(--field);border-radius:14px;padding:11px;font:12px/1.55 ui-monospace,Menlo,monospace;color:var(--mut);max-height:220px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}`;
+async function openModal(){
+try{
+if(ui&&ui.host&&ui.host.isConnected){
+ui.ov.classList.add('open');
+syncViewport(ui);
+requestAnimationFrame(()=>syncViewport(ui));
+loadAndApply().then(()=>refreshAll()).catch(()=>{});
+return;
+}
+if(ui?.host){try{ui.host.remove();}catch{}ui=null;}
+const host=D.createElement('div');
+host.setAttribute(TAG_ATTR,'1');
+const root=host.attachShadow({mode:'open'});
+root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div><div class="seg" id="seg"><button data-t="main" class="on">正则图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索正则名、备注或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .rispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".rispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
+const $=id=>root.getElementById(id);
+ui={
+host,ov:root.querySelector('.ov'),sheet:root.querySelector('.sheet'),toastEl:$('toast'),
+seg:$('seg'),themeBtn:$('themeBtn'),subTtl:$('subTtl'),srcBar:$('srcBar'),qInp:$('qInp'),
+chips:root.querySelectorAll('#chips [data-f]'),resetAllBtn:$('resetAllBtn'),list:$('list'),
+impList:$('impList'),dbgBox:$('dbgBox'),cleanCard:$('cleanCard'),optList:$('optList'),
+modeSeg:$('modeSeg'),tiles:$('tiles'),picks:root.querySelectorAll('#picks input'),palReset:$('palReset'),
+imgFile:$('imgFile'),rxFile:$('rxFile'),packFile:$('packFile'),
+};
+D.body.appendChild(host);
+paintUI(ui);
+renderLookSection(ui);
+let toastT=0;
+const toast=(m,err)=>{
+ui.toastEl.textContent=m;
+ui.toastEl.className='toast show'+(err?' err':'');
+clearTimeout(toastT);
+toastT=setTimeout(()=>ui.toastEl.classList.remove('show'),2800);
+};
+const switchTab=t=>{
+ui.seg.style.setProperty('--i',TABS.indexOf(t));
+ui.seg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+root.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
+if(t==='import')renderImportedSources();
+if(t==='clean')renderCleanPanel();
+if(t==='look')renderLookSection(ui);
+};
+let cachedImages=[],cachedOverrides={},cachedMetas=new Map(),io=null;
+function renderMainList(){
+const q=searchQuery.trim().toLowerCase();
+const repCnt=cachedImages.filter(i=>cachedOverrides[i.url]!==undefined).length;
+const cnt={all:cachedImages.length,replaced:repCnt,unreplaced:cachedImages.length-repCnt};
+ui.chips.forEach(c=>{c.classList.toggle('on',c.dataset.f===filterMode);c.querySelector('i').textContent=cnt[c.dataset.f];});
+ui.resetAllBtn.disabled=Object.keys(cachedOverrides).length===0;
+const shown=cachedImages.filter(item=>{
+const isOv=cachedOverrides[item.url]!==undefined;
+if(filterMode==='replaced'&&!isOv)return false;
+if(filterMode==='unreplaced'&&isOv)return false;
+if(q&&!`${item.fullNames || item.scriptName} ${item.hint} ${item.url}`.toLowerCase().includes(q))return false;
+return true;
+});
+if(!shown.length){
+ui.list.innerHTML=`<div class="empty"><span>当前筛选条件下暂无图片</span><small>可切换上方来源标签或清空搜索词</small></div>`;
+return;
+}
+ui.list.innerHTML=shown.map(item=>{
+const ov=cachedOverrides[item.url];
+const isOv=ov!==undefined;
+const bind=ov?.k==='avatar'?ov:null;
+const tid=ov?.k==='blob'?ov.id:'';
+const pvSrc=tid?'':bind?(resolveAvatar({type:'bgm-avatar',role:bind.role})||''):ov?.k==='link'?ov.url:item.url;
+const meta=tid?cachedMetas.get(tid):null;
+let desc=item.url;
+if(bind)desc=`实时绑定 ${bind.role} 头像`;
+else if(ov?.k==='link')desc=`[外链] ${ov.url}`;
+else if(meta)desc=`[${meta.fmt || '图片'}${meta.w ? ` · ${meta.w}×${meta.h}` : ''} · ${fmtBytes(meta.size)}] 原 ${fmtBytes(meta.orig)}`;
+else if(tid)desc='[本地文件]';
+return`<div class="it${isOv ? ' on' : ''}" data-u="${esc(item.url)}"><div class="it-top"><div class="pv" data-act="zoom" data-src="${esc(pvSrc)}"${tid ? ` data-zid="${esc(tid)}"` : ''} title="点击查看大图"><img decoding="async"${tid ? ` data-tid="${esc(tid)}"` : ` loading="lazy" src="${esc(pvSrc)}"`} onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='block'">${ICON.img}</div><div class="mid"><div class="nm"><span class="nmt" title="${esc(item.fullNames || item.scriptName)}">${esc(item.scriptName)}</span>${item.names?.length > 1 ? `<button class="tag nx" data-act="names" aria-expanded="false" title="共 ${item.names.length} 条正则使用此图">+${item.names.length - 1}<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>` : ''}<span class="tag ${item.enabled ? 'ok' : ''}">${item.enabled ? '启用' : '禁用'}</span>${item.regexSource ? `<span class="tag">${esc(item.regexSource)}</span>` : ''}${isOv ? `<span class="tag cur">${bind ? `跟随 ${bind.role}` : '已替换'}</span>` : ''}<div class="av-box"><button class="sb" style="flex:none;height:28px;padding:0 9px" data-act="avMenu" title="绑定 user 或 char 头像">${ICON.user}</button><div class="av-pop"><button data-act="bindAv" data-role="user">跟随 user 头像</button><button data-act="bindAv" data-role="char">跟随 char 头像</button></div></div>${item.names?.length > 1 ? `<div class="nlist">${item.names.map(n => `<span>${esc(n)}</span>`).join('')}</div>` : ''}</div>${item.hint ? `<div class="sub">${esc(item.hint)}</div>` : ''}<div class="sub" title="${esc(item.url)}">${esc(desc)}</div></div></div><div class="acts">${isOv ? `<button class="sb dg" data-act="reset">${ICON.reset}重置</button>` : ''}${tid ? `<button class="sb" data-act="crop">${ICON.crop}裁剪</button>` : ''}<button class="sb" data-act="url" title="输入外链替换">${ICON.link}链接</button><button class="sb pri" data-act="pick">${ICON.img}${isOv ? '换图' : '选图'}</button></div></div>`;
+}).join('');
+hydrateThumbs();
+}
+function hydrateThumbs(){
+io?.disconnect();io=null;
+const imgs=ui.list.querySelectorAll('img[data-tid]');
+if(!imgs.length)return;
+io=new W.IntersectionObserver(es=>es.forEach(en=>{
+if(!en.isIntersecting)return;
+const im=en.target;io.unobserve(im);
+thumbUrlOf(im.dataset.tid).then(u=>{if(u&&im.isConnected)im.src=u;}).catch(()=>{});
+}),{root:ui.list,rootMargin:'240px'});
+imgs.forEach(im=>io.observe(im));
+}
+async function renderImportedSources(){
+const srcs=await DB.loadRegexSources();
+ui.impList.innerHTML=srcs.length
+?srcs.map((r,i)=>`<div class="ps-row"><span>${esc(getScriptName(r))} (${extractImagesFromRegex(r).length}图)</span><button class="sb dg" style="flex:none;padding:0 10px" data-del-src="${i}">${ICON.trash}</button></div>`).join('')
+:`<div class="hint" style="text-align:center;padding:8px">暂无手动导入的正则</div>`;
+}
+async function renderCleanPanel(){
+const{maps,metas}=await IDB.stats();
+const d=maps.get(MAP_KEY)||{};
+const{images:allImgs}=await getAllImages('all');
+const activeSet=new Set(allImgs.map(i=>i.url));
+const zKeys=Object.keys(d).filter(k=>!activeSet.has(k));
+const idsOf=keys=>new Set(keys.map(k=>d[k]).filter(e=>e?.k==='blob').map(e=>e.id));
+const sizeOf=ids=>{let n=0;ids.forEach(id=>{n+=metas.get(id)?.size||0;});return n;};
+const keepIds=idsOf(Object.keys(d).filter(k=>activeSet.has(k)));
+const zBytes=sizeOf([...idsOf(zKeys)].filter(i=>!keepIds.has(i)));
+const total=sizeOf(new Set(metas.keys()));
+ui.cleanCard.innerHTML=`<h3>存储空间与冗余清理</h3><div class="stat"><span>总占用 (${metas.size} 张独立图片 · ${Object.keys(d).length} 项替换)</span><span>${fmtBytes(total)}</span></div><div class="stat"><span>失效正则残留 (${zKeys.length} 项)</span><span>${fmtBytes(zBytes)}</span></div><p class="hint">相同图片只存一份，多个槽位共用同一份数据，不重复占用空间。</p><button class="btn wide" id="cleanZBtn" ${zKeys.length ? '' : 'disabled'}>一键清理失效缓存</button><button class="btn wide" id="zipBtn" ${metas.size ? '' : 'disabled'}>压缩已存图片（极致省空间）</button><button class="btn nuke wide" id="nukeDbBtn">清空全部数据库</button>`;
+$('cleanZBtn').onclick=async()=>{
+await IDB.editMap(MAP_KEY,m=>{zKeys.forEach(k=>delete m[k]);});
+toast(`已释放 ${fmtBytes(zBytes)}`);
+renderCleanPanel();refreshAll();
+};
+$('zipBtn').onclick=async e=>{
+const b=e.currentTarget;b.disabled=true;b.textContent='压缩中…';
+try{const{n,saved}=await recompressAll();await loadAndApply();toast(n?`已压缩 ${n} 张，释放 ${fmtBytes(saved)}`:'没有可进一步压缩的图片');}
+catch(err){toast('压缩失败：'+(err?.message||err),1);}
+renderCleanPanel();refreshAll();
+};
+$('nukeDbBtn').onclick=async()=>{
+if(!W.confirm('确定清空全部替换图片与导入正则？'))return;
+await DB.nuke();dropThumbUrls();pruneUrls(new Set());currentOverrides={};urlMapping={};boundAvatars.clear();
+D.getElementById(OVERRIDE_CSS_ID)?.remove();
+D.querySelectorAll('img[data-ris-original]').forEach(im=>{im.src=im.dataset.risOriginal;delete im.dataset.risOriginal;});
+toast('数据库已清空');refreshAll();renderCleanPanel();
+};
+}
+async function refreshAll(){
+const[ov,impList,{images,regexCount,debugLog}]=await Promise.all([
+IDB.getMap(MAP_KEY),
+DB.loadRegexSources(),
+getAllImages(currentSource)
+]);
+cachedOverrides=ov;
+cachedMetas=await IDB.metas(Object.values(ov).filter(e=>e?.k==='blob').map(e=>e.id));
+const hasImgRx=arr=>(arr||[]).filter(r=>(r.replace_string||r.replaceString)&&extractImagesFromRegex(r).length).length;
+const getter=W.getTavernRegexes||window.getTavernRegexes;
+let cG=0,cP=0,cC=0;
+if(typeof getter==='function'){
+try{cG=hasImgRx(getter({type:'global'}));}catch{}
+try{cP=hasImgRx(getter({type:'preset',name:'in_use'}));}catch{}
+try{cC=hasImgRx(getter({type:'character',name:'current'}));}catch{}
+}
+const cI=hasImgRx(impList);
+const tabs=[['all','全部',cG+cP+cC+cI],['global','全局',cG],['preset','预设',cP],['character','角色',cC],['imported','导入',cI]];
+ui.srcBar.innerHTML=tabs.map(([id,lb,cnt])=>`<button class="src-pill${currentSource === id ? ' on' : ''}" data-src="${id}">${lb}<b>${cnt}</b></button>`).join('');
+Object.keys(cachedOverrides).forEach(u=>{
+if(!images.find(i=>i.url===u))images.push({url:u,scriptName:'(已移除正则)',hint:'',regexSource:'',enabled:true});
+});
+images.sort((a,b)=>(b.enabled!==false)-(a.enabled!==false)||(cachedOverrides[b.url]!==undefined)-(cachedOverrides[a.url]!==undefined));
+cachedImages=images;
+const repCnt=images.filter(i=>cachedOverrides[i.url]!==undefined).length;
+ui.subTtl.textContent=`${regexCount} 条正则 · ${images.length} 张图 · 已换 ${repCnt} 张`;
+ui.dbgBox.textContent=debugLog.join('\n');
+renderMainList();
+const curTab=ui.seg.querySelector('button.on')?.dataset.t;
+if(curTab==='import')renderImportedSources();
+else if(curTab==='clean')renderCleanPanel();
+}
+refreshHook=()=>refreshAll();
+async function saveImageForUrl(targetUrl,src){
+try{
+toast('正在保存…');
+const r=isBlob(src)?await ingestFile(src,optMode):src;
+await IDB.commitImage(MAP_KEY,targetUrl,r.blob,r.meta,r.thumb);
+await loadAndApply();
+toast(`已保存 (${r.meta.fmt} · ${fmtBytes(r.meta.finalSize)})`);
+refreshAll();
+}catch(err){toast('保存失败：'+(err?.message||err),1);}
+}
+let pickTargetUrl='';
+ui.list.onclick=async e=>{
+if(!e.target.closest('.av-box'))ui.list.querySelectorAll('.av-pop.on').forEach(p=>p.classList.remove('on'));
+const actEl=e.target.closest('[data-act]');
+if(!actEl)return;
+const act=actEl.dataset.act;
+if(act==='names'){
+const open=actEl.getAttribute('aria-expanded')!=='true';
+actEl.setAttribute('aria-expanded',open);
+actEl.closest('.it').querySelector('.nlist')?.classList.toggle('open',open);
+return;
+}
+if(act==='zoom'){
+let src=actEl.dataset.src,tmp='';
+if(actEl.dataset.zid){const b=await IDB.blob(actEl.dataset.zid);if(isBlob(b))src=tmp=URL.createObjectURL(b);}
+if(!src)return;
+ui.sheet.querySelector('.lb')?.remove();
+const lb=D.createElement('div');lb.className='lb';
+lb.innerHTML=`<img src="${esc(src)}"><button>关闭预览</button>`;
+lb.onclick=()=>{lb.remove();if(tmp)URL.revokeObjectURL(tmp);};
+ui.sheet.appendChild(lb);
+return;
+}
+const u=actEl.closest('.it')?.dataset.u;
+if(!u)return;
+if(act==='avMenu'){
+const pop=actEl.nextElementSibling;
+const opening=!pop.classList.contains('on');
+ui.list.querySelectorAll('.av-pop.on').forEach(p=>p.classList.remove('on'));
+if(opening)pop.classList.add('on');
+}else if(act==='bindAv'){
+const role=actEl.dataset.role;
+try{
+getLiveAvatarUrl(role);
+await IDB.editMap(MAP_KEY,d=>{d[u]={k:'avatar',role};});
+await loadAndApply();
+toast(`已绑定 ${role} 头像`);refreshAll();
+}catch(err){toast(err.message,1);}
+}else if(act==='pick'){pickTargetUrl=u;ui.imgFile.click();}
+else if(act==='url'){
+const nu=W.prompt('输入新的图片直链 (https://...)：',cachedOverrides[u]?.k==='link'?cachedOverrides[u].url:'');
+if(nu&&nu.trim()){
+await IDB.editMap(MAP_KEY,d=>{d[u]={k:'link',url:nu.trim()};});await loadAndApply();toast('已替换为外链');refreshAll();
+}
+}else if(act==='crop'){
+const e0=cachedOverrides[u];
+if(e0?.k!=='blob')return;
+const existing=await IDB.blob(e0.id);
+if(!isBlob(existing))return;
+const res=await openCropper(ui.sheet,existing,{ratios:RATIOS,mode:optMode});
+if(res.cancelled)return;
+if(res.keep)return toast('未做修改');
+await saveImageForUrl(u,res);
+}else if(act==='reset'){
+await IDB.editMap(MAP_KEY,d=>{delete d[u];});await loadAndApply();
+D.querySelectorAll('img[data-ris-original]').forEach(im=>{if(im.dataset.risOriginal===u){im.src=u;delete im.dataset.risOriginal;}});
+toast('已恢复原图');refreshAll();
+}
+};
+ui.imgFile.onchange=async()=>{
+const f=ui.imgFile.files[0];ui.imgFile.value='';
+if(!f)return;
+const target=pickTargetUrl;
+const res=await openCropper(ui.sheet,f,{ratios:RATIOS,mode:optMode});
+if(res.cancelled)return;
+await saveImageForUrl(target,res.keep?f:res);
+};
+const closeModal=()=>{ui.ov.classList.remove('open');io?.disconnect();io=null;dropThumbUrls();};
+$('closeBtn').onclick=closeModal;
+ui.ov.onclick=e=>{if(e.target===ui.ov)closeModal();};
+$('refreshBtn').onclick=async()=>{await loadAndApply();await refreshAll();toast('已刷新');};
+ui.themeBtn.onclick=()=>{dark=!dark;store.setRaw(themeKey,dark?'dark':'light');paintUI(ui);renderLookSection(ui);};
+ui.seg.onclick=e=>{const b=e.target.closest('[data-t]');if(b)switchTab(b.dataset.t);};
+ui.srcBar.onclick=e=>{
+const b=e.target.closest('[data-src]');if(!b)return;
+currentSource=b.dataset.src;store.setRaw('ST_RIS_Source',currentSource);refreshAll();
+};
+ui.qInp.oninput=()=>{searchQuery=ui.qInp.value;renderMainList();};
+ui.chips.forEach(c=>c.onclick=()=>{filterMode=c.dataset.f;renderMainList();});
+ui.resetAllBtn.onclick=async()=>{
+if(!W.confirm('确定清空全部替换图片？'))return;
+await IDB.setMap(MAP_KEY,{});pruneUrls(new Set());currentOverrides={};urlMapping={};boundAvatars.clear();
+D.getElementById(OVERRIDE_CSS_ID)?.remove();
+D.querySelectorAll('img[data-ris-original]').forEach(im=>{im.src=im.dataset.risOriginal;delete im.dataset.risOriginal;});
+toast('已全部重置');refreshAll();
+};
+const handleJsonFiles=async files=>{
+const srcs=await DB.loadRegexSources();
+const ids=new Set(srcs.map(s=>s.id||getScriptName(s)));
+let added=0;
+for(const f of Array.from(files)){
+try{
+const j=JSON.parse(await f.text());
+(Array.isArray(j)?j:[j]).forEach(r=>{
+if(!r?.replace_string&&!r?.replaceString)return;
+const k=r.id||getScriptName(r);
+const idx=srcs.findIndex(s=>(s.id||getScriptName(s))===k);
+if(idx>=0)srcs[idx]=r;else{srcs.push(r);ids.add(k);}
+added++;
+});
+}catch{toast(`${f.name} 解析失败`,1);}
+}
+await DB.saveRegexSources(srcs);
+toast(`成功导入 ${added} 条正则`);
+renderImportedSources();refreshAll();
+};
+ui.rxFile.onchange=()=>{if(ui.rxFile.files.length)handleJsonFiles(ui.rxFile.files);ui.rxFile.value='';};
+const dz=$('dropZone');
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('over');};
+dz.ondragleave=dz.ondrop=e=>{
+e.preventDefault();dz.classList.remove('over');
+if(e.type==='drop'&&e.dataTransfer.files.length)handleJsonFiles(e.dataTransfer.files);
+};
+ui.impList.onclick=async e=>{
+const b=e.target.closest('[data-del-src]');if(!b)return;
+const srcs=await DB.loadRegexSources();
+srcs.splice(Number(b.dataset.delSrc),1);
+await DB.saveRegexSources(srcs);renderImportedSources();refreshAll();
+};
+$('expPackBtn').onclick=()=>exportBackupPack(toast);
+$('impPackBtn').onclick=()=>ui.packFile.click();
+ui.packFile.onchange=()=>{const f=ui.packFile.files[0];ui.packFile.value='';if(f)importBackupPack(f,toast,refreshAll);};
+ui.optList.onclick=e=>{
+const b=e.target.closest('[data-opt]');if(!b)return;
+optMode=b.dataset.opt;store.setRaw(optKey,optMode);renderLookSection(ui);
+};
+ui.modeSeg.onclick=e=>{const b=e.target.closest('[data-m]');if(b){dark=b.dataset.m==='d';store.setRaw(themeKey,dark?'dark':'light');paintUI(ui);renderLookSection(ui);}};
+ui.tiles.onclick=e=>{
+const b=e.target.closest('[data-id]');if(!b)return;
+b.dataset.id==='custom'?startCustomPal():pal={preset:b.dataset.id};
+savePal();paintUI(ui);renderLookSection(ui);
+};
+ui.picks.forEach(inp=>inp.oninput=()=>{
+startCustomPal();
+pal.custom[modeKey()][inp.dataset.i]=inp.value;
+inp.parentNode.querySelector('code').textContent=inp.value;
+savePal();paintUI(ui);renderLookSection(ui);
+});
+ui.palReset.onclick=()=>{pal={preset:pal.custom?.base||'rose'};savePal();paintUI(ui);renderLookSection(ui);toast('已放弃自定义配色');};
+ui.ov.classList.add('open');
+syncViewport(ui);
+requestAnimationFrame(()=>syncViewport(ui));
+W.addEventListener('resize',()=>syncViewport(ui),{passive:true});
+W.visualViewport?.addEventListener('resize',()=>syncViewport(ui),{passive:true});
+W.visualViewport?.addEventListener('scroll',()=>syncViewport(ui),{passive:true});
+await loadAndApply();
+await refreshAll();
+}catch(err){
+if(ui?.host){try{ui.host.remove();}catch{}}
+ui=null;
+const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
+try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
+}
+}
+function injectMenu(){
+const docs=[D];
+if(document!==D)docs.push(document);
+for(const doc of docs){
+const m=doc.getElementById('extensionsMenu')||doc.getElementById('extensions_menu');
+if(m&&!doc.getElementById(MENU_BTN_ID)){
+const b=doc.createElement('div');
+b.id=MENU_BTN_ID;
+b.setAttribute(TAG_ATTR,'1');
+b.className='list-group-item flex-container flexGap5 interactable';
+b.title=SCRIPT_NAME;
+b.innerHTML=`<i class="fa-solid fa-wand-magic-sparkles"></i><span>${SCRIPT_NAME}</span>`;
+b.addEventListener('click',e=>{e.stopPropagation();openModal();});
+m.appendChild(b);
+}
+}
+}
+setTimeout(loadAndApply,1200);
+setTimeout(startObserver,1200);
+setInterval(injectMenu,2000);
+setTimeout(injectMenu,400);
+
+                })();
             }
-        }
-
-        async function openUniversalImgSwapModal() {
-            if (!pluginSettings.imgSwapEnabled) return;
-            if (swapModal && swapModal.host && swapModal.host.isConnected) {
-                swapModal.ov.classList.add('open');
-                syncModalViewport();
-                requestAnimationFrame(syncModalViewport);
-                swapModal.refreshAll();
-                return;
-            }
-            if (swapModal?.host) {
-                try { swapModal.host.remove(); } catch {}
-                swapModal = null;
-            }
-
-            const host = document.createElement('div');
-            host.setAttribute(SWAP_TAG, '1');
-            const root = host.attachShadow({ mode: 'open' });
-            root.innerHTML =
-                `<style>${MODAL_CSS}</style>` +
-                `<div class="ov"><div class="sheet">` +
-                    `<div class="hd">` +
-                        `<div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICONS.moon}</button><button class="ib${isDevMode ? ' on' : ''}" id="devBtn" title="创作模式">${ICONS.code}</button><button class="ib" id="refreshBtn" title="重新扫描">${ICONS.refresh}</button></div>` +
-                        `<div class="ttl"><b>一键换图</b><small id="subTtl">准备中…</small></div>` +
-                        `<div class="hr"><button class="ib" id="resetAllBtn" title="清空当前全部替换">${ICONS.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICONS.x}</button></div>` +
-                    `</div>` +
-                    `<div class="seg" id="seg">` +
-                        `<button data-t="theme" class="on">主题<i id="cntTheme">0</i></button>` +
-                        `<button data-t="regex">正则<i id="cntRegex">0</i></button>` +
-                        `<button data-t="script">脚本<i id="cntScript">0</i></button>` +
-                        `<button data-t="manage">管理</button>` +
-                    `</div>` +
-                    `<div class="pane on" id="p-gallery">` +
-                        `<div class="sub-bar" id="subBar" hidden></div>` +
-                        `<div class="tools"><div class="sf">${ICONS.search}<input class="inp" id="qInp" placeholder="搜索部位、名称或链接…" autocomplete="off"></div></div>` +
-                        `<div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div>` +
-                        `<div class="list" id="list"></div>` +
-                    `</div>` +
-                    `<div class="pane" id="p-manage">` +
-                        `<section class="card"><h3>换图预设方案</h3><p class="hint">将当前主题、正则与脚本的图片替换组合保存为预设，可随时一键切换。</p><button class="btn wide" id="addPresetBtn">+ 保存当前配置为新预设</button><div id="presetList" style="display:flex;flex-direction:column;gap:8px"></div></section>` +
-                        `<section class="card"><h3>导入正则 JSON（补充扫描）</h3><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖入正则 JSON 文件</b><small>自动合并去重并加入「正则」分区</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section>` +
-                        `<section class="card"><h3>换图包备份与清理</h3><div class="row"><button class="btn ghost" id="expPackBtn">${ICONS.up}导出换图包</button><button class="btn ghost" id="impPackBtn">${ICONS.down}导入换图包</button></div><input type="file" id="packFile" accept=".lmmwpack" hidden><div id="storageStats"></div></section>` +
-                        `<section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section>` +
-                        `<section class="card"><div class="row"><h3>面板配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div><div class="row" style="margin-top:4px"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICK_LABELS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section>` +
-                    `</div>` +
-                    `<input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div>` +
-                `</div></div>`;
-
-            const $id = (id) => root.getElementById(id);
-            swapModal = {
-                host,
-                ov: root.querySelector('.ov'),
-                sheet: root.querySelector('.sheet'),
-                toastEl: $id('toast'),
-                seg: $id('seg'),
-                themeBtn: $id('themeBtn'),
-                devBtn: $id('devBtn'),
-                subTtl: $id('subTtl'),
-                cntTheme: $id('cntTheme'),
-                cntRegex: $id('cntRegex'),
-                cntScript: $id('cntScript'),
-                subBar: $id('subBar'),
-                qInp: $id('qInp'),
-                chips: root.querySelectorAll('#chips [data-f]'),
-                resetAllBtn: $id('resetAllBtn'),
-                list: $id('list'),
-                presetList: $id('presetList'),
-                impList: $id('impList'),
-                storageStats: $id('storageStats'),
-                optList: $id('optList'),
-                modeSeg: $id('modeSeg'),
-                tiles: $id('tiles'),
-                picks: root.querySelectorAll('#picks input'),
-                palReset: $id('palReset'),
-                imgFile: $id('imgFile'),
-                rxFile: $id('rxFile'),
-                packFile: $id('packFile'),
-                refreshAll: null,
-            };
-            document.body.appendChild(host);
-            paintModalTheme();
-            renderLookSection();
-
-            let toastTimer = 0;
-            const toast = (msg, isErr = false) => {
-                swapModal.toastEl.textContent = msg;
-                swapModal.toastEl.className = 'toast show' + (isErr ? ' err' : '');
-                clearTimeout(toastTimer);
-                toastTimer = setTimeout(() => swapModal.toastEl.classList.remove('show'), 2400);
-            };
-
-            const CATS = ['theme', 'regex', 'script', 'manage'];
-            const switchCategory = (cat) => {
-                mainCat = cat;
-                subFilter = 'all';
-                statusFilter = 'all';
-                swapModal.seg.style.setProperty('--i', CATS.indexOf(cat));
-                swapModal.seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.t === cat));
-                $id('p-gallery').classList.toggle('on', cat !== 'manage');
-                $id('p-manage').classList.toggle('on', cat === 'manage');
-                if (cat === 'manage') {
-                    renderManageTab();
-                } else {
-                    renderCurrentCategory();
-                }
-            };
-
-            let themeItems = [];
-            let regexItems = [];
-            let scriptItems = [];
-            let importedRegexes = [];
-            let curOverrides = {};
-            let curMetas = new Map();
-            let thumbObserver = null;
-
-            function renderCurrentCategory() {
-                const subBar = swapModal.subBar;
-                let sourceItems = [];
-
-                if (mainCat === 'theme') {
-                    subBar.hidden = true;
-                    swapModal.qInp.placeholder = '搜索主题部位、选择器或链接…';
-                    sourceItems = themeItems;
-                } else if (mainCat === 'regex') {
-                    subBar.hidden = false;
-                    swapModal.qInp.placeholder = '搜索正则名、注释或链接…';
-                    const subTabs = [
-                        ['all', '全部', regexItems.length],
-                        ['global', '全局', regexItems.filter((x) => x.scopeId === 'global').length],
-                        ['preset', '预设', regexItems.filter((x) => x.scopeId === 'preset').length],
-                        ['character', '角色', regexItems.filter((x) => x.scopeId === 'character').length],
-                        ['imported', '导入', regexItems.filter((x) => x.scopeId === 'imported').length],
-                    ];
-                    subBar.innerHTML = subTabs
-                        .map(([id, lb, cnt]) => `<button class="sub-pill${subFilter === id ? ' on' : ''}" data-sub="${id}">${lb} (${cnt})</button>`)
-                        .join('');
-                    sourceItems = subFilter === 'all' ? regexItems : regexItems.filter((x) => x.scopeId === subFilter);
-                } else if (mainCat === 'script') {
-                    subBar.hidden = false;
-                    swapModal.qInp.placeholder = '搜索脚本名、注释或链接…';
-                    const subTabs = [
-                        ['all', '全部', scriptItems.length],
-                        ['global', '全局脚本', scriptItems.filter((x) => x.scopeId === 'global').length],
-                        ['preset', '预设脚本', scriptItems.filter((x) => x.scopeId === 'preset').length],
-                        ['character', '角色脚本', scriptItems.filter((x) => x.scopeId === 'character').length],
-                        ['dom', '卡片内嵌', scriptItems.filter((x) => x.scopeId === 'dom').length],
-                    ];
-                    subBar.innerHTML = subTabs
-                        .map(([id, lb, cnt]) => `<button class="sub-pill${subFilter === id ? ' on' : ''}" data-sub="${id}">${lb} (${cnt})</button>`)
-                        .join('');
-                    sourceItems = subFilter === 'all' ? scriptItems : scriptItems.filter((x) => x.scopeId === subFilter);
-                }
-
-                const repCnt = sourceItems.filter((i) => curOverrides[i.url] !== undefined).length;
-                const counts = { all: sourceItems.length, replaced: repCnt, unreplaced: sourceItems.length - repCnt };
-                swapModal.chips.forEach((c) => {
-                    c.classList.toggle('on', c.dataset.f === statusFilter);
-                    c.querySelector('i').textContent = counts[c.dataset.f];
-                });
-                swapModal.resetAllBtn.disabled = Object.keys(curOverrides).length === 0;
-
-                const q = modalQuery.trim().toLowerCase();
-                const shown = sourceItems.filter((item) => {
-                    const isOv = curOverrides[item.url] !== undefined;
-                    if (statusFilter === 'replaced' && !isOv) return false;
-                    if (statusFilter === 'unreplaced' && isOv) return false;
-                    if (q) {
-                        const hay = mainCat === 'theme'
-                            ? `${item.partName} ${(item.selectors || []).join(' ')} ${item.url}`
-                            : `${item.fullNames || item.scriptName} ${item.hint || ''} ${item.url}`;
-                        if (!hay.toLowerCase().includes(q)) return false;
-                    }
-                    return true;
-                });
-
-                const devBanner = isDevMode ? `<div class="dev-bar"><strong>创作模式已开启</strong>：可复制原链接或下载原图</div>` : '';
-
-                if (!shown.length) {
-                    const emptyTip = mainCat === 'theme'
-                        ? '当前主题 CSS 中未检测到图片'
-                        : (mainCat === 'regex' ? '当前正则中未检测到图片，可在「管理」中手动导入正则 JSON' : '当前酒馆助手脚本中未检测到外链图片');
-                    swapModal.list.innerHTML = devBanner + `<div class="empty"><span>暂无匹配图片</span><small>${emptyTip}</small></div>`;
-                    return;
-                }
-
-                swapModal.list.innerHTML =
-                    devBanner +
-                    shown
-                        .map((item) => {
-                            const u = item.url;
-                            const ov = curOverrides[u];
-                            const isOv = ov !== undefined;
-                            const bind = ov?.k === 'avatar' ? ov : null;
-                            const tid = ov?.k === 'blob' ? ov.id : '';
-                            const pvSrc = tid ? '' : bind ? (resolveBoundAvatar(bind.role) || '') : ov?.k === 'link' ? ov.url : u;
-                            const meta = tid ? curMetas.get(tid) : null;
-
-                            let desc = u;
-                            if (bind) desc = `实时绑定 ${bind.role} 头像`;
-                            else if (ov?.k === 'link') desc = `[外链] ${ov.url}`;
-                            else if (meta) desc = `[${meta.fmt || '图片'}${meta.w ? ` · ${meta.w}×${meta.h}` : ''} · ${fmtBytes(meta.size)}] 原 ${fmtBytes(meta.orig)}`;
-                            else if (tid) desc = '[本地图片]';
-
-                            const titleText = mainCat === 'theme' ? item.partName : item.scriptName;
-                            const subLine = mainCat === 'theme'
-                                ? [...new Set(item.selectors || [])].join(', ')
-                                : (item.hint || `${item.scopeLabel || ''}`);
-
-                            const extraTags = mainCat === 'theme'
-                                ? ''
-                                : `${item.names?.length > 1 ? `<button class="tag nx" data-act="names">+${item.names.length - 1}</button>` : ''}` +
-                                  `<span class="tag ${item.enabled ? 'ok' : ''}">${item.enabled ? '启用' : '禁用'}</span>` +
-                                  (item.scopeLabel ? `<span class="tag">${escapeHtml(item.scopeLabel)}</span>` : '');
-
-                            return (
-                                `<div class="it${isOv ? ' on' : ''}" data-u="${escapeHtml(u)}">` +
-                                    `<div class="it-top">` +
-                                        `<div class="pv" data-act="zoom" data-src="${escapeHtml(pvSrc)}"${tid ? ` data-zid="${escapeHtml(tid)}"` : ''} title="点击查看大图">` +
-                                            `<img decoding="async"${tid ? ` data-tid="${escapeHtml(tid)}"` : ` loading="lazy" src="${escapeHtml(pvSrc)}"`} onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='block'">${ICONS.img}` +
-                                        `</div>` +
-                                        `<div class="mid">` +
-                                            `<div class="nm">` +
-                                                `<span class="nmt" title="${escapeHtml(item.fullNames || titleText)}">${escapeHtml(titleText)}</span>` +
-                                                extraTags +
-                                                (isOv ? `<span class="tag cur">${bind ? `跟随 ${bind.role}` : '已替换'}</span>` : '') +
-                                                `<div class="av-box">` +
-                                                    `<button class="sb" style="flex:none;height:26px;padding:0 8px" data-act="avMenu" title="绑定角色或用户头像">${ICONS.user}</button>` +
-                                                    `<div class="av-pop"><button data-act="bindAv" data-role="user">跟随 user 头像</button><button data-act="bindAv" data-role="char">跟随 char 头像</button></div>` +
-                                                `</div>` +
-                                                (item.names?.length > 1 ? `<div class="nlist">${item.names.map((n) => `<span>${escapeHtml(n)}</span>`).join('')}</div>` : '') +
-                                            `</div>` +
-                                            (subLine ? `<div class="sub" title="${escapeHtml(subLine)}">${escapeHtml(subLine)}</div>` : '') +
-                                            `<div class="sub" title="${escapeHtml(u)}">${escapeHtml(desc)}</div>` +
-                                        `</div>` +
-                                    `</div>` +
-                                    `<div class="acts">` +
-                                        (isOv ? `<button class="sb dg" data-act="reset">${ICONS.reset}重置</button>` : '') +
-                                        (tid ? `<button class="sb" data-act="crop">${ICONS.crop}裁剪</button>` : '') +
-                                        `<button class="sb" data-act="url">${ICONS.link}链接</button>` +
-                                        `<button class="sb pri" data-act="pick">${ICONS.img}${isOv ? '换图' : '选图'}</button>` +
-                                    `</div>` +
-                                    (isDevMode ? `<div class="acts"><button class="sb" data-act="copyUrl">${ICONS.copy}复制链接</button><button class="sb" data-act="devDl">${ICONS.down}下载原图</button></div>` : '') +
-                                `</div>`
-                            );
-                        })
-                        .join('');
-
-                thumbObserver?.disconnect();
-                thumbObserver = null;
-                const lazyImgs = swapModal.list.querySelectorAll('img[data-tid]');
-                if (lazyImgs.length) {
-                    thumbObserver = new IntersectionObserver(
-                        (entries) => {
-                            entries.forEach((en) => {
-                                if (!en.isIntersecting) return;
-                                const im = en.target;
-                                thumbObserver.unobserve(im);
-                                resolveThumbUrl(im.dataset.tid).then((u) => { if (u && im.isConnected) im.src = u; }).catch(() => {});
-                            });
-                        },
-                        { root: swapModal.list, rootMargin: '240px' }
-                    );
-                    lazyImgs.forEach((im) => thumbObserver.observe(im));
-                }
-            }
-
-            async function renderManageTab() {
-                const scopeKey = getActiveScopeKey();
-                const [presets, { maps, metas }] = await Promise.all([
-                    withTimeout(swapDb.getPresets(scopeKey), 1000, []),
-                    withTimeout(swapDb.stats(), 1000, { maps: new Map(), metas: new Map() }),
-                ]);
-
-                swapModal.presetList.innerHTML = presets.length
-                    ? presets
-                          .map(
-                              (p, i) =>
-                                  `<div class="ps-row"><b data-p-apply="${i}">${escapeHtml(p.name)} (${Object.keys(p.items || {}).length} 项)</b>` +
-                                  `<button class="sb" style="flex:none;padding:0 10px" data-p-ren="${i}">${ICONS.edit}</button>` +
-                                  `<button class="sb dg" style="flex:none;padding:0 10px" data-p-del="${i}">${ICONS.trash}</button></div>`
-                          )
-                          .join('')
-                    : `<div class="hint" style="text-align:center;padding:6px">暂无已保存预设</div>`;
-
-                swapModal.impList.innerHTML = importedRegexes.length
-                    ? importedRegexes
-                          .map(
-                              (r, i) =>
-                                  `<div class="ps-row"><span>${escapeHtml(r.script_name || r.scriptName || '未命名正则')} (${extractImagesFromRegexItem(r).length} 图)</span>` +
-                                  `<button class="sb dg" style="flex:none;padding:0 10px" data-del-src="${i}">${ICONS.trash}</button></div>`
-                          )
-                          .join('')
-                    : '';
-
-                const cur = maps.get(scopeKey) || {};
-                const activeSet = new Set([...themeItems, ...regexItems, ...scriptItems].map((i) => i.url));
-                const deadKeys = Object.keys(cur).filter((k) => !activeSet.has(k));
-                let totalBytes = 0;
-                metas.forEach((m) => { totalBytes += m?.size || 0; });
-
-                swapModal.storageStats.innerHTML =
-                    `<div class="stat" style="margin-top:8px"><span>独立图片存储 (${metas.size} 张)</span><span>${fmtBytes(totalBytes)}</span></div>` +
-                    `<div class="stat" style="margin-top:6px"><span>当前替换项 (${Object.keys(cur).length} 项 · 失效 ${deadKeys.length} 项)</span></div>` +
-                    `<div class="row" style="margin-top:8px">` +
-                        `<button class="btn ghost" id="cleanZBtn" ${deadKeys.length ? '' : 'disabled'}>清理失效缓存</button>` +
-                        `<button class="btn nuke" id="nukeDbBtn" style="flex:1">清空全部数据</button>` +
-                    `</div>`;
-
-                $id('cleanZBtn').onclick = async () => {
-                    await swapDb.editMap(scopeKey, (m) => { deadKeys.forEach((k) => delete m[k]); });
-                    toast('已清理失效缓存');
-                    renderManageTab();
-                    await refreshAll();
-                };
-                $id('nukeDbBtn').onclick = async () => {
-                    if (!(await ltmConfirm('确定清空全部换图数据与预设？'))) return;
-                    await swapDb.clearAll();
-                    clearThumbUrls();
-                    pruneBlobUrls(new Set());
-                    applyAllOverridesToPage({});
-                    toast('数据库已清空');
-                    await refreshAll();
-                    renderManageTab();
-                };
-            }
-
-            async function refreshAll() {
-                const scopeKey = getActiveScopeKey();
-
-                // 1. 立即同步扫描三端图片并渲染，绝不卡在“准备中”
-                try {
-                    themeItems = scanThemeImages();
-                    regexItems = scanRegexImages('all', importedRegexes);
-                    scriptItems = scanScriptImages('all');
-                } catch {
-                    themeItems = [];
-                    regexItems = [];
-                    scriptItems = [];
-                }
-
-                const updateCountsUI = () => {
-                    const allUrls = new Set([...themeItems, ...regexItems, ...scriptItems].map((i) => i.url));
-                    const repCnt = [...allUrls].filter((u) => curOverrides[u] !== undefined).length;
-                    swapModal.cntTheme.textContent = String(themeItems.length);
-                    swapModal.cntRegex.textContent = String(regexItems.length);
-                    swapModal.cntScript.textContent = String(scriptItems.length);
-                    swapModal.subTtl.textContent = `主题 ${themeItems.length} · 正则 ${regexItems.length} · 脚本 ${scriptItems.length} · 已换 ${repCnt}`;
-                };
-
-                updateCountsUI();
-                if (mainCat === 'manage') renderManageTab();
-                else renderCurrentCategory();
-
-                // 2. 异步读取持久化替换记录与导入正则，拿到后刷新已替换状态
-                const [ov, impList] = await Promise.all([
-                    withTimeout(swapDb.getMap(scopeKey), 1200, {}),
-                    withTimeout(swapDb.getRegexSources(), 1200, []),
-                ]);
-                curOverrides = ov || {};
-                importedRegexes = Array.isArray(impList) ? impList : [];
-                if (importedRegexes.length) {
-                    regexItems = scanRegexImages('all', importedRegexes);
-                }
-                curMetas = await withTimeout(
-                    swapDb.getMetas(Object.values(curOverrides).filter((e) => e?.k === 'blob').map((e) => e.id)),
-                    1200,
-                    new Map()
-                );
-
-                updateCountsUI();
-                if (mainCat === 'manage') renderManageTab();
-                else renderCurrentCategory();
-            }
-
-            swapModal.refreshAll = refreshAll;
-
-            async function saveBlobForUrl(targetUrl, processed) {
-                try {
-                    toast('正在保存…');
-                    const r = isBlobLike(processed) ? await processUploadBlob(processed, optMode) : processed;
-                    await swapDb.commitImage(getActiveScopeKey(), targetUrl, r.blob, r.meta, r.thumb);
-                    await syncAllImageOverrides();
-                    toast(`已保存 (${r.meta.fmt} · ${fmtBytes(r.meta.finalSize)})`);
-                    await refreshAll();
-                } catch (err) {
-                    toast('保存失败：' + (err?.message || err), true);
-                }
-            }
-
-            let pickTargetUrl = '';
-            swapModal.list.onclick = async (e) => {
-                if (!e.target.closest('.av-box')) {
-                    swapModal.list.querySelectorAll('.av-pop.on').forEach((p) => p.classList.remove('on'));
-                }
-                const actEl = e.target.closest('[data-act]');
-                if (!actEl) return;
-                const act = actEl.dataset.act;
-
-                if (act === 'names') {
-                    actEl.closest('.it')?.querySelector('.nlist')?.classList.toggle('open');
-                    return;
-                }
-
-                if (act === 'zoom') {
-                    let src = actEl.dataset.src;
-                    let tmp = '';
-                    if (actEl.dataset.zid) {
-                        const b = await withTimeout(swapDb.getBlob(actEl.dataset.zid), 1200, null);
-                        if (isBlobLike(b)) src = tmp = URL.createObjectURL(b);
-                    }
-                    if (!src) return;
-                    swapModal.sheet.querySelector('.lb')?.remove();
-                    const lb = document.createElement('div');
-                    lb.className = 'lb';
-                    lb.innerHTML = `<img src="${escapeHtml(src)}"><button>关闭预览</button>`;
-                    lb.onclick = () => { lb.remove(); if (tmp) URL.revokeObjectURL(tmp); };
-                    swapModal.sheet.appendChild(lb);
-                    return;
-                }
-
-                const u = actEl.closest('.it')?.dataset.u;
-                if (!u) return;
-
-                if (act === 'avMenu') {
-                    const pop = actEl.nextElementSibling;
-                    const opening = !pop.classList.contains('on');
-                    swapModal.list.querySelectorAll('.av-pop.on').forEach((p) => p.classList.remove('on'));
-                    if (opening) pop.classList.add('on');
-                } else if (act === 'bindAv') {
-                    const role = actEl.dataset.role;
-                    try {
-                        detectLiveAvatar(role);
-                        await swapDb.editMap(getActiveScopeKey(), (d) => { d[u] = { k: 'avatar', role }; });
-                        await syncAllImageOverrides();
-                        toast(`已绑定 ${role} 头像`);
-                        await refreshAll();
-                    } catch (err) {
-                        toast(err.message, true);
-                    }
-                } else if (act === 'pick') {
-                    pickTargetUrl = u;
-                    swapModal.imgFile.click();
-                } else if (act === 'url') {
-                    const nu = await ltmPrompt('输入新的图片直链 (https://...)：', curOverrides[u]?.k === 'link' ? curOverrides[u].url : '');
-                    if (nu && nu.trim()) {
-                        await swapDb.editMap(getActiveScopeKey(), (d) => { d[u] = { k: 'link', url: nu.trim() }; });
-                        await syncAllImageOverrides();
-                        toast('已替换为外链');
-                        await refreshAll();
-                    }
-                } else if (act === 'crop') {
-                    const e0 = curOverrides[u];
-                    if (e0?.k !== 'blob') return;
-                    const existing = await withTimeout(swapDb.getBlob(e0.id), 1200, null);
-                    if (!isBlobLike(existing)) return;
-                    const res = await openCanvasCropper(swapModal.sheet, existing, optMode);
-                    if (res.cancelled) return;
-                    if (res.keep) return toast('未做修改');
-                    await saveBlobForUrl(u, res);
-                } else if (act === 'reset') {
-                    await swapDb.editMap(getActiveScopeKey(), (d) => { delete d[u]; });
-                    await syncAllImageOverrides();
-                    toast('已恢复原图');
-                    await refreshAll();
-                } else if (act === 'copyUrl') {
-                    try {
-                        await navigator.clipboard.writeText(u);
-                        toast('已复制原链接');
-                    } catch {
-                        await ltmPrompt('复制以下链接：', u);
-                    }
-                } else if (act === 'devDl') {
-                    if (u.startsWith('data:')) return toast('Base64 无法直接下载', true);
-                    try {
-                        const blob = await (await fetch(u)).blob();
-                        const a = document.createElement('a');
-                        a.href = URL.createObjectURL(blob);
-                        a.download = u.split('/').pop().split('?')[0] || 'image.png';
-                        document.body.appendChild(a);
-                        a.click();
-                        a.remove();
-                        URL.revokeObjectURL(a.href);
-                    } catch {
-                        window.open(u, '_blank', 'noopener');
-                    }
-                }
-            };
-
-            swapModal.imgFile.onchange = async () => {
-                const f = swapModal.imgFile.files?.[0];
-                swapModal.imgFile.value = '';
-                if (!f) return;
-                const target = pickTargetUrl;
-                const res = await openCanvasCropper(swapModal.sheet, f, optMode);
-                if (res.cancelled) return;
-                await saveBlobForUrl(target, res.keep ? f : res);
-            };
-
-            const closeModal = () => {
-                swapModal.ov.classList.remove('open');
-                thumbObserver?.disconnect();
-                thumbObserver = null;
-                clearThumbUrls();
-            };
-
-            $id('closeBtn').onclick = closeModal;
-            swapModal.ov.onclick = (e) => { if (e.target === swapModal.ov) closeModal(); };
-            $id('refreshBtn').onclick = async () => {
-                await syncAllImageOverrides();
-                await refreshAll();
-                toast('已刷新扫描');
-            };
-            swapModal.themeBtn.onclick = () => {
-                isDark = !isDark;
-                localStorage.setItem(UI_STORE.darkKey, isDark ? 'dark' : 'light');
-                paintModalTheme();
-                renderLookSection();
-            };
-            swapModal.devBtn.onclick = () => {
-                isDevMode = !isDevMode;
-                localStorage.setItem(UI_STORE.devKey, String(isDevMode));
-                swapModal.devBtn.classList.toggle('on', isDevMode);
-                if (mainCat !== 'manage') renderCurrentCategory();
-            };
-            swapModal.seg.onclick = (e) => {
-                const b = e.target.closest('[data-t]');
-                if (b) switchCategory(b.dataset.t);
-            };
-            swapModal.subBar.onclick = (e) => {
-                const b = e.target.closest('[data-sub]');
-                if (!b) return;
-                subFilter = b.dataset.sub;
-                renderCurrentCategory();
-            };
-            swapModal.qInp.oninput = () => {
-                modalQuery = swapModal.qInp.value;
-                renderCurrentCategory();
-            };
-            swapModal.chips.forEach((c) => {
-                c.onclick = () => {
-                    statusFilter = c.dataset.f;
-                    renderCurrentCategory();
-                };
-            });
-            swapModal.resetAllBtn.onclick = async () => {
-                if (!(await ltmConfirm('确定清空当前全部图片替换吗？（预设保留）'))) return;
-                await swapDb.setMap(getActiveScopeKey(), {});
-                await syncAllImageOverrides();
-                toast('已重置全部替换');
-                await refreshAll();
-            };
-
-            // 管理页事件
-            $id('addPresetBtn').onclick = async () => {
-                const name = await ltmPrompt('输入预设名称：', '');
-                if (!name?.trim()) return;
-                const scopeKey = getActiveScopeKey();
-                const items = await withTimeout(swapDb.getMap(scopeKey), 1200, {});
-                const list = await withTimeout(swapDb.getPresets(scopeKey), 1200, []);
-                list.push({ name: name.trim(), items });
-                await swapDb.setPresets(scopeKey, list);
-                renderManageTab();
-                toast('预设已保存');
-            };
-            swapModal.presetList.onclick = async (e) => {
-                const scopeKey = getActiveScopeKey();
-                const list = await withTimeout(swapDb.getPresets(scopeKey), 1200, []);
-                const ap = e.target.closest('[data-p-apply]');
-                const rn = e.target.closest('[data-p-ren]');
-                const dl = e.target.closest('[data-p-del]');
-                if (ap) {
-                    const p = list[ap.dataset.pApply];
-                    if (p && (await ltmConfirm(`应用预设「${p.name}」？`))) {
-                        await swapDb.setMap(scopeKey, p.items || {});
-                        await syncAllImageOverrides();
-                        toast('预设已应用');
-                        await refreshAll();
-                    }
-                } else if (rn) {
-                    const idx = rn.dataset.pRen;
-                    const nn = await ltmPrompt('重命名预设：', list[idx]?.name || '');
-                    if (nn?.trim()) {
-                        list[idx].name = nn.trim();
-                        await swapDb.setPresets(scopeKey, list);
-                        renderManageTab();
-                    }
-                } else if (dl && (await ltmConfirm('确定删除该预设？'))) {
-                    list.splice(dl.dataset.pDel, 1);
-                    await swapDb.setPresets(scopeKey, list);
-                    renderManageTab();
-                }
-            };
-
-            const handleRegexJsonFiles = async (files) => {
-                const srcs = await withTimeout(swapDb.getRegexSources(), 1200, []);
-                let added = 0;
-                for (const f of Array.from(files)) {
-                    try {
-                        const j = JSON.parse(await f.text());
-                        (Array.isArray(j) ? j : [j]).forEach((r) => {
-                            if (!r?.replace_string && !r?.replaceString) return;
-                            const k = r.id || r.script_name || r.scriptName || '';
-                            const idx = srcs.findIndex((s) => (s.id || s.script_name || s.scriptName || '') === k);
-                            if (idx >= 0) srcs[idx] = r;
-                            else srcs.push(r);
-                            added++;
-                        });
-                    } catch {
-                        toast(`${f.name} 解析失败`, true);
-                    }
-                }
-                await swapDb.saveRegexSources(srcs);
-                toast(`已导入 ${added} 条正则`);
-                await refreshAll();
-            };
-            swapModal.rxFile.onchange = () => {
-                if (swapModal.rxFile.files?.length) handleRegexJsonFiles(swapModal.rxFile.files);
-                swapModal.rxFile.value = '';
-            };
-            const dz = $id('dropZone');
-            dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
-            dz.ondragleave = dz.ondrop = (e) => {
-                e.preventDefault();
-                dz.classList.remove('over');
-                if (e.type === 'drop' && e.dataTransfer?.files?.length) handleRegexJsonFiles(e.dataTransfer.files);
-            };
-            swapModal.impList.onclick = async (e) => {
-                const b = e.target.closest('[data-del-src]');
-                if (!b) return;
-                const srcs = await withTimeout(swapDb.getRegexSources(), 1200, []);
-                srcs.splice(Number(b.dataset.delSrc), 1);
-                await swapDb.saveRegexSources(srcs);
-                await refreshAll();
-            };
-
-            $id('expPackBtn').onclick = () => exportSwapPack(toast);
-            $id('impPackBtn').onclick = () => swapModal.packFile.click();
-            swapModal.packFile.onchange = () => {
-                const f = swapModal.packFile.files?.[0];
-                swapModal.packFile.value = '';
-                if (f) importSwapPack(f, toast, refreshAll);
-            };
-
-            swapModal.optList.onclick = (e) => {
-                const b = e.target.closest('[data-opt]');
-                if (!b) return;
-                optMode = b.dataset.opt;
-                localStorage.setItem(UI_STORE.optKey, optMode);
-                renderLookSection();
-            };
-            swapModal.modeSeg.onclick = (e) => {
-                const b = e.target.closest('[data-m]');
-                if (b) {
-                    isDark = b.dataset.m === 'd';
-                    localStorage.setItem(UI_STORE.darkKey, isDark ? 'dark' : 'light');
-                    paintModalTheme();
-                    renderLookSection();
-                }
-            };
-            swapModal.tiles.onclick = (e) => {
-                const b = e.target.closest('[data-id]');
-                if (!b) return;
-                if (b.dataset.id === 'custom') {
-                    if (palState.preset !== 'custom' || !palState.custom) {
-                        const p = getPreset(palState.preset);
-                        palState = { preset: 'custom', custom: { base: p.id, l: [...p.l], d: [...p.d] } };
-                    }
-                } else {
-                    palState = { preset: b.dataset.id };
-                }
-                writeJsonLS(UI_STORE.palKey, palState);
-                paintModalTheme();
-                renderLookSection();
-            };
-            swapModal.picks.forEach((inp) => {
-                inp.oninput = () => {
-                    if (palState.preset !== 'custom' || !palState.custom) {
-                        const p = getPreset(palState.preset);
-                        palState = { preset: 'custom', custom: { base: p.id, l: [...p.l], d: [...p.d] } };
-                    }
-                    palState.custom[getModeKey()][inp.dataset.i] = inp.value;
-                    inp.parentNode.querySelector('code').textContent = inp.value;
-                    writeJsonLS(UI_STORE.palKey, palState);
-                    paintModalTheme();
-                    renderLookSection();
-                };
-            });
-            swapModal.palReset.onclick = () => {
-                palState = { preset: palState.custom?.base || 'rose' };
-                writeJsonLS(UI_STORE.palKey, palState);
-                paintModalTheme();
-                renderLookSection();
-                toast('已还原配色');
-            };
-
-            swapModal.ov.classList.add('open');
-            syncModalViewport();
-            requestAnimationFrame(syncModalViewport);
-            window.addEventListener('resize', syncModalViewport, { passive: true });
-            window.visualViewport?.addEventListener('resize', syncModalViewport, { passive: true });
-            window.visualViewport?.addEventListener('scroll', syncModalViewport, { passive: true });
-
-            await refreshAll();
-            syncAllImageOverrides().catch(() => {});
-        }
-
-        // ---- 魔棒区域入口按钮与动态监听 ----
-        let menuObserver = null;
-        let domObserver = null;
-        let avatarTimer = null;
-        let domRaf = 0;
-
-        function injectMagicWandButton() {
-            if (!pluginSettings.imgSwapEnabled) return;
-            const menu = document.getElementById('extensionsMenu') || document.getElementById('extensions_menu');
-            if (!menu || document.getElementById(MENU_ITEM_ID)) return;
-
-            const btn = document.createElement('div');
-            btn.id = MENU_ITEM_ID;
-            btn.setAttribute(SWAP_TAG, '1');
-            btn.className = 'list-group-item flex-container flexGap5 interactable';
-            btn.title = '一键换图（主题 / 正则 / 脚本）';
-            btn.innerHTML = `<i class="fa-solid fa-images"></i><span>一键换图</span>`;
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                openUniversalImgSwapModal().catch((err) => console.error(`[${MODULE_NAME}] ImgSwap error:`, err));
-            });
-            menu.appendChild(btn);
-        }
-
-        mountImgSwap = () => {
-            if (!pluginSettings.imgSwapEnabled) {
-                unmountImgSwap();
-                return;
-            }
-            injectMagicWandButton();
-
+            ensureHubWandButton();
             const menu = document.getElementById('extensionsMenu') || document.getElementById('extensions_menu');
             if (menu && !menuObserver) {
-                menuObserver = new MutationObserver(() => injectMagicWandButton());
+                menuObserver = new MutationObserver(() => ensureHubWandButton());
                 menuObserver.observe(menu, { childList: true });
             }
-
-            if (!domObserver && document.body) {
-                domObserver = new MutationObserver(() => {
-                    if (!Object.keys(urlToResolvedMap).length || domRaf) return;
-                    domRaf = requestAnimationFrame(() => {
-                        domRaf = 0;
-                        applyAllOverridesToPage(urlToResolvedMap);
-                    });
-                });
-                domObserver.observe(document.body, { childList: true, subtree: true });
+            if (!menuRetry) {
+                menuRetry = setInterval(ensureHubWandButton, 1500);
             }
-
-            if (!avatarTimer) {
-                avatarTimer = setInterval(() => {
-                    if (!pluginSettings.imgSwapEnabled || !boundAvatarRoles.size) return;
-                    const sig = JSON.stringify([...boundAvatarRoles].sort().map((r) => [r, resolveBoundAvatar(r)]));
-                    if (sig !== lastAvatarSig) syncAllImageOverrides().catch(() => {});
-                }, 1200);
-            }
-
-            const ctx = getStContext();
-            if (ctx?.eventSource && ctx?.event_types) {
-                ['CHAT_CHANGED', 'SETTINGS_UPDATED', 'CHARACTER_PAGE_LOADED'].forEach((evName) => {
-                    const ev = ctx.event_types[evName];
-                    if (ev) {
-                        ctx.eventSource.removeListener?.(ev, lmmwImgSwapScheduleSync);
-                        ctx.eventSource.on(ev, lmmwImgSwapScheduleSync);
-                    }
-                });
-            }
-
-            syncAllImageOverrides().catch(() => {});
         };
 
         unmountImgSwap = () => {
-            if (syncDebounce) clearTimeout(syncDebounce);
-            if (avatarTimer) clearInterval(avatarTimer);
-            if (domRaf) cancelAnimationFrame(domRaf);
-            syncDebounce = avatarTimer = null;
-            domRaf = 0;
-            menuObserver?.disconnect();
-            domObserver?.disconnect();
-            menuObserver = domObserver = null;
-
-            document.getElementById(MENU_ITEM_ID)?.remove();
-            document.getElementById(THEME_STYLE_ID)?.remove();
-            document.getElementById(GLOBAL_STYLE_ID)?.remove();
-            applyAllOverridesToPage({});
-            if (swapModal?.host) {
-                try { swapModal.host.remove(); } catch {}
-                swapModal = null;
-            }
+            if (menuRetry) { clearInterval(menuRetry); menuRetry = null; }
+            menuObserver?.disconnect(); menuObserver = null;
+            document.getElementById(MENU_BTN_ID)?.remove();
+            document.getElementById(HUB_ID)?.remove();
+            hubModal = null;
+            try { stopThemeSwap?.(); } catch {}
+            try { stopRegexSwap?.(); } catch {}
+            stopThemeSwap = null;
+            stopRegexSwap = null;
         };
     })();
 
-
-    // ==================== 融合模块：图床修复 / user人设微调 / repo打码 / 精简角色卡管理 ====================
+    // ==================== 融合模块：图床修复 / user人设微调 / repo打码 / 头像取景 / 精简角色卡管理 ====================
     let unmountImgFix = () => {};
     let mountImgFix = () => {};
     let unmountPersonaTweaker = () => {};
     let mountPersonaTweaker = () => {};
     let unmountRepoRedaction = () => {};
     let mountRepoRedaction = () => {};
-    let unmountCharManager = () => {};
-    let mountCharManager = () => {};
     let unmountAvatarFocus = () => {};
     let mountAvatarFocus = () => {};
+    let unmountCharManager = () => {};
+    let mountCharManager = () => {};
 
     (() => {
         const ctx = getStContext();
@@ -14576,8 +15564,7 @@ async function it() {
             };
         })();
 
-
-        // ---- 头像取景与头像库（融合 sillytavern-avatar-focus，隐藏魔棒突兀入口） ----
+        // ---- 头像取景与头像库 ----
         (() => {
             let stopFn = null;
             mountAvatarFocus = () => {
@@ -17629,9 +18616,7 @@ async function initialize() {
 
 void initialize();
 return () => {
-    try {
-        document.querySelectorAll('#stafe_editor, #stafe_gallery, #stafe_settings, #stafe_tools, #stafe_replace_input, #stafe_tools_menu, #stafe_chat_refresh').forEach(el => el.remove());
-    } catch {}
+    try { document.querySelectorAll('#stafe_editor, #stafe_gallery, #stafe_settings, #stafe_tools, #stafe_replace_input, #stafe_tools_menu, #stafe_chat_refresh').forEach(el => el.remove()); } catch {}
 };
 
                 })();
@@ -17648,8 +18633,9 @@ return () => {
                 if (!pluginSettings.charManagerEnabled) { unmountCharManager(); return; }
                 if (stopFn) return;
                 stopFn = (() => {
-    let doc = document;
+let doc = document;
     let parentWin = window;
+
 
     try {
         if (window.parent && window.parent.document !== document) {
@@ -17697,7 +18683,7 @@ return () => {
         del: '<svg viewBox="0 0 24 24"><path d="M16 9v10H8V9h8m-1.5-6h-5l-1 1H5v2h14V4h-3.5l-1-1zM18 7H6v12c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7z"/></svg>',
         dice: '<svg viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h14V5H5zm4 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm6 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm0-6a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>',
         download: '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>',
-        select: '<svg viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h14V5H5zm5.2 10.7L6.7 12.2l1.4-1.4 2.1 2.1 5.6-5.6 1.4 1.4-7 7z"/></svg>',
+        drag: '<svg viewBox="0 0 24 24"><path d="M9 4h2v2H9V4zm4 0h2v2h-2V4zM9 9h2v2H9V9zm4 0h2v2h-2V9zm-4 5h2v2H9v-2zm4 0h2v2h-2v-2zm-4 5h2v2H9v-2zm4 0h2v2h-2v-2z"/></svg>',
         edit: '<svg viewBox="0 0 24 24"><path d="M4 17.5V21h3.5L18 10.5 14.5 7 4 17.5zM16 5.5L18.5 3 21 5.5 18.5 8 16 5.5z"/></svg>',
         eyeOff: '<svg viewBox="0 0 24 24"><path d="M3.3 2L2 3.3l4 4C3.6 8.8 2 12 2 12s3.5 7 10 7c1.7 0 3.2-.5 4.4-1.2l4.3 4.2 1.3-1.3L3.3 2zM12 17c-4 0-6.5-3.3-7.5-5 .7-1.2 1.8-2.6 3-3.4l2 2A3 3 0 0 0 13.4 14l1.5 1.5c-.9.3-1.9.5-2.9.5zm0-10c4 0 6.5 3.3 7.5 5-.4.7-1 1.5-1.7 2.2l-1.4-1.4A3 3 0 0 0 12.2 8L10.8 6.6c.4-.1.8-.1 1.2-.1V7z"/></svg>',
         expand: '<svg viewBox="0 0 24 24"><path d="M5 5h6v2H8.4l3.8 3.8-1.4 1.4L7 8.4V11H5V5zm8 0h6v6h-2V8.4l-3.8 3.8-1.4-1.4L15.6 7H13V5zM5 13h2v2.6l3.8-3.8 1.4 1.4L8.4 17H11v2H5v-6zm12 2.6V13h2v6h-6v-2h2.6l-3.8-3.8 1.4-1.4 3.8 3.8z"/></svg>',
@@ -17711,7 +18697,6 @@ return () => {
         list: '<svg viewBox="0 0 24 24"><path d="M4 6h3v3H4V6zm5 0h11v3H9V6zM4 11h3v3H4v-3zm5 0h11v3H9v-3zM4 16h3v3H4v-3zm5 0h11v3H9v-3z"/></svg>',
         lock: '<svg viewBox="0 0 24 24"><path d="M17 9h2v12H5V9h2V7a5 5 0 0 1 10 0v2zm-2 0V7a3 3 0 0 0-6 0v2h6z"/></svg>',
         moon: '<svg viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 9 9 0 1 0 20 15.5z"/></svg>',
-        more: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>',
         sun: '<svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm-1-5h2v3h-2V2zm0 17h2v3h-2v-3zM2 11h3v2H2v-2zm17 0h3v2h-3v-2zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4-2.1-2.1zm12.1 12.1l1.4-1.4 2.1 2.1-1.4 1.4-2.1-2.1zM18.4 4.2l1.4 1.4-2.1 2.1-1.4-1.4 2.1-2.1zM6.3 16.3l1.4 1.4-2.1 2.1-1.4-1.4 2.1-2.1z"/></svg>',
         play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
         refresh: '<svg viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 0 0 4.3 10H2l3.5 4L9 10H6.4a6 6 0 0 1 10-2.3l1.3-1.4zM22 14l-3.5-4L15 14h2.6a6 6 0 0 1-10 2.3l-1.3 1.4A8 8 0 0 0 19.7 14H22z"/></svg>',
@@ -17801,9 +18786,11 @@ return () => {
         });
     }
 
+
     async function showConfirm(msg) {
 
         if (!doc.body || typeof doc.createElement !== 'function') return confirm(msg);
+
 
         const prev = doc.querySelector('.cm-confirm-overlay');
         if (prev && typeof prev._cmFinish === 'function') prev._cmFinish(false);
@@ -17857,11 +18844,86 @@ return () => {
 
             cancelBtn.onclick = () => finish(false);
             okBtn.onclick = () => finish(true);
-            ov.onclick = (e) => { if (e.target === ov) finish(false); };
+            ov.onclick = (e) => { if (e.target === ov) finish(false); };   
             doc.addEventListener('keydown', onKey, true);
             okBtn.focus();
         });
     }
+
+
+    async function showPrompt(msg, defaultValue) {
+        if (!doc.body || typeof doc.createElement !== 'function') return prompt(msg, defaultValue);
+
+
+        const prev = doc.querySelector('.cm-prompt-overlay');
+        if (prev && typeof prev._cmFinish === 'function') prev._cmFinish(null);
+
+        return new Promise((resolve) => {
+            const ov = doc.createElement('div');
+            ov.className = 'cm-prompt-overlay cm-theme-' + state.themeMode;
+            ov.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;height:100dvh;background:rgba(0,0,0,0.55);z-index:100070;backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;';
+            ov.setAttribute('role', 'dialog');
+            ov.setAttribute('aria-modal', 'true');
+
+            const box = doc.createElement('div');
+            box.style.cssText = 'width:100%;max-width:460px;background:var(--cm-bg-sec);color:var(--cm-text);border:1px solid var(--cm-border);border-radius:14px;padding:20px;box-shadow:0 16px 48px rgba(0,0,0,0.45);font-size:14px;line-height:1.6;';
+
+            const text = doc.createElement('div');
+            text.style.cssText = 'white-space:pre-wrap;word-break:break-word;margin-bottom:12px;';
+            text.textContent = (msg === undefined || msg === null) ? '' : String(msg);
+
+
+            const input = doc.createElement('textarea');
+            input.className = 'cm-prompt-input';
+            input.rows = 3;
+            input.style.cssText = 'width:100%;box-sizing:border-box;min-height:76px;max-height:40vh;resize:vertical;padding:8px 10px;border-radius:8px;border:1px solid var(--cm-border);background:var(--cm-bg-ter);color:var(--cm-text);font-size:14px;line-height:1.5;font-family:inherit;outline:none;';
+            input.value = (defaultValue === undefined || defaultValue === null) ? '' : String(defaultValue);
+
+            const footer = doc.createElement('div');
+            footer.style.cssText = 'display:flex;justify-content:flex-end;gap:10px;margin-top:16px;';
+
+            const cancelBtn = doc.createElement('button');
+            cancelBtn.className = 'cm-btn cm-btn-secondary';
+            cancelBtn.textContent = '取消';
+
+            const okBtn = doc.createElement('button');
+            okBtn.className = 'cm-btn cm-btn-primary';
+            okBtn.textContent = '确定';
+
+            footer.appendChild(cancelBtn);
+            footer.appendChild(okBtn);
+            box.appendChild(text);
+            box.appendChild(input);
+            box.appendChild(footer);
+            ov.appendChild(box);
+            doc.body.appendChild(ov);
+
+            let done = false;
+            const finish = (val) => {
+                if (done) return;
+                done = true;
+                doc.removeEventListener('keydown', onKey, true);
+                ov.remove();
+                resolve(val);
+            };
+            ov._cmFinish = finish;
+
+
+            const onKey = (e) => {
+                if (e.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Escape') { e.preventDefault(); finish(null); }
+                else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(input.value); }
+            };
+
+            cancelBtn.onclick = () => finish(null);
+            okBtn.onclick = () => finish(input.value);
+            ov.onclick = (e) => { if (e.target === ov) finish(null); };   
+            doc.addEventListener('keydown', onKey, true);
+
+            if (state.isPC) input.focus();
+        });
+    }
+
 
     async function resetAllCaches() {
         for (let i = localStorage.length - 1; i >= 0; i--) {
@@ -17883,6 +18945,7 @@ return () => {
         try { parentWin.location.reload(); } catch (e) { window.location.reload(); }
     }
 
+
     const savedTheme = localStorage.getItem('cm_theme_mode');
     const savedTagBarMode = localStorage.getItem('cm_tag_bar_mode');
     const isPC = !/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
@@ -17901,8 +18964,6 @@ return () => {
         tagMap: {},
         currentDetailChar: null,
         searchQuery: '',
-        tagManagerSearchQuery: '',
-        tagManagerTab: 'tags',
         isSidebarVisible: true,
         sortBy: localStorage.getItem('cm_sort_by') || 'date',
         sortOrder: localStorage.getItem('cm_sort_order') || 'desc',
@@ -17918,7 +18979,7 @@ return () => {
         autoRefresh: localStorage.getItem('cm_auto_refresh') === 'true',
         cardsPerRow: parseInt(localStorage.getItem('cm_cards_per_row')) || 5,
         tagOrder: (() => { try { return JSON.parse(localStorage.getItem('cm_tag_order') || '[]') || []; } catch(e) { return []; } })(),
-        isBatchSelectMode: false,
+        isDragMode: localStorage.getItem('cm_drag_mode') === 'true',
         hideFav: localStorage.getItem('cm_hide_fav') === 'true',
         hideUntagged: localStorage.getItem('cm_hide_untagged') === 'true',
         bookmarksEnabled: localStorage.getItem('cm_bookmarks_enabled') !== 'false',
@@ -17953,7 +19014,6 @@ return () => {
         settingsSubTagPanelCollapsed: localStorage.getItem('cm_settings_subtag_panel_collapsed') === 'true',
         settingsTab: ['ui', 'func', 'keys', 'backup'].includes(localStorage.getItem('cm_settings_tab')) ? localStorage.getItem('cm_settings_tab') : 'ui',
         selectedTags: new Set(),
-        expandedTagIds: new Set(),
         isTagSortingMode: false,
         lazyLoadObserver: null,
         scrollInterval: null,
@@ -17961,8 +19021,9 @@ return () => {
         enableMultiTag: localStorage.getItem('cm_multi_tag_mode') === 'true',
         activeTags: new Set(),
         tagSearchLogic: localStorage.getItem('cm_tag_search_logic') || 'and',
-        tagDisplayOrder: localStorage.getItem('cm_tag_display_order') || 'default',
+        tagDisplayOrder: localStorage.getItem('cm_tag_display_order') || 'default', 
         tagBarMode: savedTagBarMode || ((isPC || isTablet) ? 'side' : 'top'),
+        isTagBarExpanded: localStorage.getItem('cm_tag_bar_expanded') === 'true',
         sidebarBuiltinIconType: localStorage.getItem('cm_sidebar_icon_type') || 'svg',
         sidebarBuiltinLabel: localStorage.getItem('cm_sidebar_label') || 'full',
         scrollHistory: {},
@@ -18011,6 +19072,7 @@ return () => {
             debugMode: false
         }
     };
+
 
     function getSortedTags() {
         const rank = new Map();
@@ -18088,7 +19150,7 @@ return () => {
         const container = doc.createElement('div');
         container.className = 'cm-color-picker-advanced';
         container.style.cssText = 'position:fixed; z-index:999999; display:flex; flex-direction:column; gap:8px; background:#222; padding:10px; border:1px solid #444; border-radius:4px; box-shadow:0 5px 15px rgba(0,0,0,0.5); width:280px; color:#eee; font-family:sans-serif; visibility:visible; opacity:1;';
-
+  
         container.innerHTML = `
             <div class="cm-cp-saturation"><div class="cm-cp-saturation-thumb"></div></div>
             <div class="cm-cp-hue"><div class="cm-cp-slider-thumb"></div></div>
@@ -18109,12 +19171,12 @@ return () => {
             let left = rect.left + (rect.width / 2) - (280 / 2);
             const winW = parentWin.innerWidth || window.innerWidth;
             const winH = parentWin.innerHeight || window.innerHeight;
-
+      
             if (left + 290 > winW) left = winW - 300;
             if (left < 10) left = 10;
-
+      
             if (top + 250 > winH) {
-                top = rect.top - 260;
+                top = rect.top - 260; 
             }
             if (top < 10) top = 10;
 
@@ -18133,7 +19195,7 @@ return () => {
         const hueThumb = container.querySelector('.cm-cp-hue .cm-cp-slider-thumb');
         const alphaThumb = container.querySelector('.cm-cp-alpha .cm-cp-slider-thumb');
         const alphaBg = container.querySelector('.cm-cp-alpha-bg');
-
+  
         const inputs = {
             hex: container.querySelector('.cm-cp-hex'),
             r: container.querySelector('.cm-cp-r'),
@@ -18148,12 +19210,12 @@ return () => {
             let hex = ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase();
             while(hex.length < 6) hex = '0' + hex;
             hex = '#' + hex;
-
+      
             const colorStr = currentA < 1 ? `rgba(${r}, ${g}, ${b}, ${currentA.toFixed(2)})` : hex;
-
+      
             const pureHue = hsvToRgb(currentH, 1, 1);
             satEl.style.backgroundColor = `rgb(${pureHue[0]}, ${pureHue[1]}, ${pureHue[2]})`;
-
+      
             satThumb.style.left = (currentS * 100) + '%';
             satThumb.style.top = ((1 - currentV) * 100) + '%';
             satThumb.style.backgroundColor = hex;
@@ -18166,7 +19228,7 @@ return () => {
 
             if (!skipInput) {
                 inputs.hex.value = hex;
-                inputs.r.value = r; inputs.g.value = g; inputs.b.value = b;
+                inputs.r.value = r; inputs.g.value = g; inputs.b.value = b; 
                 inputs.a.value = Math.round(currentA * 100);
             }
             if (onChange) onChange(colorStr);
@@ -18244,7 +19306,7 @@ return () => {
             }
         };
         inputs.hex.oninput = handleInput;
-
+  
         const handleRgbaInput = () => {
             const r = parseInt(inputs.r.value) || 0;
             const g = parseInt(inputs.g.value) || 0;
@@ -18295,6 +19357,8 @@ return () => {
             }
         });
     }
+
+
 
     function log(msg) { console.log('[CharManager]', msg); }
 
@@ -18354,6 +19418,7 @@ return () => {
         const fetchFn = parentWin.fetch || window.fetch;
         return fetchFn.call(parentWin, url, opt);
     }
+
 
     function notify(msg, type = 'info') {
         try {
@@ -18493,6 +19558,13 @@ return () => {
         state._tagCountsCache = null;
     }
 
+
+    const BUILTIN_TAG_IDS = ['all', 'fav', 'dup', 'untagged', 'bookmarks'];
+
+    function isBuiltinTagId(tagId) {
+        return BUILTIN_TAG_IDS.indexOf(tagId) !== -1;
+    }
+
     function invalidateCharacterCaches() {
         state._charVersion = (state._charVersion || 0) + 1;
         state._tagCountsCache = null;
@@ -18508,16 +19580,13 @@ return () => {
         return state._tagByIdCache.get(tagId);
     }
 
-    const charFullSearchTextCache = new WeakMap();
 
     function parseSearchQuery(rawQuery) {
-        if (!rawQuery) return { positive: [], negative: [], creators: [], negativeCreators: [], fullPositive: [], fullNegative: [] };
+        if (!rawQuery) return { positive: [], negative: [], creators: [], negativeCreators: [] };
         const positive = [];
         const negative = [];
         const creators = [];
         const negativeCreators = [];
-        const fullPositive = [];
-        const fullNegative = [];
         const parts = rawQuery.trim().split(/\s+/);
         for (let i = 0; i < parts.length; i++) {
             const part = parts[i].trim();
@@ -18526,25 +19595,22 @@ return () => {
                 const kw = part.slice(1);
                 if (kw.startsWith('&') && kw.length > 1) {
                     negativeCreators.push(kw.slice(1).toLowerCase());
-                } else if (kw.startsWith('~') && kw.length > 1) {
-                    fullNegative.push(kw.slice(1).toLowerCase());
                 } else if (kw) {
                     negative.push(kw.toLowerCase());
                 }
             } else if (part.startsWith('&') && part.length > 1) {
                 creators.push(part.slice(1).toLowerCase());
-            } else if (part.startsWith('~') && part.length > 1) {
-                fullPositive.push(part.slice(1).toLowerCase());
             } else {
                 positive.push(part.toLowerCase());
             }
         }
-        return { positive, negative, creators, negativeCreators, fullPositive, fullNegative };
+        return { positive, negative, creators, negativeCreators };
     }
 
-    function matchesSearchKeywords(searchText, query, creatorText, fullTextGetter) {
+
+    function matchesSearchKeywords(searchText, query, creatorText) {
         if (!query) return true;
-        const { positive, negative, creators, negativeCreators, fullPositive, fullNegative } = parseSearchQuery(query);
+        const { positive, negative, creators, negativeCreators } = parseSearchQuery(query);
         const text = searchText || '';
         const creator = (creatorText === undefined || creatorText === null) ? text : creatorText;
         for (let i = 0; i < positive.length; i++) {
@@ -18559,69 +19625,9 @@ return () => {
         for (let i = 0; i < negativeCreators.length; i++) {
             if (creator.includes(negativeCreators[i])) return false;
         }
-        if (fullPositive.length > 0 || fullNegative.length > 0) {
-            const fullText = typeof fullTextGetter === 'function' ? (fullTextGetter() || '') : (fullTextGetter || text);
-            for (let i = 0; i < fullPositive.length; i++) {
-                if (!fullText.includes(fullPositive[i])) return false;
-            }
-            for (let i = 0; i < fullNegative.length; i++) {
-                if (fullText.includes(fullNegative[i])) return false;
-            }
-        }
         return true;
     }
 
-    function getCharacterSearchText(char) {
-        if (!char) return '';
-        const tagIds = state.tagMap[char.fileName] || [];
-        const creator = char.creator || '';
-        const userNote = (state.charMeta && state.charMeta[char.fileName] && state.charMeta[char.fileName].user_note) || '';
-        const sig = [
-            state._tagVersion || 0,
-            char.name || '',
-            tagIds.join('|'),
-            creator,
-            userNote
-        ].join('\u0001');
-        const cached = charSearchTextCache.get(char);
-        if (cached && cached.sig === sig) return cached.text;
-        const tagNames = tagIds.map(id => {
-            const tag = getTagById(id);
-            return tag ? tag.name : '';
-        }).join(' ');
-        const text = ((char.name || '') + ' ' + creator + ' ' + tagNames + ' ' + userNote).toLowerCase();
-        charSearchTextCache.set(char, { sig, text });
-        return text;
-    }
-
-    function getCharacterFullSearchText(char) {
-        if (!char) return '';
-        const base = getCharacterSearchText(char);
-        const altGreetings = (char.altGreetings || []).join(' ');
-        const embeddedBookText = (char._embeddedBookEntries || []).map(function(e) { return (e.comment || '') + ' ' + (e.content || ''); }).join(' ');
-        const sig = [
-            base,
-            char.desc || '',
-            char.firstMes || '',
-            altGreetings,
-            embeddedBookText
-        ].join('\u0001');
-        const cached = charFullSearchTextCache.get(char);
-        if (cached && cached.sig === sig) return cached.text;
-        const text = (base + ' ' + (char.desc || '') + ' ' + (char.firstMes || '') + ' ' + altGreetings + ' ' + embeddedBookText).toLowerCase();
-        charFullSearchTextCache.set(char, { sig, text });
-        return text;
-    }
-
-    function matchesCharacterSearch(char, query) {
-        if (!query) return true;
-        return matchesSearchKeywords(
-            getCharacterSearchText(char),
-            query,
-            (char.creator || '').toLowerCase(),
-            () => getCharacterFullSearchText(char)
-        );
-    }
 
     function getSearchFilteredCounts() {
         const query = (state.searchQuery || '').trim();
@@ -18633,7 +19639,7 @@ return () => {
         let untaggedCount = 0;
         for (let i = 0; i < characters.length; i++) {
             const c = characters[i];
-            if (!matchesCharacterSearch(c, query)) continue;
+            if (!matchesSearchKeywords(getCharacterSearchText(c), query, (c.creator || '').toLowerCase())) continue;
             allCount++;
             if (c.fav) favCount++;
             const tags = state.tagMap[c.fileName];
@@ -18647,6 +19653,35 @@ return () => {
             }
         }
         return { allCount, favCount, untaggedCount, tagCounts };
+    }
+
+    function getCharacterSearchText(char) {
+        if (!char) return '';
+        const tagIds = state.tagMap[char.fileName] || [];
+        const altGreetings = (char.altGreetings || []).join(' ');
+        const creator = char.creator || '';
+        const embeddedBookText = (char._embeddedBookEntries || []).map(function(e) { return (e.comment || '') + ' ' + (e.content || ''); }).join(' ');
+        const userNote = (state.charMeta && state.charMeta[char.fileName] && state.charMeta[char.fileName].user_note) || '';
+        const sig = [
+            state._tagVersion || 0,
+            char.name || '',
+            char.desc || '',
+            char.firstMes || '',
+            tagIds.join('|'),
+            altGreetings,
+            creator,
+            embeddedBookText,
+            userNote
+        ].join('\u0001');
+        const cached = charSearchTextCache.get(char);
+        if (cached && cached.sig === sig) return cached.text;
+        const tagNames = tagIds.map(id => {
+            const tag = getTagById(id);
+            return tag ? tag.name : '';
+        }).join(' ');
+        const text = ((char.name || '') + ' ' + (char.desc || '') + ' ' + (char.firstMes || '') + ' ' + tagNames + ' ' + altGreetings + ' ' + creator + ' ' + embeddedBookText + ' ' + userNote).toLowerCase();
+        charSearchTextCache.set(char, { sig, text });
+        return text;
     }
 
     function getCachedTagCounts() {
@@ -18959,7 +19994,7 @@ return () => {
     function calculateTotalTokens(rawJson) {
         if (!rawJson) return 0;
         const data = rawJson.data || rawJson;
-
+  
         let wiEntries = [];
         let charBook = rawJson.character_book;
         if (!charBook && data.character_book) charBook = data.character_book;
@@ -19020,6 +20055,7 @@ return () => {
         } catch (e) { }
         return null;
     }
+
 
     function loadTags() {
         const ctx = getSTContext();
@@ -19183,6 +20219,7 @@ return () => {
         await saveMetaToCard(char, patch);
     }
 
+
     let cacheSaveInFlight = null;
     let cacheSaveDirty = false;
 
@@ -19269,26 +20306,12 @@ return () => {
             .filter(Boolean);
     }
 
-    function getCurrentBookmarkLocation(fileName, sourceTagId) {
-        if (sourceTagId) {
-            return {
-                view: 'tagDrawer',
-                tag: sourceTagId,
-                activeTags: [sourceTagId],
-                searchQuery: '',
-                sortBy: state.sortBy || '',
-                sortOrder: state.sortOrder || '',
-                layoutMode: state.layoutMode || '',
-                index: -1,
-                scrollTop: (doc.getElementById('cmTagManagerBody') || {}).scrollTop || 0,
-                createdAt: Date.now()
-            };
-        }
+    function getCurrentBookmarkLocation(fileName) {
         const list = getFilteredList();
         const index = list.findIndex(c => c.fileName === fileName);
         const activeTags = Array.from(state.activeTags || []);
         return {
-            view: (state.currentView === 'tagManager' || state.currentView === 'settings' || state.currentView === 'worldBook') ? 'all' : state.currentView,
+            view: state.currentView,
             tag: state.currentTag,
             activeTags: activeTags,
             searchQuery: state.searchQuery || '',
@@ -19301,10 +20324,11 @@ return () => {
         };
     }
 
-    function setBookmarkForChar(fileName, sourceTagId) {
+    function setBookmarkForChar(fileName) {
         if (!state.bookmarksEnabled || !fileName) return false;
+        if (state.currentView === 'bookmarks') return false;
         if (!state.bookmarks) state.bookmarks = {};
-        state.bookmarks[fileName] = getCurrentBookmarkLocation(fileName, sourceTagId);
+        state.bookmarks[fileName] = getCurrentBookmarkLocation(fileName);
         saveBookmarks();
         return true;
     }
@@ -19322,39 +20346,20 @@ return () => {
         if (!state.characters.some(c => c.fileName === fileName)) {
             removeBookmarkForChar(fileName);
             renderTagSidebar();
-            if (state.currentView === 'tagManager') renderView();
             notify('书签角色不存在，已移除书签', 'warning');
             return false;
-        }
-        if ((bm.view === 'tagDrawer' || (bm.view === 'tags' && bm.tag)) && bm.tag && getTagById(bm.tag)) {
-            state.currentView = 'tagManager';
-            state.tagManagerTab = 'tags';
-            state.expandedTagIds.add(bm.tag);
-            state.skipSaveScroll = true;
-            renderTagSidebar();
-            renderView();
-            requestAnimationFrame(() => {
-                const tmBody = doc.getElementById('cmTagManagerBody');
-                if (!tmBody) return;
-                const grp = tmBody.querySelector(`.cm-tm-group[data-id="${CSS.escape(bm.tag)}"]`);
-                const targetCard = grp ? grp.querySelector(`.cm-card[data-file="${CSS.escape(fileName)}"]`) : null;
-                if (targetCard && typeof targetCard.scrollIntoView === 'function') {
-                    targetCard.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                } else if (grp && typeof grp.scrollIntoView === 'function') {
-                    grp.scrollIntoView({ block: 'start', behavior: 'smooth' });
-                }
-            });
-            return true;
         }
         const body = doc.getElementById('cmBody');
         if (body) state.scrollHistory[state.currentView] = body.scrollTop;
         state.skipSaveScroll = true;
-        state.currentView = (bm.view && bm.view !== 'tagManager' && bm.view !== 'tagDrawer' && bm.view !== 'bookmarks') ? bm.view : 'all';
-        state.currentTag = (state.currentView === 'tags') ? (bm.tag || null) : null;
+        state.currentView = bm.view || 'all';
+        state.currentTag = bm.tag || null;
         state.activeTags.clear();
+        if (Array.isArray(bm.activeTags)) bm.activeTags.forEach(tagId => state.activeTags.add(tagId));
         state.pendingScrollToFileName = fileName;
+        const scrollKey = state.currentView;
         if (typeof bm.scrollTop === 'number' && bm.scrollTop > 0) {
-            state.scrollHistory[state.currentView] = bm.scrollTop;
+            state.scrollHistory[scrollKey] = bm.scrollTop;
         }
         if (!getFilteredList().some(c => c.fileName === fileName)) {
             state.currentView = 'all';
@@ -19417,6 +20422,7 @@ return () => {
         });
     }
 
+
     let charDataFreshAt = new Map();
 
     function markCharDataFresh(fileName) {
@@ -19433,7 +20439,9 @@ return () => {
         return (Date.now() - at) < windowMs;
     }
 
+
     const ALT_GREETING_PLACEHOLDER = '[空开场白]';
+
 
     function normalizeAltGreetings(list) {
         if (!Array.isArray(list)) return [];
@@ -19453,11 +20461,11 @@ return () => {
                 charData = fullData.data;
             }
             updateCallback(charData);
-
+        
             const keepMetaInCard = state.settings.metaStoreMode === 'card';
 
             const keysToClean = [
-                'description', 'first_mes', 'personality', 'scenario',
+                'description', 'first_mes', 'personality', 'scenario', 
                 'mes_example', 'creator_notes', 'system_prompt', 'post_history_instructions',
                 'character_version', 'creator', 'name'
             ];
@@ -19472,6 +20480,7 @@ return () => {
             if (Array.isArray(charData.tags)) {
                 charData.tags = [...new Set(charData.tags)];
             }
+
 
             const membershipChanged = (() => {
                 const local = state.characters.find(c => c.fileName === fileName);
@@ -19507,7 +20516,7 @@ return () => {
                 fd.append('extensions', JSON.stringify(extClone));
             }
             const fields = [
-                'fav', 'description', 'first_mes', 'personality', 'scenario',
+                'fav', 'description', 'first_mes', 'personality', 'scenario', 
                 'mes_example', 'creator_notes', 'system_prompt', 'post_history_instructions',
                 'character_version', 'creator', 'tags', 'alternate_greetings'
             ];
@@ -19556,6 +20565,7 @@ return () => {
                     delete fullData.extensions.ai_tags;
                 }
             }
+
 
             if (fullData.chat) delete fullData.chat;
             if (fullData.data && fullData.data.chat) delete fullData.data.chat;
@@ -19617,6 +20627,8 @@ return () => {
         }
     }
 
+
+
     const favPending = new Set();
 
     async function toggleFavorite(fileName, currentFavState) {
@@ -19634,6 +20646,7 @@ return () => {
         try {
 
             const escapedFile = escapeSlashArg((char && char.fileName) || fileName);
+
 
             const stChars = getSTCharacters();
             if (Array.isArray(stChars) && stChars.length > 0) {
@@ -19656,6 +20669,10 @@ return () => {
         }
     }
 
+
+
+
+
     function getCharFileExt(fileName) {
         if (typeof fileName !== 'string') return 'png';
         const dot = fileName.lastIndexOf('.');
@@ -19663,9 +20680,12 @@ return () => {
         return 'png';
     }
 
+
+
     function migrateCharDataKeys(oldKey, newKey, removeOld) {
         const moved = { tags: false, meta: false, bookmarks: false, aliases: false, hashes: false, selection: false };
         if (!oldKey || !newKey || oldKey === newKey) return moved;
+
 
         if (state.tagMap && Object.prototype.hasOwnProperty.call(state.tagMap, oldKey)) {
             const oldTags = state.tagMap[oldKey];
@@ -19683,6 +20703,7 @@ return () => {
             moved.tags = true;
         }
 
+
         if (state.charMeta && Object.prototype.hasOwnProperty.call(state.charMeta, oldKey)) {
             const oldMeta = state.charMeta[oldKey];
             if (oldMeta && typeof oldMeta === 'object') {
@@ -19699,11 +20720,13 @@ return () => {
             moved.meta = true;
         }
 
+
         if (state.bookmarks && Object.prototype.hasOwnProperty.call(state.bookmarks, oldKey)) {
             if (!state.bookmarks[newKey]) state.bookmarks[newKey] = state.bookmarks[oldKey];
             if (removeOld) delete state.bookmarks[oldKey];
             moved.bookmarks = true;
         }
+
 
         if (state.chatAliases) {
             const prefix = oldKey + '__';
@@ -19718,11 +20741,13 @@ return () => {
             });
         }
 
+
         if (state.imageHashes && Object.prototype.hasOwnProperty.call(state.imageHashes, oldKey)) {
             if (!state.imageHashes[newKey]) state.imageHashes[newKey] = state.imageHashes[oldKey];
             if (removeOld) delete state.imageHashes[oldKey];
             moved.hashes = true;
         }
+
 
         if (state.selectedCards && state.selectedCards.has && state.selectedCards.has(oldKey)) {
             state.selectedCards.delete(oldKey);
@@ -19732,6 +20757,7 @@ return () => {
 
         return moved;
     }
+
 
     async function findRenamedChar(newName, oldFileName, oldExt) {
         for (let attempt = 0; attempt < 6; attempt++) {
@@ -19777,6 +20803,7 @@ return () => {
             const escapedNewName = escapeSlashArg(newName);
             await triggerSlash('/char-update char="' + escapedOldFile + '" name="' + escapedNewName + '"');
 
+
             const confirmedChar = await findRenamedChar(newName, oldFileName, oldExt);
 
             if (confirmedChar) {
@@ -19795,6 +20822,7 @@ return () => {
                     }
                 }
 
+
                 const cacheChar = state.characters.find(c => c.fileName === oldFileName);
                 if (cacheChar && cacheChar !== char) {
                     cacheChar.fileName = realFileName;
@@ -19810,6 +20838,7 @@ return () => {
                 notify('重命名成功', 'success');
                 return true;
             }
+
 
             for (let wait = 0; wait < 15 && state.isScanning; wait++) {
                 await new Promise(function(r) { setTimeout(r, 200); });
@@ -19853,6 +20882,7 @@ return () => {
                 return true;
             }
 
+
             char.fileName = oldFileName;
             char.name = oldName;
             char.avatarUrl = '/characters/' + encodeURIComponent(oldFileName);
@@ -19864,6 +20894,7 @@ return () => {
             return false;
         }
     }
+
 
     function repairOrphanCharMeta() {
         try {
@@ -19907,10 +20938,11 @@ return () => {
         }
     }
 
+
     function getCharTags(fileName) {
         const tagIds = state.tagMap[fileName] || [];
         const charTags = tagIds.map(id => getTagById(id)).filter(t => t);
-
+        
         if (state.tagDisplayOrder === 'bar' || state.tagDisplayOrder === 'bar_reverse') {
             const sortedAllTags = getSortedTags();
             const rank = new Map();
@@ -19921,7 +20953,7 @@ return () => {
             });
             return sorted;
         }
-
+        
         return charTags;
     }
 
@@ -19984,7 +21016,6 @@ return () => {
                     state.tagMap[fileName] = arr.filter(t => !tagIdSet.has(t));
                 }
             }
-            if (state.expandedTagIds) state.expandedTagIds.delete(tagId);
             saveTags();
             return true;
         }
@@ -20052,7 +21083,7 @@ return () => {
                     const tags = state.tagMap[c.fileName];
                     if (!tags || tags.length === 0) continue;
                 }
-                if (hasSearch && !matchesCharacterSearch(c, state.searchQuery)) continue;
+                if (hasSearch && !matchesSearchKeywords(getCharacterSearchText(c), state.searchQuery, (c.creator || '').toLowerCase())) continue;
                 result.push(c);
             }
         } else {
@@ -20085,6 +21116,17 @@ return () => {
         return sorted;
     }
 
+
+
+
+    async function getCharacterList() {
+        const r = await authFetch('/api/characters/all', { method: 'POST', body: '{}' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const d = await r.json();
+        if (Array.isArray(d)) return d.map(x => typeof x === 'string' ? x : x.avatar || x.name + '.png');
+        throw new Error('数据格式错误');
+    }
+
     async function getCharacterData(fn, stMeta, forceFull = false) {
         let bookName = null;
         let charVer = '';
@@ -20105,6 +21147,7 @@ return () => {
             character_version: charVer
         };
 
+    
         if (state.compressCacheMode && !forceFull) {
             if (stMeta) {
                 if (stMeta.name) baseInfo.name = stMeta.name;
@@ -20125,14 +21168,14 @@ return () => {
                 method: 'POST',
                 body: JSON.stringify({ avatar_url: fn })
             });
-
+            
             if (apiRes.ok) {
                 const apiData = await apiRes.json();
                 const charData = apiData.data || apiData;
                 let bName = getCharacterWorldBookName(apiData) || getCharacterWorldBookName(charData) || null;
 
                 const tokens = calculateTotalTokens(apiData);
-
+                
                 var embeddedEntries = [];
                 var charBook = apiData.character_book;
                 if (!charBook && charData.character_book) charBook = charData.character_book;
@@ -20151,7 +21194,7 @@ return () => {
                         }
                     }
                 }
-
+                
                 return {
                     ...baseInfo,
                     fileSize: 0,
@@ -20172,6 +21215,8 @@ return () => {
 
         return { ...baseInfo, greetings: 0, error: true };
     }
+
+
 
     function bindLongPress(el, onLongPress, onClick, opts = {}) {
         if (!el) return () => {};
@@ -20298,7 +21343,7 @@ return () => {
             const bulkWorldInfoPreview = isBulkDelete && Array.isArray(batchInfo.worldInfoNames)
                 ? batchInfo.worldInfoNames.filter(Boolean).slice(0, 3)
                 : [];
-
+      
             if (isBulkDelete) {
                 if (bulkWorldInfoCount > 0) {
                     worldInfoCheckboxId = 'cmDelWiCheck';
@@ -20370,7 +21415,7 @@ return () => {
                         <div style="font-size:15px;line-height:1.5">
                             ${deleteTargetHtml}
                         </div>
-
+                  
                         <label class="cm-delete-check-row">
                             <input type="checkbox" id="cmDelChatCheck" ${state.lastDelChat ? 'checked' : ''}>
                             <div>
@@ -20378,7 +21423,7 @@ return () => {
                                 <div style="font-size:12px;opacity:0.8;margin-top:2px">${chatDeleteHintHtml}</div>
                             </div>
                         </label>
-
+                  
                         ${worldInfoHtml}
                         ${batchHtml}
                     </div>
@@ -20441,7 +21486,7 @@ return () => {
                 }
                 close({ confirm: true, delChats, delWi, silent });
             };
-
+      
             const keyHandler = (e) => {
                 if (e.key === 'Enter') ov.querySelector('#cmDelConfirm').click();
                 if (e.key === 'Escape') close(null);
@@ -20451,15 +21496,16 @@ return () => {
         });
     }
 
+
     async function deleteEntry(params) {
         const file = params?.file;
         const uid = String(params?.uid ?? '').trim();
         const worldNames = parentWin.world_names || [];
         if (!file) throw new Error('VALIDATION_FAILED: file');
-
+        
         try {
             const data = await getWorldBookCached(file, { force: true });
-
+            
             if (!data || !data.entries) throw new Error('NOT_FOUND');
             let ok = false;
             if (data.entries[uid]) {
@@ -20512,6 +21558,8 @@ return () => {
         throw new Error('未找到可用的角色删除函数，请确保酒馆环境支持');
     }
 
+
+
     async function closeChatIfDeletingCurrent(deletingFileNames) {
         try {
             const ctx = getSTContext();
@@ -20538,6 +21586,8 @@ return () => {
             return false;
         }
     }
+
+
 
     function cleanupDeletedCharTraces(avatars) {
         const list = (Array.isArray(avatars) ? avatars : [avatars]).filter(Boolean);
@@ -20619,6 +21669,16 @@ return () => {
         }, delay);
     }
 
+    function scheduleHostCharacterRefresh(delay = 900) {
+        if (postDeleteHostRefreshTimer) clearTimeout(postDeleteHostRefreshTimer);
+        postDeleteHostRefreshTimer = setTimeout(async () => {
+            postDeleteHostRefreshTimer = null;
+            if (parentWin.getCharacters && typeof parentWin.getCharacters === 'function') {
+                try { await parentWin.getCharacters(); } catch (e) { console.warn('[CharManager] delayed getCharacters failed', e); }
+            }
+        }, delay);
+    }
+
     async function deleteChar(fn) {
         const char = state.characters.find(c => c.fileName === fn);
         if (!char) return;
@@ -20653,7 +21713,7 @@ return () => {
             if (delWi && char.character_book) {
                 try {
                     await deleteEntry({ file: char.character_book, uid: char.name }).catch(() => {});
-
+                    
                     await authFetch('/api/worldinfo/delete', {
                         method: 'POST',
                         body: JSON.stringify({ name: char.character_book })
@@ -20663,7 +21723,7 @@ return () => {
                         const ctx = parentWin.SillyTavern.getContext();
                         if (ctx.updateWorldInfoList) await ctx.updateWorldInfoList();
                     }
-
+                    
                     notify('关联世界书已删除', 'info');
                 } catch(e) {
                     console.error('[CharManager] 删除世界书失败', e);
@@ -20671,7 +21731,6 @@ return () => {
             }
 
             state.characters = state.characters.filter(c => c.fileName !== fn);
-            invalidateCharacterCaches();
 
             const detailOverlay = doc.querySelector('.cm-detail-overlay');
             if (detailOverlay && state.currentDetailChar && state.currentDetailChar.fileName === fn) {
@@ -20687,6 +21746,8 @@ return () => {
             notify('删除失败: ' + e.message, 'error');
         }
     }
+
+
 
     async function playCharacter(fn) {
 
@@ -20729,7 +21790,7 @@ return () => {
         } catch(e) {
             console.error(e);
         }
-
+  
         notify('启动失败：无法调用酒馆接口', 'warning');
     }
 
@@ -20742,6 +21803,239 @@ return () => {
         doc.body.appendChild(a);
         a.click();
         a.remove();
+    }
+
+    function hasChinese(text) {
+        if (!text) return false;
+        return /[\u4e00-\u9fff\u3400-\u4dbf]/.test(text);
+    }
+
+    function getCharDesc(char) {
+        if (char.data && char.data.description) return char.data.description;
+        if (char.desc) return char.desc;
+        return '';
+    }
+
+    function getCharFirstMes(char) {
+        if (char.data && char.data.first_mes) return char.data.first_mes;
+        if (char.firstMes) return char.firstMes;
+        return '';
+    }
+
+    function showEnglishCardsList(chars) {
+        return new Promise(function(resolve) {
+            var existing = doc.querySelector('.cm-english-list-overlay');
+            if (existing) {
+                if (typeof existing._cmCleanup === 'function') existing._cmCleanup();
+                existing.remove();
+            }
+
+            var ov = doc.createElement('div');
+            ov.className = 'cm-delete-modal-overlay cm-english-list-overlay cm-theme-' + state.themeMode;
+            var cleanup = createCleanupStack();
+            ov._cmCleanup = function() { cleanup.run(); };
+
+            var listItems = chars.map(function(c) {
+                var name = escapeHtml(c.name || c.fileName || '\u672a\u77e5');
+                var fileName = escapeHtml(c.fileName || '');
+                return '<div class="cm-english-list-item" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--cm-border);font-size:13px;">' +
+                    '<span style="flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + name + '</span>' +
+                    '<span style="font-size:11px;color:var(--cm-text-sec);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:50%;">' + fileName + '</span>' +
+                    '</div>';
+            }).join('');
+
+            ov.innerHTML =
+                '<div class="cm-delete-modal" style="max-width:480px;">' +
+                    '<div class="cm-delete-header">' +
+                        '<svg style="width:20px;height:20px;fill:currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>' +
+                        '\u786e\u8ba4\u5220\u9664 ' + chars.length + ' \u5f20\u7eaf\u82f1\u6587\u89d2\u8272\u5361' +
+                    '</div>' +
+                    '<div class="cm-delete-body" style="padding:0;">' +
+                        '<div style="font-size:13px;padding:12px 16px;color:var(--cm-text-sec);">\u63cf\u8ff0\u548c\u5f00\u573a\u767d\u5747\u4e0d\u542b\u4e2d\u6587\u4e14\u4e0d\u4e3a\u7a7a\uff0c\u6b64\u64cd\u4f5c\u65e0\u6cd5\u64a4\u9500\uff1a</div>' +
+                        '<div style="max-height:320px;overflow-y:auto;border-top:1px solid var(--cm-border);border-bottom:1px solid var(--cm-border);">' +
+                            listItems +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="cm-delete-footer">' +
+                        '<button class="cm-btn cm-btn-secondary" id="cmEnglishListCancel">\u53d6\u6d88</button>' +
+                        '<button class="cm-btn cm-btn-danger" id="cmEnglishListConfirm">\u786e\u8ba4\u5220\u9664</button>' +
+                    '</div>' +
+                '</div>';
+
+            doc.body.appendChild(ov);
+
+            var close = function(result) {
+                cleanup.run();
+                ov.remove();
+                resolve(result);
+            };
+
+            ov.querySelector('#cmEnglishListCancel').onclick = function() { close(false); };
+            ov.onclick = function(e) { if (e.target === ov) close(false); };
+
+            ov.querySelector('#cmEnglishListConfirm').onclick = function() {
+                close(true);
+            };
+
+            var keyHandler = function(e) {
+                if (e.key === 'Enter') ov.querySelector('#cmEnglishListConfirm').click();
+                if (e.key === 'Escape') close(false);
+            };
+
+            cleanup.event(doc, 'keydown', keyHandler);
+        });
+    }
+
+    async function deleteEnglishCards() {
+        const englishChars = state.characters.filter(function(c) {
+            const desc = getCharDesc(c);
+            const firstMes = getCharFirstMes(c);
+            if (!desc || !firstMes) return false;
+            if (hasChinese(desc) || hasChinese(firstMes)) return false;
+            return true;
+        });
+
+        if (englishChars.length === 0) {
+            notify('没有检测到纯英文角色卡（所有角色卡的描述和开场白中均含中文或为空）', 'info');
+            return;
+        }
+
+        const confirmed = await showEnglishCardsList(englishChars);
+        if (!confirmed) return;
+
+        const avatarList = englishChars.map(function(c) { return c.fileName; });
+        const deleteSet = new Set(avatarList);
+
+
+
+        var deletableWorldInfos = [];
+        var worldBookSet = new Set(englishChars.map(function(c) { return c.character_book; }).filter(Boolean));
+        worldBookSet.forEach(function(wi) {
+            var isShared = state.characters.some(function(c) { return !deleteSet.has(c.fileName) && c.character_book === wi; });
+            if (!isShared) {
+                deletableWorldInfos.push(wi);
+            }
+        });
+
+        if (deletableWorldInfos.length > 0) {
+
+            await runWithConcurrency(deletableWorldInfos, 4, async function(wi) {
+                try {
+                    await getWorldBookCached(wi);
+                } catch(e) {
+                    console.warn('[CharManager] DeleteEnglishCards world book verify failed', wi, e);
+                    deletableWorldInfos = deletableWorldInfos.filter(function(w) { return w !== wi; });
+                }
+            });
+        }
+
+        var toastrApi = parentWin.toastr || window.toastr;
+        var showLoaderFn = parentWin.showLoader || window.showLoader;
+        var hideLoaderFn = parentWin.hideLoader || window.hideLoader;
+        var toast = null;
+
+        try {
+            if (typeof showLoaderFn === 'function') showLoaderFn();
+            if (toastrApi && typeof toastrApi.info === 'function') {
+                toast = toastrApi.info('\u6b63\u5728\u5220\u9664 ' + avatarList.length + ' \u5f20\u82f1\u6587\u89d2\u8272\u5361\uff0c\u8bf7\u7a0d\u5019...', '\u5904\u7406\u4e2d');
+            }
+
+            var deletedCount = 0;
+            var deletedAvatars = [];
+
+            await closeChatIfDeletingCurrent(deleteSet);
+            await runWithConcurrency(avatarList, 4, async function(avatarUrl) {
+                try {
+                    var res = await authFetch('/api/characters/delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            avatar_url: avatarUrl,
+                            delete_chats: false
+                        })
+                    });
+                    if (res.ok) {
+                        deletedCount++;
+                        deletedAvatars.push(avatarUrl);
+                    } else {
+                        console.warn('[CharManager] DeleteEnglishCards failed ' + avatarUrl);
+                    }
+                } catch(err) {
+                    console.error('[CharManager] DeleteEnglishCards error ' + avatarUrl, err);
+                }
+            });
+
+            var deletedWiCount = 0;
+            if (deletableWorldInfos.length > 0) {
+                await runWithConcurrency(deletableWorldInfos, 3, async function(wi) {
+                    try {
+                        await authFetch('/api/worldinfo/delete', {
+                            method: 'POST',
+                            body: JSON.stringify({ name: wi })
+                        });
+                        invalidateWorldBookCache(wi);
+                        deletedWiCount++;
+                    } catch(e) {
+                        console.error('[CharManager] DeleteEnglishCards delete world book failed', e);
+                    }
+                });
+
+                if (deletedWiCount > 0) {
+                    try {
+                        if (parentWin.SillyTavern && parentWin.SillyTavern.getContext) {
+                            var context = parentWin.SillyTavern.getContext();
+                            if (typeof context.updateWorldInfoList === 'function') {
+                                await context.updateWorldInfoList();
+                            }
+                        }
+                    } catch(e) { }
+                }
+            }
+
+            state.characters = state.characters.filter(function(c) { return !deleteSet.has(c.fileName); });
+            invalidateCharacterCaches();
+
+
+            cleanupDeletedCharTraces(deletedAvatars);
+
+            if (parentWin.characters && Array.isArray(parentWin.characters)) {
+                parentWin.characters = parentWin.characters.filter(function(c) { return !deleteSet.has(c.avatar); });
+            }
+
+            if (state.currentDetailChar && deleteSet.has(state.currentDetailChar.fileName)) {
+                var detailOverlay = doc.querySelector('.cm-detail-overlay');
+                if (detailOverlay) {
+                    detailOverlay.remove();
+                }
+                state.currentDetailChar = null;
+            }
+
+            state.selectedCards.clear();
+            findDuplicates();
+            updateStats();
+            updateBatchBar();
+            renderTagSidebar();
+            renderView();
+
+            var msg = '\u5df2\u5220\u9664 ' + deletedCount + ' \u5f20\u82f1\u6587\u89d2\u8272\u5361';
+            if (deletedWiCount > 0) msg += '\uff0c\u5e76\u6e05\u7406 ' + deletedWiCount + ' \u4e2a\u5173\u8054\u4e16\u754c\u4e66';
+            notify(msg, 'success');
+            saveCache();
+
+            try {
+                if (parentWin.SillyTavern && parentWin.SillyTavern.getContext) {
+                    await parentWin.SillyTavern.getContext().getCharacters();
+                } else if (parentWin.getCharacters) {
+                    await parentWin.getCharacters();
+                }
+            } catch(e) { }
+        } catch(e) {
+            console.error('[CharManager] DeleteEnglishCards batch error', e);
+            notify('\u5220\u9664\u5931\u8d25: ' + e.message, 'error');
+        } finally {
+            if (toastrApi && toast && typeof toastrApi.clear === 'function') toastrApi.clear(toast);
+            if (typeof hideLoaderFn === 'function') await hideLoaderFn();
+        }
     }
 
     function monitorImportProgress(startCount, onFinish) {
@@ -20974,19 +22268,20 @@ return () => {
 
         try {
             if (parentWin.getCharacters && typeof parentWin.getCharacters === 'function') {
-                await parentWin.getCharacters();
+                await parentWin.getCharacters(); 
             }
             await new Promise(r => setTimeout(r, 100));
             let stChars = getSTCharacters();
             if ((!stChars || stChars.length === 0) && state.characters.length > 5) {
                 await new Promise(r => setTimeout(r, 500));
                 stChars = getSTCharacters();
-
+          
                 if ((!stChars || stChars.length === 0)) {
                     console.warn('[CharManager] 列表读取异常，已拦截清空操作');
-                    return;
+                    return; 
                 }
             }
+
 
             for (let attempt = 0; attempt < 2 && parentWin.getCharacters; attempt++) {
                 const alive = new Set((getSTCharacters() || []).map(c => c && c.avatar));
@@ -21065,12 +22360,12 @@ return () => {
             if (state.dedupMethod !== 'name') {
                 computeAllHashes();
             }
-
+      
             if (silent !== true) {
                 if (newCount > 0) notify('同步完成，新增 ' + newCount + ' 个', 'success');
                 else notify('列表已同步', 'success');
             }
-
+      
             saveCache();
 
             repairOrphanCharMeta();
@@ -21083,6 +22378,8 @@ return () => {
             if (icon) icon.classList.remove('rotating');
         }
     }
+
+
 
     function findDuplicatesByName() {
         const g = new Map();
@@ -21145,7 +22442,9 @@ return () => {
         state._dupCacheKey = key;
     }
 
+
     let hashLoopRunning = false;
+
 
     function computeAllHashes(options) {
         if (hashLoopRunning) return;
@@ -21184,15 +22483,9 @@ return () => {
                 });
             })).then(function() {
 
-                const prevDupCount = state.duplicateGroups.length;
                 findDuplicates();
                 updateStats();
-                if (state.duplicateGroups.length !== prevDupCount) {
-                    renderTagSidebar();
-                }
-                if (state.currentView === 'duplicates' || state.duplicateGroups.length !== prevDupCount) {
-                    renderView();
-                }
+                renderView();
                 if (typeof requestIdleCallback === 'function') {
                     requestIdleCallback(nextBatch);
                 } else {
@@ -21219,22 +22512,22 @@ return () => {
     function updateBatchBar() {
         const bar = doc.getElementById('cmBatchBar');
         const cnt = doc.getElementById('cmSelectedCount');
-        const hasSelection = state.selectedCards.size > 0;
-        const activeMode = hasSelection || !!state.isBatchSelectMode;
         if (bar && cnt) {
+            const hasSelection = state.selectedCards.size > 0;
             cnt.textContent = state.selectedCards.size;
-            bar.style.display = activeMode ? 'flex' : 'none';
+            bar.style.display = hasSelection ? 'flex' : 'none';
             const body = doc.getElementById('cmBody');
-            if (body) body.classList.toggle('cm-select-mode', activeMode);
-            if (!hasSelection) {
-                const scope = doc.getElementById(MODAL_ID) || doc;
-                scope.querySelectorAll('.cm-card.cm-sel, .cm-list-item.cm-sel').forEach(el => el.classList.remove('cm-sel'));
+            if (body) {
+                if (hasSelection) body.classList.add('cm-select-mode');
+                else body.classList.remove('cm-select-mode');
             }
-        }
-        const selBtn = doc.getElementById('cmBtnSelectMode');
-        if (selBtn) {
-            selBtn.classList.toggle('cm-btn-primary', activeMode);
-            selBtn.classList.toggle('cm-btn-secondary', !activeMode);
+            if (!hasSelection) {
+                const body = doc.getElementById('cmBody');
+                const scope = body || doc;
+                scope.querySelectorAll('.cm-card.cm-sel, .cm-list-item.cm-sel').forEach(el => {
+                    el.classList.remove('cm-sel');
+                });
+            }
         }
     }
 
@@ -21626,10 +22919,7 @@ return () => {
                     renderDuplicates();
                 }
                 else if (state.currentView === 'bookmarks') {
-                    state.currentView = 'tagManager';
-                    state.tagManagerTab = 'bookmarks';
-                    renderView();
-                    return;
+                    renderBookmarks();
                 }
                 else if (state.currentView === 'tags') { renderByTag(); }
             }
@@ -21669,8 +22959,7 @@ return () => {
             ? `<span class="cm-tag-name"${id === 'dup' ? ' style="color:#eab308"' : ''}>${escapeHtml(name)}</span>`
             : '';
         const noLabelCls = !hasName ? ' cm-tag-no-label' : '';
-        const userAttr = isIcon ? '' : ' data-user-tag="1"';
-        return `<div class="cm-tag-item${activeClass}${noLabelCls}" data-tag="${id}"${userAttr}${titleAttr}>${iconHtml}${nameHtml}<span class="cm-tag-count">${count}</span></div>`;
+        return `<div class="cm-tag-item${activeClass}${noLabelCls}" data-tag="${id}"${titleAttr}>${iconHtml}${nameHtml}<span class="cm-tag-count">${count}</span></div>`;
     }
 
     function updateTagSidebarActiveState() {
@@ -21694,38 +22983,55 @@ return () => {
         if (!sidebar) return;
 
         const main = sidebar.parentElement;
-        if (sidebar._resizeObserver) {
-            sidebar._resizeObserver.disconnect();
-            delete sidebar._resizeObserver;
-        }
+        const expandBtn = main ? main.querySelector('#cmTagExpandBtn') : null;
 
         if (state.currentView === 'settings' || state.currentView === 'tagManager' || state.currentView === 'worldBook') {
             sidebar.classList.add('cm-sidebar-hidden');
+            if (expandBtn) expandBtn.classList.add('cm-btn-hidden');
             return;
         }
         sidebar.classList.remove('cm-sidebar-hidden');
+        if (expandBtn) expandBtn.classList.remove('cm-btn-hidden');
+        const scrollContainerOld = sidebar.querySelector('.cm-sidebar-scroll');
+
+        let savedScrollLeft = 0;
+        let savedScrollTop = 0;
+        if (scrollContainerOld) {
+
+            savedScrollTop = scrollContainerOld.scrollTop;
+            if (state.tagBarMode === 'top') {
+                savedScrollLeft = scrollContainerOld.scrollLeft;
+            }
+        }
 
         const countState = getSearchFilteredCounts() || getCachedTagCounts();
-        const { allCount, favCount, untaggedCount } = countState;
-        const isTop = state.tagBarMode === 'top';
+        const { allCount, favCount, untaggedCount, tagCounts } = countState;
 
+        const sortedTags = getSortedTags();
+        const isTop = state.tagBarMode === 'top';
         const structureSig = JSON.stringify({
             mode: state.tagBarMode,
+            expanded: state.isTagBarExpanded,
             visible: state.isSidebarVisible,
             width: state.sidebarWidth,
+            subTagDisplay: state.subTagDisplayMode,
+            subTagEnabled: state.subTagEnabled,
             hideFav: state.hideFav,
             hideUntagged: state.hideUntagged,
             iconType: state.sidebarBuiltinIconType,
             labelMode: state.sidebarBuiltinLabel,
-            hasDuplicates: state.duplicateGroups.length > 0
+            hasDuplicates: state.duplicateGroups.length > 0,
+            bookmarksEnabled: state.bookmarksEnabled,
+            bookmarkCount: state.bookmarksEnabled ? getBookmarkList().length : 0,
+            tags: sortedTags.map(tag => [tag.id, tag.name, tag.color])
         });
-
         const existingScroll = sidebar.querySelector('.cm-sidebar-scroll');
         if (existingScroll && state._tagSidebarStructureSig === structureSig) {
-            const counts = { all: allCount, fav: favCount, dup: state.duplicateGroups.length, untagged: untaggedCount };
+            const counts = { all: allCount, fav: favCount, dup: state.duplicateGroups.length, untagged: untaggedCount, bookmarks: getBookmarkList().length };
+            sortedTags.forEach(tag => { counts[tag.id] = tagCounts[tag.id] || 0; });
             existingScroll.querySelectorAll('.cm-tag-item[data-tag]').forEach(item => {
                 const countEl = item.querySelector('.cm-tag-count');
-                if (countEl && counts[item.dataset.tag] !== undefined) countEl.textContent = counts[item.dataset.tag];
+                if (countEl) countEl.textContent = counts[item.dataset.tag] || 0;
             });
             updateTagSidebarActiveState();
             return;
@@ -21742,26 +23048,136 @@ return () => {
         let html = '<div class="cm-tag-list">';
         html += generateTagHtml('all', resolveBIName('全部'), allCount, state.currentView === 'all', resolveBIIcon('🗃️', 'grid'), true);
         const starEmoji = state.hideFav ? '🩶' : '❤️';
-        html += generateTagHtml('fav', resolveBIName('收藏'), favCount, state.currentView === 'favorites', resolveBIIcon(starEmoji, 'star'), true);
+        html += generateTagHtml('fav', resolveBIName('收藏夹'), favCount, state.currentView === 'favorites', resolveBIIcon(starEmoji, 'star'), true);
         if (state.duplicateGroups.length > 0) {
             const dupRaw = state.sidebarBuiltinIconType === 'svg' ? cmIcon('warn') : '⚠️';
             const dupIcon = state.sidebarBuiltinLabel === 'text' ? '' : ('<span style="color:#eab308">' + dupRaw + '</span>');
-            html += generateTagHtml('dup', resolveBIName('重复'), state.duplicateGroups.length, state.currentView === 'duplicates', dupIcon, true);
+            html += generateTagHtml('dup', resolveBIName('重复项'), state.duplicateGroups.length, state.currentView === 'duplicates', dupIcon, true);
         }
+        if (isTop) {
+            html += '<div class="cm-tag-divider"></div>';
+        } else {
+            html += '<div style="height:1px;background:var(--cm-border);margin:5px 10px"></div>';
+        }
+
         const isUntaggedActive = state.currentView === 'tags' && state.currentTag === null;
         const untaggedEmoji = state.hideUntagged ? '🚫' : '🏷️';
         html += generateTagHtml('untagged', resolveBIName('未分类'), untaggedCount, isUntaggedActive, resolveBIIcon(untaggedEmoji, 'tag'), true);
+        if (state.bookmarksEnabled) {
+            const bookmarkCount = getBookmarkList().length;
+            html += generateTagHtml('bookmarks', resolveBIName('书签'), bookmarkCount, state.currentView === 'bookmarks', resolveBIIcon('🔖', 'bookmark'), true);
+        }
+        sortedTags.forEach(tag => {
+            if (state.subTagEnabled && state.subTagDisplayMode !== 'both') {
+                const cat = tag.category || 'main';
+                if (state.subTagDisplayMode === 'main_only' && cat !== 'main') return;
+                if (state.subTagDisplayMode === 'sub_only' && cat !== 'sub') return;
+            }
+            const count = tagCounts[tag.id] || 0;
+            const isActive = state.enableMultiTag ? state.activeTags.has(tag.id) : state.currentTag === tag.id;
+            html += generateTagHtml(tag.id, tag.name, count, isActive, tag.color, false);
+        });
+
         html += '</div>';
 
         if (isTop) {
-            sidebar.innerHTML = `<div class="cm-sidebar-scroll horizontal">${html}</div>`;
+            const scrollClass = state.isTagBarExpanded ? 'cm-sidebar-scroll horizontal expanded' : 'cm-sidebar-scroll horizontal';
+            sidebar.innerHTML = `<div class="${scrollClass}">${html}</div>`;
             sidebar.style.width = '';
+
+            if (main) {
+                let expandBtn = main.querySelector('#cmTagExpandBtn');
+                if (!expandBtn) {
+                    expandBtn = doc.createElement('div');
+                    expandBtn.id = 'cmTagExpandBtn';
+                    main.appendChild(expandBtn);
+                    expandBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        state.isTagBarExpanded = !state.isTagBarExpanded;
+                        localStorage.setItem('cm_tag_bar_expanded', state.isTagBarExpanded);
+                        renderTagSidebar();
+                    };
+                }
+                expandBtn.innerHTML = state.isTagBarExpanded ? '▲' : '▼';
+                expandBtn.title = state.isTagBarExpanded ? '收起' : '展开';
+                expandBtn.style.display = 'flex';
+                const updateBtnPos = () => {
+                    expandBtn.style.top = sidebar.offsetHeight + 'px';
+                };
+                updateBtnPos();
+                const ResizeObserverCtor = (doc.defaultView && doc.defaultView.ResizeObserver) || (typeof ResizeObserver !== 'undefined' ? ResizeObserver : null);
+                if (ResizeObserverCtor && !sidebar._resizeObserver) {
+                    sidebar._resizeObserver = new ResizeObserverCtor(() => updateBtnPos());
+                    sidebar._resizeObserver.observe(sidebar);
+                }
+            }
         } else {
+            const main = sidebar.parentElement;
+            if (main) {
+                const expandBtn = main.querySelector('#cmTagExpandBtn');
+                if (expandBtn) expandBtn.style.display = 'none';
+            }
+            if (sidebar._resizeObserver) {
+                sidebar._resizeObserver.disconnect();
+                delete sidebar._resizeObserver;
+            }
+            html += '<div style="height:20px"></div>';
+
             sidebar.innerHTML = `<div class="cm-sidebar-scroll">${html}</div><div class="cm-sidebar-resize-handle" title="拖动调整宽度"></div>`;
+
             const initFs = Math.max(13, Math.min(24, 14 + (state.sidebarWidth - 200) / 25));
             sidebar.style.setProperty('--sb-fs', initFs + 'px');
+
             sidebar.style.width = state.isSidebarVisible ? (state.sidebarWidth + 'px') : '0px';
+
         }
+
+        const scrollContainer = sidebar.querySelector('.cm-sidebar-scroll');
+
+        if (scrollContainer) {
+            if (savedScrollTop > 0 && state.tagBarMode !== 'top') {
+                scrollContainer.scrollTop = savedScrollTop;
+            }
+
+            if (savedScrollLeft > 0 && state.tagBarMode === 'top' && !state.isTagBarExpanded) {
+                scrollContainer.scrollLeft = savedScrollLeft;
+            }
+        }
+
+        if (state.tagBarMode === 'top') {
+            scrollContainer.addEventListener('wheel', (e) => {
+                if (e.deltaY !== 0) {
+                    e.preventDefault();
+                    scrollContainer.scrollLeft += e.deltaY;
+                }
+            }, { passive: false });
+        }
+
+        let lastDragTarget = null;
+        let dragRaf = null;
+
+        scrollContainer.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dragRaf) return;
+            dragRaf = requestAnimationFrame(() => {
+                dragRaf = null;
+                const item = e.target.closest('.cm-tag-item');
+                if (lastDragTarget === item) return;
+                if (lastDragTarget) lastDragTarget.classList.remove('drag-over');
+                if (item) item.classList.add('drag-over');
+                lastDragTarget = item;
+            });
+        });
+
+        scrollContainer.addEventListener('dragleave', (e) => {
+            if (e.relatedTarget && !scrollContainer.contains(e.relatedTarget)) {
+                if (lastDragTarget) {
+                    lastDragTarget.classList.remove('drag-over');
+                    lastDragTarget = null;
+                }
+            }
+        });
 
         const favIconBtn = sidebar.querySelector('#cmToggleFav');
         if (favIconBtn) {
@@ -21776,8 +23192,8 @@ return () => {
                 state.currentView = 'favorites';
                 state.currentTag = null;
                 state.activeTags.clear();
-                renderTagSidebar();
                 renderView();
+                updateTagSidebarActiveState();
             });
         }
 
@@ -21794,8 +23210,8 @@ return () => {
                 state.currentView = 'tags';
                 state.currentTag = null;
                 state.activeTags.clear();
-                renderTagSidebar();
                 renderView();
+                updateTagSidebarActiveState();
             });
         }
 
@@ -21823,15 +23239,40 @@ return () => {
                     state.currentView = 'tags';
                     state.currentTag = null;
                     state.activeTags.clear();
+                } else if (tag === 'bookmarks') {
+                    if (!state.bookmarksEnabled) {
+                        state.skipSaveScroll = false;
+                        return;
+                    }
+                    state.currentView = 'bookmarks';
+                    state.currentTag = null;
+                    state.activeTags.clear();
+                } else {
+                    state.currentView = 'tags';
+                    if (state.enableMultiTag) {
+                        if (state.activeTags.has(tag)) {
+                            state.activeTags.delete(tag);
+                        } else {
+                            state.activeTags.add(tag);
+                        }
+                        if (state.activeTags.size === 0) {
+                            state.currentTag = null;
+                        } else {
+                            state.currentTag = tag; 
+                        }
+                    } else {
+                        state.currentTag = tag;
+                        state.activeTags.clear();
+                        state.activeTags.add(tag);
+                    }
                 }
                 const afterSig = getListRenderSignature();
                 if (beforeSig !== afterSig || state._forceRenderList) {
-                    renderTagSidebar();
                     renderView();
                 } else {
                     state.skipSaveScroll = false;
-                    updateTagSidebarActiveState();
                 }
+                updateTagSidebarActiveState();
             };
         });
     }
@@ -21878,15 +23319,41 @@ return () => {
         const cleanup = createCleanupStack();
         el._cmItemCleanup = () => cleanup.run();
 
+        el.draggable = state.isDragMode;
+        el.ondragstart = (e) => {
+            e.dataTransfer.setData('text/plain', char.fileName);
+            e.dataTransfer.effectAllowed = 'copy';
+            setTimeout(() => {
+                if (el.classList.contains('cm-card')) el.classList.add('dragging');
+                else el.style.opacity = '0.5';
+            }, 0);
+
+            if (!window._cmCachedDragImg) {
+                const canvas = document.createElement('canvas');
+                canvas.width = 32; canvas.height = 32;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#3b82f6';
+                ctx.beginPath();
+                ctx.arc(16, 16, 10, 0, Math.PI * 2);
+                ctx.fill();
+                window._cmCachedDragImg = new Image();
+                window._cmCachedDragImg.src = canvas.toDataURL();
+            }
+            e.dataTransfer.setDragImage(window._cmCachedDragImg, 16, 16);
+        };
+        el.ondragend = () => {
+            el.classList.remove('dragging');
+            el.style.opacity = '1';
+            doc.querySelectorAll('.cm-tag-item.drag-over').forEach(tag => tag.classList.remove('drag-over'));
+        };
+
         const toggleSelection = () => {
-            const modal = doc.getElementById(MODAL_ID) || doc;
-            const safeName = char.fileName.replace(/"/g, '\\"');
             if (state.selectedCards.has(char.fileName)) {
                 state.selectedCards.delete(char.fileName);
-                modal.querySelectorAll(`.cm-card[data-file="${safeName}"], .cm-list-item[data-file="${safeName}"]`).forEach(n => n.classList.remove('cm-sel'));
+                el.classList.remove('cm-sel');
             } else {
                 state.selectedCards.add(char.fileName);
-                modal.querySelectorAll(`.cm-card[data-file="${safeName}"], .cm-list-item[data-file="${safeName}"]`).forEach(n => n.classList.add('cm-sel'));
+                el.classList.add('cm-sel');
             }
             updateBatchBar();
         };
@@ -21894,16 +23361,21 @@ return () => {
         cleanup.add(bindLongPress(el, () => toggleSelection(), (e) => {
             if (e.target.closest('button') || e.target.closest('input')) return;
             e.stopPropagation();
-            const inDrawer = !!el.closest('.cm-tm-drawer');
-            if (!inDrawer && (e.ctrlKey || e.metaKey || state.isBatchSelectMode || state.selectedCards.size > 0)) {
+
+            if (e.ctrlKey || e.metaKey) {
                 toggleSelection();
+            } else if (state.selectedCards.size > 0 && !state.isDragMode) {
+                toggleSelection();
+            } else if (state.currentView === 'bookmarks' && state.bookmarksEnabled && state.bookmarks && state.bookmarks[char.fileName]) {
+                jumpToBookmark(char.fileName);
             } else {
+                const detailOv = doc.querySelector('.cm-detail-overlay');
                 state.isRandomSession = false;
                 showDetail(char);
             }
         }, {
             shouldStart: (e) => {
-                if (el.closest('.cm-tm-drawer')) return false;
+                if (state.isDragMode) return false;
                 if (e.target.closest('button') || e.target.closest('input')) return false;
                 return true;
             }
@@ -21914,15 +23386,6 @@ return () => {
             e.stopPropagation();
             return false;
         };
-
-        const moreBtn = el.querySelector('.cm-more');
-        if (moreBtn) {
-            moreBtn.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                showCardActionMenu(char, moreBtn);
-            };
-        }
 
         const playBtn = el.querySelector('.cm-play') || el.querySelector('.cm-list-btn.play');
         if (playBtn) {
@@ -21968,92 +23431,8 @@ return () => {
         play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
         backup: '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>',
         del: '<svg viewBox="0 0 24 24"><path d="M16 9v10H8V9h8m-1.5-6h-5l-1 1H5v2h14V4h-3.5l-1-1zM18 7H6v12c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7z"/></svg>',
-        more: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>',
         bookmarkRemove: '<svg viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1zm1 2v12.6l5-2.9 5 2.9V5H7zm2 5h6v2H9v-2z"/></svg>'
     };
-
-    function showCardActionMenu(char, anchorBtn) {
-        doc.querySelectorAll('.cm-card-action-menu').forEach(el => el.remove());
-        if (!char || !anchorBtn) return;
-
-        const isBookmarked = !!(state.bookmarksEnabled && state.bookmarks && state.bookmarks[char.fileName]);
-        const menu = doc.createElement('div');
-        menu.className = 'cm-card-action-menu cm-theme-' + state.themeMode;
-        menu.innerHTML = `
-            <button type="button" class="cm-cam-item" data-act="play">${cmIcon('play')}<span>启动角色</span></button>
-            <button type="button" class="cm-cam-item" data-act="history">${cmIcon('history')}<span>聊天记录</span></button>
-            ${state.bookmarksEnabled ? `<button type="button" class="cm-cam-item" data-act="bookmark">${cmIcon('bookmark')}<span>${isBookmarked ? '移除书签' : '加入书签'}</span></button>` : ''}
-            <button type="button" class="cm-cam-item" data-act="backup">${cmIcon('download')}<span>导出角色卡</span></button>
-            <div class="cm-cam-divider"></div>
-            <button type="button" class="cm-cam-item cm-cam-danger" data-act="del">${cmIcon('del')}<span>删除角色</span></button>
-        `;
-        doc.body.appendChild(menu);
-
-        const rect = anchorBtn.getBoundingClientRect();
-        const mw = menu.offsetWidth || 142;
-        const mh = menu.offsetHeight || 190;
-        const vw = parentWin.innerWidth || window.innerWidth;
-        const vh = parentWin.innerHeight || window.innerHeight;
-        let left = rect.left;
-        let top = rect.bottom + 6;
-        if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
-        if (left < 8) left = 8;
-        if (top + mh > vh - 8) top = Math.max(8, rect.top - mh - 6);
-        menu.style.left = left + 'px';
-        menu.style.top = top + 'px';
-
-        const close = () => {
-            menu.remove();
-            doc.removeEventListener('mousedown', onOutside, true);
-            doc.removeEventListener('touchstart', onOutside, true);
-            doc.removeEventListener('keydown', onKey, true);
-        };
-        const onOutside = (ev) => {
-            if (!menu.contains(ev.target) && ev.target !== anchorBtn && !anchorBtn.contains(ev.target)) {
-                close();
-            }
-        };
-        const onKey = (ev) => { if (ev.key === 'Escape') close(); };
-        setTimeout(() => {
-            doc.addEventListener('mousedown', onOutside, true);
-            doc.addEventListener('touchstart', onOutside, true);
-            doc.addEventListener('keydown', onKey, true);
-        }, 10);
-
-        menu.querySelectorAll('.cm-cam-item').forEach(btn => {
-            btn.onclick = async (ev) => {
-                ev.preventDefault();
-                ev.stopPropagation();
-                const act = btn.dataset.act;
-                close();
-                if (act === 'play') {
-                    playCharacter(char.fileName);
-                } else if (act === 'history') {
-                    showChatHistoryModal(char);
-                } else if (act === 'bookmark') {
-                    const parentGroup = anchorBtn.closest ? anchorBtn.closest('.cm-tm-group') : null;
-                    const srcTagId = parentGroup ? parentGroup.dataset.id : null;
-                    if (isBookmarked) {
-                        removeBookmarkForChar(char.fileName);
-                        notify('已移除书签', 'info');
-                    } else if (setBookmarkForChar(char.fileName, srcTagId)) {
-                        notify('已加入书签（可在「标签 → 书签」查看）', 'success');
-                    }
-                    if (state.currentView === 'tagManager') {
-                        const badge = doc.querySelector('#cmTmSubTabs [data-tmtab="bookmarks"] .cm-tm-badge');
-                        if (badge) badge.textContent = getBookmarkList().length;
-                        if (state.tagManagerTab === 'bookmarks') renderView();
-                    }
-                } else if (act === 'backup') {
-                    if (!await showConfirm('确定下载 "' + char.name + '"？')) return;
-                    await downloadChar(char.fileName);
-                    notify('已下载', 'success');
-                } else if (act === 'del') {
-                    try { await deleteChar(char.fileName); } catch (err) {}
-                }
-            };
-        });
-    }
 
     function renderTags(fileName, wrapInDiv, emptyHtml = '') {
         if (state.subTagEnabled && state.subTagDisplayMode !== 'both') {
@@ -22249,8 +23628,9 @@ return () => {
                     '<span class="cm-card-author"></span><span class="cm-card-version"></span>' +
                 '</div>' +
                 '<div class="cm-card-actions">' +
-                    `<button type="button" class="cm-icon-btn cm-more" title="更多操作（导出 / 书签 / 删除）">${SVG_ICONS.more}</button>` +
-                    `<button type="button" class="cm-icon-btn cm-play" title="短按启动 · 长按聊天记录">${SVG_ICONS.play}</button>` +
+                    `<button class="cm-icon-btn cm-del" title="删除">${SVG_ICONS.del}</button>` +
+                    `<button class="cm-icon-btn cm-backup" title="导出">${SVG_ICONS.backup}</button>` +
+                    `<button class="cm-icon-btn cm-play" title="启动">${SVG_ICONS.play}</button>` +
                 '</div>' +
             '</div>';
         return updateCard(card, char, isDup);
@@ -22584,7 +23964,7 @@ return () => {
                 }
             });
 
-            let currentDomIndex = 1;
+            let currentDomIndex = 1; 
             for (let i = startIdx; i < endIdx; i++) {
                 const char = chars[i];
                 let node = currentNodes.get(char.fileName);
@@ -22845,45 +24225,71 @@ return () => {
         body.insertAdjacentHTML('beforeend', '<div style="height:60px"></div>');
     }
 
-    function renderBookmarksInto(container, onChanged) {
-        if (!container) return;
-        if (!state.bookmarksEnabled) {
-            container.innerHTML = renderEmptyState('bookmark', '书签功能已关闭', '可在「设置 → 功能」中重新开启');
-            return;
+    function renderBookmarks() {
+        const body = doc.getElementById('cmBody');
+        if (!body) return;
+        if (!state.bookmarksEnabled) { body.innerHTML = renderEmptyState('bookmark', '书签功能已关闭'); return; }
+        if (listLazyObserver) { listLazyObserver.disconnect(); listLazyObserver = null; }
+        if (body._scrollHandler) {
+            body.removeEventListener('scroll', body._scrollHandler);
+            delete body._scrollHandler;
         }
+        if (body._resizeObserver) {
+            body._resizeObserver.disconnect();
+            delete body._resizeObserver;
+        }
+        if (body._scrollEndTimer) {
+            clearTimeout(body._scrollEndTimer);
+            delete body._scrollEndTimer;
+        }
+        body.classList.remove('is-scrolling');
+        body.innerHTML = '';
+
         const bookmarks = getBookmarkList();
         if (!bookmarks.length) {
-            container.innerHTML = renderEmptyState('bookmark', '还没有书签', '点击任意角色卡右下角「⋯」即可将其加入书签，随时定位回原分类');
+            body.innerHTML = renderEmptyState('bookmark', '没有书签', '开启拖拽模式后，把角色卡拖到书签分类即可记录当前位置');
             return;
         }
-        const charMap = new Map(state.characters.map(c => [c.fileName, c]));
-        const tagMap = new Map(state.tags.map(t => [t.id, t]));
+
         const getBookmarkCategoryName = (bm) => {
             if (!bm) return '全部';
             if (bm.view === 'favorites') return '收藏夹';
             if (bm.view === 'duplicates') return '重复项';
-            if (bm.view === 'tagDrawer' || bm.view === 'tags') {
+            if (bm.view === 'bookmarks') return '书签';
+            if (bm.view === 'tags') {
                 if (Array.isArray(bm.activeTags) && bm.activeTags.length) {
-                    const names = bm.activeTags.map(id => (tagMap.get(id) ? tagMap.get(id).name : id)).filter(Boolean);
+                    const names = bm.activeTags.map(id => {
+                        const tag = tagMap.get(id);
+                        return tag ? tag.name : id;
+                    }).filter(Boolean);
                     return names.length ? names.join(' + ') : '标签筛选';
                 }
-                if (bm.tag) return tagMap.get(bm.tag) ? tagMap.get(bm.tag).name : '标签';
+                if (bm.tag) {
+                    const tag = tagMap.get(bm.tag);
+                    return tag ? tag.name : '标签';
+                }
                 return '未分类';
             }
             return '全部';
         };
+
         const formatBookmarkTime = (ts) => {
             if (!ts) return '未知时间';
-            const d = new Date(ts);
-            if (!Number.isFinite(d.getTime())) return '未知时间';
-            const pad = (n) => String(n).padStart(2, '0');
-            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            try {
+                const d = new Date(ts);
+                if (!Number.isFinite(d.getTime())) return '未知时间';
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            } catch(e) {
+                return '未知时间';
+            }
         };
 
-        container.innerHTML = '';
-        const listEl = doc.createElement('div');
-        listEl.className = 'cm-bookmark-list';
+        const container = doc.createElement('div');
+        container.className = 'cm-bookmark-list';
         const frag = doc.createDocumentFragment();
+        const charMap = new Map(state.characters.map(c => [c.fileName, c]));
+        const tagMap = new Map(state.tags.map(t => [t.id, t]));
         bookmarks.forEach(item => {
             const char = charMap.get(item.fileName);
             if (!char) return;
@@ -22892,143 +24298,49 @@ return () => {
             card.className = 'cm-bookmark-card';
             card.dataset.file = char.fileName;
             card.innerHTML = `
-                <button type="button" class="cm-bookmark-remove-btn" title="移除书签">${SVG_ICONS.bookmarkRemove}</button>
+                <button class="cm-bookmark-remove-btn" title="移除书签">${SVG_ICONS.bookmarkRemove}</button>
                 <div class="cm-bookmark-name"></div>
                 <div class="cm-bookmark-meta">
                     <span class="cm-bookmark-meta-item"><span class="cm-bookmark-meta-label">所在分类</span><span class="cm-bookmark-category"></span></span>
-                    <span class="cm-bookmark-meta-item"><span class="cm-bookmark-meta-label">记录时间</span><span class="cm-bookmark-time"></span></span>
+                    <span class="cm-bookmark-meta-item"><span class="cm-bookmark-meta-label">创建时间</span><span class="cm-bookmark-time"></span></span>
                 </div>
             `;
-            card.querySelector('.cm-bookmark-name').textContent = char.name;
-            card.querySelector('.cm-bookmark-name').title = char.name;
-            card.querySelector('.cm-bookmark-category').textContent = getBookmarkCategoryName(bm);
-            card.querySelector('.cm-bookmark-time').textContent = formatBookmarkTime(bm.createdAt);
-            card.querySelector('.cm-bookmark-remove-btn').onclick = (e) => {
+            const nameEl = card.querySelector('.cm-bookmark-name');
+            if (nameEl) {
+                nameEl.textContent = char.name;
+                nameEl.title = char.name;
+            }
+            const categoryEl = card.querySelector('.cm-bookmark-category');
+            if (categoryEl) categoryEl.textContent = getBookmarkCategoryName(bm);
+            const timeEl = card.querySelector('.cm-bookmark-time');
+            if (timeEl) timeEl.textContent = formatBookmarkTime(bm.createdAt);
+            const removeBtn = card.querySelector('.cm-bookmark-remove-btn');
+            if (removeBtn) removeBtn.onclick = (e) => {
                 e.preventDefault(); e.stopPropagation();
                 if (removeBookmarkForChar(char.fileName)) {
                     notify('已移除书签', 'success');
-                    if (typeof onChanged === 'function') onChanged();
+                    renderTagSidebar();
+                    renderBookmarks();
                 }
             };
             card.onclick = () => jumpToBookmark(char.fileName);
             frag.appendChild(card);
         });
-        listEl.appendChild(frag);
-        container.appendChild(listEl);
-    }
+        container.appendChild(frag);
+        body.appendChild(container);
 
-    function renderTagPageSubTabsHtml() {
-        if (!state.bookmarksEnabled) return '';
-        const bmCount = getBookmarkList().length;
-        const tagCount = state.tags.length;
-        return `<div class="cm-tm-subtabs" id="cmTmSubTabs">
-            <button type="button" class="cm-tm-subtab ${state.tagManagerTab !== 'bookmarks' ? 'active' : ''}" data-tmtab="tags">${cmIcon('tag')}<span>标签管理</span><span class="cm-tm-badge">${tagCount}</span></button>
-            <button type="button" class="cm-tm-subtab ${state.tagManagerTab === 'bookmarks' ? 'active' : ''}" data-tmtab="bookmarks">${cmIcon('bookmark')}<span>书签</span><span class="cm-tm-badge">${bmCount}</span></button>
-        </div>`;
-    }
-
-    function bindTagPageSubTabs(body, rerenderFn) {
-        body.querySelectorAll('#cmTmSubTabs [data-tmtab]').forEach(btn => {
-            btn.onclick = () => {
-                const next = btn.dataset.tmtab;
-                if (next !== state.tagManagerTab) {
-                    state.tagManagerTab = next;
-                    rerenderFn();
-                }
-            };
-        });
-    }
-
-    function renderTagManagerSearchHtml() {
-        return `<div class="cm-tm-search-wrap">
-            <span class="cm-tag-search-ico">${cmIcon('search')}</span>
-            <input type="text" class="cm-tag-search-input" id="cmTagManagerSearch" placeholder="搜索标签名称..." value="${escapeHtml(state.tagManagerSearchQuery || '')}">
-            <button type="button" class="cm-tag-search-clear" id="cmTagManagerSearchClear" style="display:${state.tagManagerSearchQuery ? 'inline-flex' : 'none'}" title="清空">×</button>
-        </div>`;
-    }
-
-    function bindTagManagerSearch(body) {
-        const inp = body.querySelector('#cmTagManagerSearch');
-        const clr = body.querySelector('#cmTagManagerSearchClear');
-        if (!inp) return;
-        const apply = () => {
-            const q = (state.tagManagerSearchQuery || '').trim().toLowerCase();
-            body.querySelectorAll('.cm-tm-group').forEach(el => {
-                const nameEl = el.querySelector('.cm-tag-manager-name');
-                const txt = (nameEl ? nameEl.textContent : '').toLowerCase();
-                el.style.display = (!q || txt.includes(q)) ? '' : 'none';
-            });
-            if (clr) clr.style.display = q ? 'inline-flex' : 'none';
+        const targetScroll = state.scrollHistory[state.currentView] || 0;
+        if (targetScroll > 0) body.scrollTop = targetScroll;
+        body._scrollHandler = () => {
+            body.classList.add('is-scrolling');
+            if (body._scrollEndTimer) clearTimeout(body._scrollEndTimer);
+            body._scrollEndTimer = setTimeout(() => {
+                body.classList.remove('is-scrolling');
+                delete body._scrollEndTimer;
+            }, 120);
+            if (state.currentView) state.scrollHistory[state.currentView] = body.scrollTop;
         };
-        inp.oninput = function() {
-            state.tagManagerSearchQuery = this.value;
-            apply();
-        };
-        if (clr) {
-            clr.onclick = () => {
-                state.tagManagerSearchQuery = '';
-                inp.value = '';
-                apply();
-                inp.focus();
-            };
-        }
-        if (state.tagManagerSearchQuery) apply();
-    }
-
-    function populateTagDrawer(drawerEl, tagId) {
-        if (!drawerEl || !tagId) return;
-        const chars = [...getCharsByTag(tagId)].sort(compareChars);
-        drawerEl.innerHTML = '';
-        if (!chars.length) {
-            drawerEl.innerHTML = '<div class="cm-tm-drawer-empty">该标签下暂无关联角色卡</div>';
-            return;
-        }
-        const dupSet = new Set();
-        state.duplicateGroups.forEach(g => g.characters.forEach(c => dupSet.add(c.fileName)));
-        const grid = doc.createElement('div');
-        grid.className = 'cm-grid cm-tm-drawer-grid';
-        const drawerCols = state.isPC ? Math.min(state.cardsPerRow || 5, 6) : Math.min(state.cardsPerRow || 4, 4);
-        grid.style.setProperty('--cm-cols', Math.max(2, drawerCols));
-        const frag = doc.createDocumentFragment();
-        chars.forEach(char => {
-            const card = createCard(char, dupSet.has(char.fileName));
-            const img = card.querySelector('.cm-avatar');
-            if (img) hydrateLazyImage(img);
-            frag.appendChild(card);
-        });
-        grid.appendChild(frag);
-        drawerEl.appendChild(grid);
-    }
-
-    function refreshOpenTagDrawers() {
-        const tmBody = doc.getElementById('cmTagManagerBody');
-        if (!tmBody || state.currentView !== 'tagManager' || state.tagManagerTab !== 'tags') return;
-        tmBody.querySelectorAll('.cm-tm-group[data-id]').forEach(grp => {
-            const tid = grp.dataset.id;
-            const cntEl = grp.querySelector('.cm-tag-manager-count');
-            if (cntEl) cntEl.textContent = getTagCharCount(tid) + ' 个关联角色';
-            if (grp.classList.contains('is-open')) {
-                populateTagDrawer(grp.querySelector('.cm-tm-drawer'), tid);
-            }
-        });
-    }
-
-    function toggleTagDrawer(groupEl, tagId) {
-        if (!groupEl || !tagId) return;
-        const drawerEl = groupEl.querySelector('.cm-tm-drawer');
-        if (!drawerEl) return;
-        const willOpen = !state.expandedTagIds.has(tagId);
-        if (willOpen) {
-            state.expandedTagIds.add(tagId);
-            groupEl.classList.add('is-open');
-            drawerEl.style.display = 'block';
-            populateTagDrawer(drawerEl, tagId);
-        } else {
-            state.expandedTagIds.delete(tagId);
-            groupEl.classList.remove('is-open');
-            drawerEl.style.display = 'none';
-            drawerEl.innerHTML = '';
-        }
+        body.addEventListener('scroll', body._scrollHandler, { passive: true });
     }
 
     function renderByTag() {
@@ -23064,8 +24376,8 @@ return () => {
         const char = state.characters.find(c => c.fileName === fileName);
         if (!char) return;
         const safeName = fileName.replace(/"/g, '\\"');
-        const modal = doc.getElementById(MODAL_ID) || doc;
-        const els = modal.querySelectorAll(`.cm-card[data-file="${safeName}"], .cm-list-item[data-file="${safeName}"]`);
+        const body = doc.getElementById('cmBody');
+        const els = body ? body.querySelectorAll(`.cm-card[data-file="${safeName}"], .cm-list-item[data-file="${safeName}"]`) : doc.querySelectorAll(`.cm-card[data-file="${safeName}"], .cm-list-item[data-file="${safeName}"]`);
         els.forEach(el => {
             if (el.classList.contains('cm-card')) {
                 updateCard(el, char, el.classList.contains('cm-dup'));
@@ -23078,23 +24390,13 @@ return () => {
     function renderTagManager() {
         const body = doc.getElementById('cmTagManagerBody');
         if (!body) return;
-        if (!state.bookmarksEnabled && state.tagManagerTab === 'bookmarks') state.tagManagerTab = 'tags';
-
-        if (state.tagManagerTab === 'bookmarks') {
-            body.innerHTML = `<div class="cm-tag-manager" style="max-width:800px;margin:0 auto;">${renderTagPageSubTabsHtml()}<div id="cmTmBookmarksMount"></div><div style="height:60px"></div></div>`;
-            bindTagPageSubTabs(body, renderTagManager);
-            renderBookmarksInto(body.querySelector('#cmTmBookmarksMount'), renderTagManager);
-            return;
-        }
-
+  
         let html = '<div class="cm-tag-manager" style="max-width:800px;margin:0 auto;">';
-        html += renderTagPageSubTabsHtml();
-        html += '<div class="cm-section" style="padding:14px 16px 18px;">';
-        html += '<div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 10px;padding-bottom:10px;border-bottom:1px solid var(--cm-border);">';
-        html += '<h3 style="margin:0;color:var(--cm-text);display:flex;align-items:center;gap:6px;font-size:15px;">' + cmIcon('tag') + ' 标签管理</h3>';
+        html += '<div class="cm-section" style="padding:0 20px 20px 20px;">';
+        html += '<div style="display:flex;justify-content:space-between;align-items:center;margin:20px 0 10px;padding-bottom:10px;border-bottom:2px solid var(--cm-border);">';
+        html += '<h3 style="margin:0;color:var(--cm-text);display:flex;align-items:center;gap:6px;">' + cmIcon('tag') + ' 标签管理</h3>';
         html += '<div style="display:flex;gap:8px"><button class="cm-btn cm-btn-secondary" id="cmSortTagBtn" title="拖拽排序">⇅</button><button class="cm-btn cm-btn-primary" id="cmAddTagBtn" title="新建标签">' + cmIcon('add') + '</button></div>';
         html += '</div>';
-        html += renderTagManagerSearchHtml();
 
         if (state.selectedTags.size > 0) {
             html += `<div class="cm-tag-batch-bar">
@@ -23112,46 +24414,33 @@ return () => {
         }
 
         html += '<div class="cm-tag-manager-list" id="cmTagManagerList">';
-
+  
         if (state.tags.length === 0) {
             html += '<div class="cm-tag-empty">暂无标签，点击右上方按钮创建</div>';
         } else {
              const sortedTags = getSortedTags();
-             const caretSvg = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
              sortedTags.forEach(tag => {
                 const count = getTagCharCount(tag.id);
                 const isSel = state.selectedTags.has(tag.id);
-                const isOpen = !state.isTagSortingMode && state.expandedTagIds.has(tag.id);
-                html += `<div class="cm-tm-group${isOpen ? ' is-open' : ''}" data-id="${tag.id}">
-                    <div class="cm-tag-manager-item${isSel ? ' selected' : ''}" data-id="${tag.id}">
-                        <div class="cm-tag-manager-info">
-                            <span class="cm-tm-caret" aria-hidden="true">${caretSvg}</span>
-                            <span class="cm-tag-color-big" style="background:${tag.color || '#666'}"></span>
-                            <div style="display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;">
-                                <span class="cm-tag-manager-name" style="font-size:14px;">${escapeHtml(tag.name)}</span>
-                                <span class="cm-tag-manager-count">${count} 个关联角色</span>
-                            </div>
-                        </div>
-                        <div class="cm-tag-manager-actions">
-                            <button class="cm-btn cm-btn-secondary cm-tag-edit" style="padding:4px 8px;">${cmIcon('edit')}</button>
-                            <button class="cm-btn cm-btn-danger cm-tag-delete" style="padding:4px 8px;">${cmIcon('del')}</button>
+                html += `<div class="cm-tag-manager-item${isSel ? ' selected' : ''}" data-id="${tag.id}" style="border-radius:8px;margin-bottom:8px;">
+                    <div class="cm-tag-manager-info">
+                        <span class="cm-tag-color-big" style="background:${tag.color || '#666'}"></span>
+                        <div style="display:flex;flex-direction:column;justify-content:center;gap:2px;">
+                            <span class="cm-tag-manager-name" style="font-size:14px;">${escapeHtml(tag.name)}</span>
+                            <span class="cm-tag-manager-count">${count} 个关联角色</span>
                         </div>
                     </div>
-                    <div class="cm-tm-drawer" style="display:${isOpen ? 'block' : 'none'}"></div>
+                    <div class="cm-tag-manager-actions">
+                        <button class="cm-btn cm-btn-secondary cm-tag-edit" style="padding:4px 8px;">${cmIcon('edit')}</button>
+                        <button class="cm-btn cm-btn-danger cm-tag-delete" style="padding:4px 8px;">${cmIcon('del')}</button>
+                    </div>
                 </div>`;
             });
         }
-        html += '</div></div>';
-
-        html += '<div style="height:60px"></div></div>';
+        html += '</div></div>'; 
+  
+        html += '<div style="height:60px"></div></div>'; 
         body.innerHTML = html;
-        bindTagPageSubTabs(body, renderTagManager);
-        bindTagManagerSearch(body);
-        if (!state.isTagSortingMode) {
-            body.querySelectorAll('.cm-tm-group.is-open').forEach(grp => {
-                populateTagDrawer(grp.querySelector('.cm-tm-drawer'), grp.dataset.id);
-            });
-        }
 
         const sortBtn = body.querySelector('#cmSortTagBtn');
         const listContainer = body.querySelector('#cmTagManagerList');
@@ -23162,10 +24451,10 @@ return () => {
         function handleDragStart(e) {
             e.dataTransfer.effectAllowed = 'move';
             e.dataTransfer.setData('text/plain', e.currentTarget.dataset.id);
-
+      
             dragSrcItem = e.currentTarget;
             dragSrcItem.style.opacity = '0.5';
-
+      
             dragIndicator = document.createElement('div');
             dragIndicator.style.cssText = 'position:fixed;height:2px;background:#3b82f6;z-index:10000;pointer-events:none;transition:none;box-shadow:0 0 4px #3b82f6;display:none;';
             document.body.appendChild(dragIndicator);
@@ -23175,12 +24464,12 @@ return () => {
             if (dragSrcItem) dragSrcItem.style.opacity = '1';
             if (dragIndicator) dragIndicator.remove();
             dragIndicator = null;
-
+      
             if (dropTargetInfo) {
                 const { parent, sibling } = dropTargetInfo;
                 if (sibling !== dragSrcItem && sibling !== dragSrcItem.nextSibling) {
                     parent.insertBefore(dragSrcItem, sibling);
-                    state.tagOrder = [...listContainer.querySelectorAll('.cm-tm-group')].map(el => el.dataset.id);
+                    state.tagOrder = [...listContainer.querySelectorAll('.cm-tag-manager-item')].map(el => el.dataset.id);
                     localStorage.setItem('cm_tag_order', JSON.stringify(state.tagOrder));
                     renderTagSidebar();
                 }
@@ -23192,21 +24481,21 @@ return () => {
         function handleItemDragOver(e) {
             e.preventDefault();
             e.stopPropagation();
-
+      
             if (!dragIndicator || !dragSrcItem) return;
-
+      
             const target = e.currentTarget;
             if (target === dragSrcItem) return;
-
+      
             const box = target.getBoundingClientRect();
             const offset = e.clientY - box.top;
             const isTop = offset < box.height / 2;
-
+      
             dragIndicator.style.width = box.width + 'px';
             dragIndicator.style.left = box.left + 'px';
             dragIndicator.style.top = (isTop ? box.top : box.bottom) + 'px';
             dragIndicator.style.display = 'block';
-
+      
             dropTargetInfo = {
                 parent: listContainer,
                 sibling: isTop ? target : target.nextSibling
@@ -23230,8 +24519,8 @@ return () => {
 
         if (state.isTagSortingMode) {
             listContainer.addEventListener('dragover', (e) => e.preventDefault());
-
-            listContainer.querySelectorAll('.cm-tm-group').forEach(item => {
+      
+            listContainer.querySelectorAll('.cm-tag-manager-item').forEach(item => {
                 item.setAttribute('draggable', 'true');
                 item.style.cursor = 'move';
                 item.addEventListener('dragstart', handleDragStart);
@@ -23242,7 +24531,7 @@ return () => {
 
         const addBtn = body.querySelector('#cmAddTagBtn');
         if (addBtn) addBtn.onclick = function() { showTagEditor(null); };
-
+  
         body.querySelectorAll('.cm-tag-manager-item').forEach(item => {
             if (!state.isTagSortingMode) {
                 const toggle = () => {
@@ -23252,9 +24541,7 @@ return () => {
                     renderTagManager();
                 };
                 bindLongPress(item, toggle, (e) => {
-                    if (e.target.closest('button')) return;
-                    if (state.selectedTags.size > 0) toggle();
-                    else toggleTagDrawer(item.closest('.cm-tm-group'), item.dataset.id);
+                    if (state.selectedTags.size > 0 && !e.target.closest('button')) toggle();
                 }, { shouldStart: (e) => !e.target.closest('button') });
             }
 
@@ -23317,9 +24604,9 @@ return () => {
              if (existing) existing.remove();
              const ov = doc.createElement('div');
              ov.className = 'cm-tag-editor-overlay cm-theme-' + state.themeMode;
-
+             
              let selectedColor = COLORS[0].value;
-
+       
              ov.innerHTML = `<div class="cm-tag-editor">
                 <div class="cm-tag-editor-header"><h3>批量修改颜色</h3><button class="cm-tag-editor-close">×</button></div>
                 <div class="cm-tag-editor-body">
@@ -23338,7 +24625,7 @@ return () => {
                 </div>
              </div>`;
              doc.body.appendChild(ov);
-
+       
              const updatePreview = (color) => {
                  selectedColor = color;
                  ov.querySelector('#cmTagPreview').style.background = color;
@@ -23353,7 +24640,7 @@ return () => {
 
              ov.querySelector('.cm-tag-editor-close').onclick = () => ov.remove();
              ov.querySelector('.cm-tag-editor-cancel').onclick = () => ov.remove();
-
+       
              ov.querySelector('.cm-tag-editor-save').onclick = () => {
                  state.selectedTags.forEach(id => {
                      const t = state.tags.find(x => x.id === id);
@@ -23368,10 +24655,11 @@ return () => {
         };
     }
 
+
     function renderSettings() {
         const body = doc.getElementById('cmSettingsBody');
         if (!body) return;
-
+  
         const renderRow = (label, desc, controlHtml) => {
             return `
                 <div class="cm-setting-row" style="padding:16px 0;border-bottom:1px solid var(--cm-border);">
@@ -23402,7 +24690,7 @@ return () => {
             `</select>`;
 
         let html = '<div class="cm-settings-wrapper" style="max-width:800px;margin:0 auto;padding:12px;">';
-
+        
         const tabs = [
             { id: 'ui', icon: cmIcon('color'), title: '外观' },
             { id: 'func', icon: cmIcon('settings'), title: '功能' },
@@ -23515,6 +24803,18 @@ return () => {
         html += '</div></div>';
 
         html += `<div class="cm-setting-section" id="cm-setting-func" style="display:${displayStyle('func')}"><div class="cm-setting-content" style="padding-top:0;">`;
+        html += renderRow('标签筛选', '开启多选标签筛选', `
+            <div style="display:flex;align-items:center;gap:10px;">
+                <label class="switch" title="开启后可在侧边栏多选标签">
+                    <input type="checkbox" id="cmMultiTagCb" ${state.enableMultiTag ? 'checked' : ''}>
+                    <span class="slider round"></span>
+                </label>
+                <div class="cm-toggle-group" id="cmTagLogicGroup" style="opacity:${state.enableMultiTag ? '1' : '0.5'};pointer-events:${state.enableMultiTag ? 'auto' : 'none'}">
+                    <button class="cm-toggle-btn ${state.tagSearchLogic === 'or' ? 'active' : ''}" data-type="logic" data-val="or" title="包含任一选中标签">或</button>
+                    <button class="cm-toggle-btn ${state.tagSearchLogic === 'and' ? 'active' : ''}" data-type="logic" data-val="and" title="包含所有选中标签">且</button>
+                </div>
+            </div>
+        `);
         html += renderRow('标签显示顺序', '设置卡面上和详情里的标签顺序', createSelect('cmTagOrderSelect', [
             {val:'default', label:'默认(添加顺序)'},
             {val:'bar', label:'侧边栏标签顺序'},
@@ -23523,8 +24823,8 @@ return () => {
         html += renderRow('自动刷新', '每次打开网页时自动进行一次全量刷新', createSwitch('cmAutoRefreshCb', state.autoRefresh));
         html += renderRow('自动打开', '加载完成后自动打开管理器', createSwitch('cmAutoOpenCb', state.autoOpen));
         html += renderRow('记住滑动位置', '关闭并重新打开管理器时，恢复上次的列表滚动位置', createSwitch('cmRememberScrollCb', state.rememberScroll));
-        html += renderRow('保存后回到详情页', '关闭后：编辑描述、改作者或搜索替换完成后不再自动跳回详情页；详情页已打开时仍会原地刷新', createSwitch('cmReturnToDetailCb', state.returnToDetail));
-        html += renderRow('书签锁位', '开启后可在角色卡「⋯」菜单将角色加入书签，并在「标签 → 书签」中一键跳回原位置', createSwitch('cmBookmarksEnabledCb', state.bookmarksEnabled));
+        html += renderRow('保存后回到详情页', '关闭后：编辑描述、改作者、搜索替换、AI 翻译/修改完成后不再自动跳回卡片详情页；详情页已开着时仍会原地刷新并保留滚动位置', createSwitch('cmReturnToDetailCb', state.returnToDetail));
+        html += renderRow('书签锁位', '开启后可把角色拖到书签分类，点击书签角色会跳回记录时所在分类和位置', createSwitch('cmBookmarksEnabledCb', state.bookmarksEnabled));
         html += renderRow('低消耗模式', '大幅降低滚动时的性能消耗（关闭特效与高清渲染）', createSwitch('cmLowPerfCb', state.lowPerfMode));
         html += renderRow('集卡大师', '尝试缓解多卡卡顿，实验性', createSwitch('cmCompressCacheCb', state.compressCacheMode));
         html += renderRow('查重方式', '切换查重方式会立即重新扫描查重', createToggle([
@@ -23552,7 +24852,7 @@ return () => {
         ], state.subTagDisplayMode, 'subtag_display'));
         html += '</div></div></div>';
         html += '</div></div>';
-
+        
         html += `<div class="cm-setting-section" id="cm-setting-keys" style="display:${displayStyle('keys')}"><div class="cm-setting-content" style="padding-top:0;">`;
         html += renderRow('触屏手势', '双指捏合/张开快速打开/关闭管理器', createSelect('cmGestureSelect', [
             {val:'none', label:'关闭'},
@@ -23584,6 +24884,7 @@ return () => {
                 const targetId = this.dataset.tab;
                 state.settingsTab = targetId;
                 localStorage.setItem('cm_settings_tab', targetId);
+                
 
                 body.querySelectorAll('.cm-settings-tab-btn').forEach(b => {
                     if (b.dataset.tab === targetId) {
@@ -23592,6 +24893,7 @@ return () => {
                         b.classList.remove('active');
                     }
                 });
+                
 
                 body.querySelectorAll('.cm-setting-section').forEach(sec => {
                     sec.style.display = 'none';
@@ -23624,6 +24926,34 @@ return () => {
                     renderSettings();
                     notify('分类栏布局已切换', 'success');
                 }
+            };
+        });
+
+        const multiTagCb = body.querySelector('#cmMultiTagCb');
+        if (multiTagCb) {
+            multiTagCb.onchange = function() {
+                state.enableMultiTag = this.checked;
+                localStorage.setItem('cm_multi_tag_mode', state.enableMultiTag ? 'true' : 'false');
+                const grp = body.querySelector('#cmTagLogicGroup');
+                if (grp) {
+                    grp.style.opacity = state.enableMultiTag ? '1' : '0.5';
+                    grp.style.pointerEvents = state.enableMultiTag ? 'auto' : 'none';
+                }
+                if (!state.enableMultiTag) {
+                    state.activeTags.clear();
+                    if (state.currentTag) state.activeTags.add(state.currentTag);
+                }
+                notify('多选模式已' + (state.enableMultiTag ? '开启' : '关闭'), 'info');
+            };
+        }
+
+        body.querySelectorAll('.cm-toggle-btn[data-type="logic"]').forEach(btn => {
+            btn.onclick = function() {
+                const val = this.dataset.val;
+                state.tagSearchLogic = val;
+                localStorage.setItem('cm_tag_search_logic', val);
+                renderSettings();
+                notify('筛选逻辑已切换为: ' + (val === 'or' ? '或' : '且'), 'success');
             };
         });
 
@@ -24093,6 +25423,15 @@ return () => {
             };
         }
 
+        const delWorldSelect = body.querySelector('#cmDelWorldSelect');
+        if (delWorldSelect) {
+            delWorldSelect.onchange = function() {
+                state.deleteWorldInfoMode = this.value;
+                localStorage.setItem('cm_del_world_mode', state.deleteWorldInfoMode);
+                notify('设置已保存', 'success');
+            };
+        }
+
         const gestureSelect = body.querySelector('#cmGestureSelect');
         if (gestureSelect) {
             gestureSelect.onchange = function() {
@@ -24253,7 +25592,7 @@ return () => {
                         Object.entries(data.settings).forEach(([k, v]) => {
                             localStorage.setItem(k, v);
                         });
-
+                        
                         state.themeMode = normalizeThemeMode(localStorage.getItem('cm_theme_mode'));
                         state.isDarkMode = state.themeMode.endsWith('-dark');
                         state.layoutMode = localStorage.getItem('cm_layout_mode') || 'grid';
@@ -24429,6 +25768,8 @@ return () => {
         }
 
     }
+
+
 
     function escapeRegExp(string) {
         return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -25225,6 +26566,7 @@ return () => {
         updateView();
     }
 
+
     function buildHighlightHtml(val, matches, currentIdx) {
         const list = Array.isArray(matches) ? matches : [];
         if (list.length === 0) return escapeHtml(val);
@@ -25232,7 +26574,7 @@ return () => {
         let cursor = 0;
         for (let i = 0; i < list.length; i++) {
             const m = list[i];
-            if (!m || m.start < cursor || m.end > val.length) continue;
+            if (!m || m.start < cursor || m.end > val.length) continue; 
             html += escapeHtml(val.slice(cursor, m.start));
             const cls = i === currentIdx ? ' class="cm-fe-hit-current"' : '';
             html += '<mark' + cls + '>' + escapeHtml(val.slice(m.start, m.end)) + '</mark>';
@@ -25372,6 +26714,9 @@ return () => {
             matchInfo.style.color = matchResults.length > 0 ? 'var(--cm-active)' : '#ef4444';
         };
 
+
+
+
         const MIRROR_SKIP_PROPS = {
             position: 1, top: 1, left: 1, right: 1, bottom: 1, inset: 1, 'z-index': 1, display: 1,
             overflow: 1, 'overflow-x': 1, 'overflow-y': 1, 'pointer-events': 1, visibility: 1, opacity: 1,
@@ -25398,7 +26743,9 @@ return () => {
                 MIRROR_ANIM_PROPS.test(prop);
         };
 
+
         let mirrorStyled = false;
+
 
         const syncMirrorStyle = function() {
             if (!highlightEl) return;
@@ -25426,6 +26773,7 @@ return () => {
             highlightEl.style.setProperty('word-break', wordBreak, 'important');
         };
 
+
         const renderHighlights = function() {
             if (!highlightEl) return;
             const val = textarea.value;
@@ -25441,6 +26789,7 @@ return () => {
             }
         };
 
+
         const collapseSelection = function(pos) {
             try {
                 if (typeof pos === 'number' && pos >= 0) {
@@ -25454,12 +26803,15 @@ return () => {
             currentMatchIdx = idx;
             const m = matchResults[idx];
 
+
             renderHighlights();
 
             if (focusEditor !== false) {
                 textarea.focus();
                 collapseSelection(m.end);
             }
+
+
 
             let targetTop = null;
             const markEl = highlightEl ? highlightEl.querySelector('mark.cm-fe-hit-current') : null;
@@ -25479,6 +26831,7 @@ return () => {
                 const lineNum = textarea.value.substring(0, m.start).split('\n').length - 1;
                 targetTop = lineNum * lineHeight;
             }
+
 
             const bodyEl = markEl && typeof textarea.closest === 'function' ? textarea.closest('.cm-fe-body') : null;
             if (bodyEl && bodyEl.clientHeight && bodyEl.scrollHeight > bodyEl.clientHeight) {
@@ -25552,9 +26905,11 @@ return () => {
             if (matchResults.length > 0) selectMatch(0, false);
         };
 
+
         cleanup.event(textarea, 'input', function() {
             findMatches();
         });
+
 
         if (doc.fonts && doc.fonts.ready && typeof doc.fonts.ready.then === 'function') {
             doc.fonts.ready.then(function() {
@@ -25563,6 +26918,7 @@ return () => {
                 renderHighlights();
             }).catch(function() {});
         }
+
 
         renderHighlights();
 
@@ -25672,6 +27028,9 @@ return () => {
             }
         };
 
+
+
+
         setTimeout(function() {
             if (state.isPC) {
                 textarea.focus({ preventScroll: true });
@@ -25680,6 +27039,7 @@ return () => {
             if (searchInput.value) reSearch();
         }, 150);
     }
+
 
     function startChatFromGreeting(char, swipeIndex) {
         if (!char) return;
@@ -25719,11 +27079,14 @@ return () => {
             }
         };
 
+
         const applyGreeting = async () => {
             await setMessages([{ message_id: 0, swipes, swipe_id: idx }]);
         };
 
+
         let stopped = false;
+
 
         const registeredHandlers = [];
         const registerEvent = (eventName, fn) => {
@@ -25743,6 +27106,7 @@ return () => {
             });
             registeredHandlers.length = 0;
         };
+
 
         const readCurrentSwipeId = () => {
             if (!getMessages) return null;
@@ -25781,6 +27145,7 @@ return () => {
                 if (targetChatState() !== 'no' && writes < MAX_WRITES) {
                     const current = readCurrentSwipeId();
                     const elapsed = Date.now() - startedAt;
+
 
                     let needWrite;
                     if (forceWrite) {
@@ -25822,18 +27187,19 @@ return () => {
         };
 
         const startRun = () => {
-            if (stopped || confirmed) return;
-            if (running) return;
+            if (stopped || confirmed) return;   
+            if (running) return;   
             running = true;
             run()
                 .catch(err => console.warn('[CharManager] 设置开场白失败', err))
                 .finally(() => { running = false; });
         };
 
+
         const onChatSwitched = () => {
             if (stopped) return;
-            confirmed = false;
-            forceWrite = true;
+            confirmed = false;   
+            forceWrite = true;   
             startRun();
         };
 
@@ -25844,6 +27210,7 @@ return () => {
                 registerEvent(tavernEvents.CHAT_CREATED, onChatSwitched);
             }
         }
+
 
         setTimeout(() => {
             stopped = true;
@@ -26059,11 +27426,13 @@ return () => {
         });
     }
 
+
     function decideDetailAfterSave(detailOpen, sameChar, returnToDetail) {
         if (detailOpen && sameChar) return 'refresh';
         if (returnToDetail) return 'open';
         return 'stay';
     }
+
 
     function refreshDetailIfOpen(char) {
         if (!char) return false;
@@ -26078,6 +27447,7 @@ return () => {
         if (newBody && keepScroll > 0) newBody.scrollTop = keepScroll;
         return true;
     }
+
 
     function afterCharSaved(char, options) {
         if (!char) return;
@@ -26128,7 +27498,7 @@ return () => {
         const metaState = getResolvedCharMeta(char);
         promptMetaConflict(char, metaState);
         const resolvedMeta = metaState.meta || {};
-
+        
         let ov = doc.querySelector('.cm-detail-overlay');
         const isNew = !ov;
 
@@ -26140,7 +27510,7 @@ return () => {
             ov.style.setProperty('--cm-detail-body-font-scale', state.detailBodyFontScale);
             ov.style.setProperty('--cm-detail-font-scale', state.detailBodyFontScale);
             ov.style.setProperty('--cm-detail-meta-mobile-cols', state.detailMetaMobileCols);
-
+            
             ov.innerHTML = `
                 <div class="cm-detail">
                     <button class="cm-detail-close"><span style="font-size:inherit;line-height:1">×</span></button>
@@ -26195,7 +27565,7 @@ return () => {
                     touchStartTarget = null;
                 }
             }, {passive: true});
-
+            
             ov.addEventListener('touchend', (e) => {
                 if (touchWasMulti) {
                     if (!e.touches || e.touches.length === 0) touchWasMulti = false;
@@ -26210,7 +27580,7 @@ return () => {
                 const dx = touchEndX - touchStartX;
                 const dy = touchEndY - touchStartY;
                 touchStartTarget = null;
-
+                
                 if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy) * 1.25) return;
                 if (state.isRandomSession) {
 
@@ -26286,16 +27656,11 @@ return () => {
                 await triggerSlash('/char-update char="' + escapedFile + '" avatar=prompt');
 
                 const ts = Date.now();
-                if (char.avatarUrl) loadedImageSrcs.delete(char.avatarUrl);
                 char.avatarUrl = '/characters/' + encodeURIComponent(char.fileName) + '?t=' + ts;
                 avatar.src = char.avatarUrl;
-                updateCardInView(char.fileName);
-                const safeFn = CSS.escape(char.fileName);
-                doc.querySelectorAll('.cm-card[data-file="' + safeFn + '"] .cm-avatar, .cm-list-item[data-file="' + safeFn + '"] .cm-list-avatar').forEach(im => {
-                    im.src = char.avatarUrl;
-                    im.removeAttribute('data-src');
-                    markImageLoaded(im, char.avatarUrl);
-                });
+
+                const cardImg = doc.querySelector('.cm-card[data-file="' + CSS.escape(char.fileName) + '"] .cm-card-img');
+                if (cardImg) cardImg.src = char.avatarUrl;
 
                 if (state.charMeta && state.charMeta[char.fileName]) {
                     state.charMeta[char.fileName].avatar_ts = ts;
@@ -26362,12 +27727,12 @@ return () => {
         const h2 = doc.createElement('h2');
         h2.textContent = char.name;
         h2.style.cursor = 'text';
-
+        
         const editBtn = doc.createElement('button');
         editBtn.className = 'cm-edit-btn';
         editBtn.innerHTML = cmIcon('edit');
         editBtn.title = '重命名';
-
+        
         const startEditName = function() {
             nameWrap.innerHTML = '';
             const input = doc.createElement('input');
@@ -26377,7 +27742,7 @@ return () => {
             const saveBtn = doc.createElement('button');
             saveBtn.className = 'cm-edit-btn';
             saveBtn.innerHTML = cmIcon('save');
-
+            
             const doSave = async function() {
                 const newName = input.value.trim();
                 if (newName && newName !== char.name) {
@@ -26398,7 +27763,7 @@ return () => {
             saveBtn.onclick = doSave;
             input.onkeydown = (e) => { if(e.key === 'Enter') doSave(); };
             input.ondblclick = doSave;
-
+            
             nameWrap.appendChild(input);
             nameWrap.appendChild(saveBtn);
             input.focus();
@@ -26431,16 +27796,16 @@ return () => {
             div.className = 'cm-meta-item editable';
             div.title = title || '';
             const displayVal = (field === 'character_version' && value) ? 'v' + value : (value || '(无)');
-
+            
             div.innerHTML = `<span class="cm-meta-icon">${icon}</span><span class="cm-meta-value" style="cursor:text">${escapeHtml(displayVal)}</span><button class="cm-edit-btn-xs" title="编辑">${cmIcon('edit')}</button>`;
-
+            
             const startEdit = (e) => {
                 e.stopPropagation();
                 const originalVal = value || '';
                 div.innerHTML = `<span class="cm-meta-icon">${icon}</span><input type="text" class="cm-input-xs" value="${escapeHtml(originalVal)}"><button class="cm-save-btn-xs">${cmIcon('save')}</button>`;
                 const input = div.querySelector('input');
                 input.focus();
-
+                
                 const save = async (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
@@ -26450,11 +27815,11 @@ return () => {
                             await saveCharacterData(char.fileName, (data) => {
                                 data[field] = newVal;
                             });
-
+                            
                             const cacheChar = state.characters.find(c => c.fileName === char.fileName);
                             if (cacheChar) cacheChar[field] = newVal;
                             char[field] = newVal;
-
+                            
                             await saveCache();
                             notify('已保存', 'success');
                             afterCharSaved(char);
@@ -26495,7 +27860,7 @@ return () => {
         } else {
             meta.appendChild(createMetaItem(cmIcon('book'), escapeHtml(char.character_book || '(无)'), '世界书'));
         }
-
+        
         const tokenItem = createMetaItem(cmIcon('copy'), (char.tokens || 0) + ' tokens', 'Token');
         meta.appendChild(tokenItem);
 
@@ -26520,7 +27885,7 @@ return () => {
         }
 
         meta.appendChild(createMetaItem(cmIcon('history'), dateStr, '导入日期'));
-
+        
         const chatHistoryEl = createMetaItem(cmIcon('chat'), '加载中...', '对话次数');
         chatHistoryEl.id = 'cm-chat-history-count';
         meta.appendChild(chatHistoryEl);
@@ -26569,7 +27934,7 @@ return () => {
             sourceInput.className = 'cm-input';
             sourceInput.placeholder = '网址...';
             sourceInput.style.cssText = 'flex:1;padding:calc(6px * var(--cm-detail-info-font-scale, 1)) calc(10px * var(--cm-detail-info-font-scale, 1));font-size:calc(12px * var(--cm-detail-info-font-scale, 1));height:calc(30px * var(--cm-detail-info-font-scale, 1))';
-
+            
             const goBtn = doc.createElement('button');
             goBtn.className = 'cm-btn cm-btn-secondary';
             goBtn.innerHTML = cmIcon('link');
@@ -26625,10 +27990,10 @@ return () => {
                 await saveCharMetaByMode(char, { user_note: val });
                 notify('备注已保存', 'success');
             });
-
+            
             body.appendChild(noteSection);
         }
-
+        
         const descSection = doc.createElement('div');
         descSection.className = 'cm-section';
         descSection.innerHTML = `
@@ -26749,16 +28114,6 @@ return () => {
         const actions = ov.querySelector('.cm-detail-actions');
         actions.innerHTML = '';
 
-        const playDetailBtn = doc.createElement('button');
-        playDetailBtn.className = 'cm-btn cm-btn-primary';
-        playDetailBtn.innerHTML = cmIconText('play', '启动');
-        playDetailBtn.title = '短按启动角色 · 长按查看聊天记录';
-        bindLongPress(playDetailBtn, () => showChatHistoryModal(char), () => {
-            if (!state.isWindowMode) closeDetailForPlay();
-            playCharacter(char.fileName);
-        }, { preventDefault: true, stopPropagation: true });
-        actions.appendChild(playDetailBtn);
-
         const updateBtn = doc.createElement('button');
         updateBtn.className = 'cm-btn cm-btn-secondary';
         updateBtn.innerHTML = cmIconText('refresh', '更新');
@@ -26768,6 +28123,7 @@ return () => {
             updateBtn.innerHTML = '更新中...';
             updateBtn.disabled = true;
             try {
+
 
                 let blob;
                 if (typeof fileOrUrl === 'string') {
@@ -26779,9 +28135,11 @@ return () => {
                     blob = new BlobConstructor([await fileOrUrl.arrayBuffer()], { type: fileOrUrl.type || 'application/octet-stream' });
                 }
 
+
                 const metaState = getResolvedCharMeta(char);
                 const oldMeta = metaState.meta || {};
                 const oldBook = char.character_book || '';
+
 
                 const isJsonCard = (typeof fileOrUrl !== 'string' && fileOrUrl.name && /\.json$/i.test(fileOrUrl.name))
                     || (blob.type && blob.type.indexOf('json') !== -1)
@@ -26799,6 +28157,8 @@ return () => {
                 const dataBlock = cardData.data || cardData;
                 const context = getSTContext();
 
+                // 角色卡扩展数据按卡片源文件完整同步：正则、世界书与 TavernHelper。
+                // 缺少数组时写入空数组，避免目标卡继续残留旧正则或旧脚本。
                 if (!dataBlock.extensions || typeof dataBlock.extensions !== 'object' || Array.isArray(dataBlock.extensions)) {
                     dataBlock.extensions = {};
                 }
@@ -26837,8 +28197,9 @@ return () => {
 
                 const FormDataConstructor = parentWin.FormData || window.FormData;
                 const fd = new FormDataConstructor();
-                fd.append('avatar_url', char.fileName);
-                if (!isJsonCard) fd.append('avatar', blob);
+                fd.append('avatar_url', char.fileName);  
+                if (!isJsonCard) fd.append('avatar', blob); 
+
 
                 if (oldMeta.source_url) {
                     if (!dataBlock.extensions) dataBlock.extensions = {};
@@ -26853,6 +28214,7 @@ return () => {
                 if (cardData.data && typeof cardData.data === 'object') {
                     cardData.data = dataBlock;
                 }
+                // 显式提交完整 extensions；json_data 同时保留完整角色卡数据。
                 fd.append('extensions', JSON.stringify(dataBlock.extensions));
 
                 fd.append('ch_name', dataBlock.name || char.name);
@@ -26880,15 +28242,18 @@ return () => {
                 }
                 fd.append('json_data', JSON.stringify(cardData));
 
+
                 const r = await authFetch('/api/characters/edit', {
                     method: 'POST',
                     body: fd
                 });
                 if (!r.ok) throw new Error(await r.text());
 
+
                 if (fd.has('avatar')) {
                     char.avatarUrl = '/characters/' + encodeURIComponent(char.fileName) + '?t=' + Date.now();
                 }
+
 
                 const full = await getCharacterData(char.fileName, char, true);
                 const cacheChar = state.characters.find(c => c.fileName === char.fileName);
@@ -26905,6 +28270,7 @@ return () => {
                 if (cacheChar) cacheChar.character_book = newBookName || '';
                 char.character_book = newBookName || '';
 
+
                 const metaPatch = {};
                 if (oldMeta.user_note !== undefined && oldMeta.user_note !== null) metaPatch.user_note = oldMeta.user_note;
                 if (oldMeta.ai_summary !== undefined && oldMeta.ai_summary !== null) metaPatch.ai_summary = oldMeta.ai_summary;
@@ -26917,6 +28283,7 @@ return () => {
                         console.warn('[CharManager] 恢复元数据失败', metaErr);
                     }
                 }
+
 
                 try {
                     if (context) {
@@ -26948,6 +28315,7 @@ return () => {
                     console.warn('[CharManager] 刷新原生列表失败', syncErr);
                 }
 
+
                 if (oldBook && oldBook !== newBookName) {
                     const isUsedByOthers = state.characters.some(
                         c => c.fileName !== char.fileName && c.character_book === oldBook
@@ -26964,6 +28332,7 @@ return () => {
                         }
                     }
                 }
+
 
                 afterCharSaved(char);
                 renderView();
@@ -27030,7 +28399,7 @@ return () => {
             };
             input.click();
         }, { preventDefault: true, stopPropagation: true });
-
+        
         actions.appendChild(updateBtn);
 
         const favBtn = doc.createElement('button');
@@ -27087,7 +28456,6 @@ return () => {
                 renderDetailTags(char, container, detail);
                 renderTagSidebar();
                 updateCardInView(char.fileName);
-                refreshOpenTagDrawers();
                 notify('标签已移除', 'success');
                 if (parentWin.getCharacters) await parentWin.getCharacters();
             };
@@ -27193,7 +28561,6 @@ return () => {
                         renderDetailTags(char, tagsContainer, detail);
                         renderTagSidebar();
                         updateCardInView(char.fileName);
-                        refreshOpenTagDrawers();
                         if (parentWin.getCharacters) await parentWin.getCharacters();
                     };
                     list.appendChild(item);
@@ -27345,6 +28712,150 @@ return () => {
         };
     }
 
+    function computeNewAuthor(oldCreator, value) {
+        const v = (value == null ? '' : String(value));
+        if (!v.trim()) return null;
+        return v;
+    }
+
+    function showBatchAuthorDialog() {
+        if (state.selectedCards.size === 0) { notify('请先选择角色', 'warning'); return; }
+
+        const files = Array.from(state.selectedCards);
+        const chars = files.map(fn => state.characters.find(c => c.fileName === fn)).filter(Boolean);
+        if (!chars.length) { notify('未找到可用角色', 'warning'); return; }
+
+        const existing = doc.querySelector('.cm-tag-dialog-overlay');
+        if (existing) existing.remove();
+
+        const ov = doc.createElement('div');
+        ov.className = 'cm-tag-dialog-overlay cm-theme-' + state.themeMode;
+
+        const dialog = doc.createElement('div');
+        dialog.className = 'cm-tag-dialog';
+        dialog.style.width = '440px';
+
+        dialog.innerHTML = `
+            <div class="cm-tag-dialog-header">
+                <h3 style="display:flex; align-items:center; gap:6px;"><span style="color:var(--cm-active)">${cmIcon('edit')}</span> 批量修改作者</h3>
+                <button class="cm-tag-dialog-close">×</button>
+            </div>
+            <div class="cm-tag-dialog-body" style="padding:20px;">
+                <div style="margin-bottom:12px; font-size:12px; color:var(--cm-text-sec);">
+                    已选 <strong style="color:var(--cm-text)">${chars.length}</strong> 个角色卡，将作者统一改为下面填写的值。
+                </div>
+                <div class="cm-form-group">
+                    <label style="display:block; margin-bottom:8px; font-weight:600; font-size:13px; color:var(--cm-text)">作者</label>
+                    <input type="text" id="cmBatchAuthorInput" class="cm-input" placeholder="输入作者名..." style="width:100%; box-sizing:border-box; padding:6px;">
+                </div>
+                <div class="cm-form-group" style="margin-top:16px;">
+                    <label style="display:block; margin-bottom:8px; font-weight:600; font-size:13px; color:var(--cm-text)">预览</label>
+                    <div id="cmBatchAuthorPreview" style="max-height:180px; overflow-y:auto; font-size:12px; background:var(--cm-bg-ter); border:1px solid var(--cm-border); border-radius:8px; padding:8px; color:var(--cm-text-sec);"></div>
+                </div>
+                <div id="cmBatchAuthorProgress" style="margin-top:12px; font-size:12px; color:var(--cm-active); display:none;"></div>
+            </div>
+            <div class="cm-tag-dialog-footer">
+                <button class="cm-btn cm-btn-secondary cm-author-cancel">取消</button>
+                <button class="cm-btn cm-btn-primary cm-author-apply">应用</button>
+            </div>
+        `;
+
+        ov.appendChild(dialog);
+        doc.body.appendChild(ov);
+
+        const input = dialog.querySelector('#cmBatchAuthorInput');
+        const previewEl = dialog.querySelector('#cmBatchAuthorPreview');
+        const progressEl = dialog.querySelector('#cmBatchAuthorProgress');
+        const applyBtn = dialog.querySelector('.cm-author-apply');
+        const cancelBtn = dialog.querySelector('.cm-author-cancel');
+
+        const refreshPreview = () => {
+            const value = input.value;
+            if (!value.trim()) {
+                previewEl.innerHTML = '<span style="opacity:0.6;">请输入作者名</span>';
+                return;
+            }
+            const maxShow = 8;
+            const rows = [];
+            let changedCount = 0;
+            for (const c of chars) {
+                const next = computeNewAuthor(c.creator, value);
+                if (next !== null && next !== (c.creator || '')) changedCount++;
+            }
+            chars.slice(0, maxShow).forEach(c => {
+                const oldVal = c.creator || '(空)';
+                const next = computeNewAuthor(c.creator, value);
+                const nextVal = next === null ? oldVal : (next || '(空)');
+                const arrow = nextVal === oldVal ? '' : ' → <strong style="color:var(--cm-text)">' + escapeHtml(nextVal) + '</strong>';
+                rows.push('<div style="padding:2px 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + escapeHtml(c.name || c.fileName) + '">' + escapeHtml(c.name || c.fileName) + '：<span style="opacity:0.7">' + escapeHtml(oldVal) + '</span>' + arrow + '</div>');
+            });
+            const more = chars.length > maxShow ? '<div style="padding-top:4px; opacity:0.6;">… 其余 ' + (chars.length - maxShow) + ' 个同理</div>' : '';
+            previewEl.innerHTML = rows.join('') + more + '<div style="padding-top:6px; border-top:1px solid var(--cm-border); margin-top:6px;">将改动 <strong style="color:var(--cm-text)">' + changedCount + '</strong> / ' + chars.length + ' 个</div>';
+        };
+
+        input.oninput = refreshPreview;
+        refreshPreview();
+        if (state.isPC) setTimeout(() => input.focus(), 50);
+
+        const close = () => ov.remove();
+        dialog.querySelector('.cm-tag-dialog-close').onclick = close;
+        cancelBtn.onclick = close;
+        ov.onclick = (e) => { if (e.target === ov) close(); };
+        input.onkeydown = (e) => { if (e.key === 'Enter') applyBtn.click(); };
+
+        applyBtn.onclick = async function() {
+            const value = input.value;
+            if (!value.trim()) { notify('请输入作者名', 'warning'); return; }
+
+            const targets = [];
+            for (const c of chars) {
+                const next = computeNewAuthor(c.creator, value);
+                if (next !== null && next !== (c.creator || '')) targets.push({ char: c, next });
+            }
+            if (targets.length === 0) { notify('没有需要改动的角色', 'info'); close(); return; }
+
+            applyBtn.disabled = true;
+            cancelBtn.disabled = true;
+            progressEl.style.display = 'block';
+
+            let done = 0;
+            let okCount = 0;
+            const failed = [];
+            progressEl.textContent = '正在处理 0 / ' + targets.length + '...';
+
+            await runWithConcurrency(targets, 3, async (item) => {
+                try {
+                    await saveCharacterData(item.char.fileName, function(data) {
+                        data.creator = item.next;
+                    });
+                    item.char.creator = item.next;
+                    okCount++;
+                } catch (e) {
+                    failed.push({ name: item.char.name || item.char.fileName, error: e && e.message ? e.message : String(e) });
+                } finally {
+                    done++;
+                    progressEl.textContent = '正在处理 ' + done + ' / ' + targets.length + '...';
+                }
+            });
+
+            saveCache();
+            renderView();
+            updateCardInView && targets.forEach(t => updateCardInView(t.char.fileName));
+
+            if (failed.length === 0) {
+                notify('已修改 ' + okCount + ' 个角色的作者', 'success');
+                close();
+            } else {
+                progressEl.style.display = 'none';
+                progressEl.innerHTML = '<div style="color:var(--cm-error);">失败 ' + failed.length + ' 个：' + escapeHtml(failed.slice(0, 3).map(f => f.name).join('、')) + (failed.length > 3 ? ' 等' : '') + '</div>';
+                progressEl.style.display = 'block';
+                notify('已修改 ' + okCount + ' 个，失败 ' + failed.length + ' 个', 'warning');
+                applyBtn.disabled = false;
+                cancelBtn.disabled = false;
+            }
+        };
+    }
+
     async function getCharHistoryCount(char) {
         try {
             const getHistory = parentWin.getChatHistoryBrief || window.getChatHistoryBrief;
@@ -27361,6 +28872,408 @@ return () => {
         return isNaN(d.getTime()) ? null : d.getTime();
     }
 
+    function pushRandomHistory(char) {
+        if (!Array.isArray(state.randomHistory)) { state.randomHistory = []; state.randomHistoryIdx = -1; }
+
+        state.randomHistory = state.randomHistory.slice(0, state.randomHistoryIdx + 1);
+        state.randomHistory.push(char.fileName);
+        if (state.randomHistory.length > 100) state.randomHistory.shift();
+        state.randomHistoryIdx = state.randomHistory.length - 1;
+    }
+
+    function navigateRandomHistory(dir) {
+        const hist = Array.isArray(state.randomHistory) ? state.randomHistory : [];
+        if (dir < 0) {
+            let idx = (typeof state.randomHistoryIdx === 'number' ? state.randomHistoryIdx : hist.length - 1) - 1;
+            while (idx >= 0) {
+                const char = state.characters.find(c => c.fileName === hist[idx]);
+                if (char) {
+                    state.randomHistoryIdx = idx;
+                    state.isRandomSession = true;
+                    showDetail(char);
+                    return;
+                }
+                idx--; 
+            }
+            notify('没有更早的抽卡记录', 'info');
+        } else {
+            let idx = (typeof state.randomHistoryIdx === 'number' ? state.randomHistoryIdx : -1) + 1;
+            while (idx < hist.length) {
+                const char = state.characters.find(c => c.fileName === hist[idx]);
+                if (char) {
+                    state.randomHistoryIdx = idx;
+                    state.isRandomSession = true;
+                    showDetail(char);
+                    return;
+                }
+                idx++;
+            }
+            executeRandomPick();
+        }
+    }
+
+    async function executeRandomPick() {
+
+        if (!state.isRandomSession) {
+            state.randomHistory = [];
+            state.randomHistoryIdx = -1;
+        }
+        const cfg = state.randomConfig || { scope: 'current', customFav: false, customUntagged: false, customTagIds: [], noChatOnly: false, dateStart: null, dateEnd: null };
+        let pool;
+
+        if (cfg.scope === 'all') {
+            pool = state.characters;
+        } else if (cfg.scope === 'current') {
+            pool = getFilteredList();
+        } else if (cfg.scope === 'custom') {
+            let sets = [];
+            if (cfg.customFav && typeof getFavChars === 'function') sets.push(getFavChars());
+            if (cfg.customUntagged && typeof getUntaggedChars === 'function') sets.push(getUntaggedChars());
+            (cfg.customTagIds || []).forEach(tid => {
+                if (typeof getCharsByTag === 'function') {
+                    const chars = getCharsByTag(tid);
+                    if (chars && chars.length) sets.push(chars);
+                }
+            });
+            if (sets.length === 0) return notify('自定义范围未选择任何条件', 'warning');
+            const seen = new Set();
+            pool = [];
+            sets.forEach(arr => {
+                if (arr) arr.forEach(c => { if (!seen.has(c.fileName)) { seen.add(c.fileName); pool.push(c); } });
+            });
+        } else {
+            pool = state.characters;
+        }
+        if (!pool || pool.length === 0) return notify('当前列表为空', 'warning');
+
+        const dateStart = parseISODate(cfg.dateStart);
+        const dateEnd = parseISODate(cfg.dateEnd);
+        if (dateStart !== null || dateEnd !== null) {
+            pool = pool.filter(c => {
+                if (!c.date_added) return false;
+                const ts = parseInt(c.date_added);
+                if (dateStart !== null && ts < dateStart) return false;
+                if (dateEnd !== null) { const endOfDay = dateEnd + 86400000 - 1; if (ts > endOfDay) return false; }
+                return true;
+            });
+            if (pool.length === 0) return notify('没有符合导入时间范围的角色', 'warning');
+        }
+
+        const dice = doc.getElementById('cmRandomDice');
+        if (dice) {
+            dice.style.transition = 'transform 0.5s';
+            dice.style.transform = 'translateY(-50%) rotate(360deg)';
+            setTimeout(() => dice.style.transform = 'translateY(-50%)', 500);
+        }
+
+        const detailOv = doc.querySelector('.cm-detail-overlay');
+        if (detailOv) {
+            const diceAnim = doc.createElement('div');
+            diceAnim.className = 'cm-dice-anim';
+            diceAnim.innerHTML = '🎲';
+            detailOv.appendChild(diceAnim);
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => diceAnim.classList.add('active'));
+            });
+            setTimeout(() => {
+                if (diceAnim.parentNode) {
+                    diceAnim.classList.remove('active');
+                    setTimeout(() => { if (diceAnim.parentNode) diceAnim.remove(); }, 300);
+                }
+            }, 500);
+        }
+
+        const pickRandom = () => pool[Math.floor(Math.random() * pool.length)];
+
+        if (cfg.noChatOnly) {
+            for (let i = 0; i < 50; i++) {
+                const char = pickRandom();
+                const count = await getCharHistoryCount(char);
+                if (count === 0) {
+                    state.isRandomSession = true;
+                    pushRandomHistory(char);
+                    showDetail(char);
+                    return;
+                }
+            }
+            notify('未找到无聊天记录的角色 (已尝试50次)', 'warning');
+        } else {
+            const char = pickRandom();
+            state.isRandomSession = true;
+            pushRandomHistory(char);
+            showDetail(char);
+        }
+    }
+
+    function buildCustomSummary(cfg) {
+        const parts = [];
+        if (cfg.customFav) parts.push('收藏');
+        if (cfg.customUntagged) parts.push('未分类');
+        (cfg.customTagIds || []).forEach(tid => {
+            const tag = state.tags.find(t => t.id === tid);
+            if (tag) parts.push(tag.name);
+        });
+        if (parts.length === 0) return '(未选择)';
+        const maxShow = 5;
+        if (parts.length <= maxShow) return parts.join(', ');
+        return parts.slice(0, maxShow).join(', ') + ' +' + (parts.length - maxShow) + '个';
+    }
+
+    function buildCustomSummaryHtml(cfg) {
+        const parts = [];
+        if (cfg.customFav) parts.push('<span class="cm-random-sum-item">' + cmIcon('star') + '<span>收藏</span></span>');
+        if (cfg.customUntagged) parts.push('<span class="cm-random-sum-item">' + cmIcon('tag') + '<span>未分类</span></span>');
+        (cfg.customTagIds || []).forEach(tid => {
+            const tag = state.tags.find(t => t.id === tid);
+            if (tag) parts.push('<span class="cm-random-sum-item" style="--dot:' + (tag.color || '#888') + '"><span class="cm-random-sum-dot"></span><span>' + escapeHtml(tag.name) + '</span></span>');
+        });
+        if (parts.length === 0) return '<span class="cm-random-sum-empty">未选择任何条件</span>';
+        return parts.join('');
+    }
+
+    function showCustomSubModal(parentCfg, parentOv, refreshSummary) {
+        const existing = doc.querySelector('.cm-custom-sub-overlay');
+        if (existing) { existing.remove(); }
+
+        const subOv = doc.createElement('div');
+        subOv.className = 'cm-custom-sub-overlay cm-tag-selector-overlay cm-theme-' + state.themeMode;
+        subOv.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;height:100dvh;background:rgba(0,0,0,0.7);z-index:100031;backdrop-filter:blur(6px);';
+        subOv.style.setProperty('--cm-font-scale', state.fontSizeScale || 1);
+
+        const selector = doc.createElement('div');
+        selector.className = 'cm-tag-selector';
+        selector.style.maxWidth = '420px';
+
+        const header = doc.createElement('div');
+        header.className = 'cm-tag-selector-header';
+        header.innerHTML = '<span>自定义抽取范围</span><div style="display:flex;align-items:center;gap:8px;"><button class="cm-btn cm-btn-secondary" id="cmCustomClearBtn" style="padding:4px 10px;font-size:11px;min-height:26px;">清空</button><span class="cm-tag-selector-close">×</span></div>';
+        selector.appendChild(header);
+        header.querySelector('.cm-tag-selector-close').onclick = () => subOv.remove();
+
+        const list = doc.createElement('div');
+        list.className = 'cm-tag-selector-list';
+
+        const addItem = (icon, label, checked, onChange, color) => {
+            const item = doc.createElement('div');
+            item.className = 'cm-tag-selector-item' + (checked ? ' selected' : '');
+            const colorSpan = doc.createElement('span');
+            if (color) {
+                colorSpan.className = 'cm-tag-color';
+                colorSpan.style.background = color;
+            } else {
+                colorSpan.style.cssText = 'width:18px;height:18px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px;';
+                colorSpan.textContent = icon;
+            }
+            item.appendChild(colorSpan);
+            const nameSpan = doc.createElement('span');
+            nameSpan.textContent = label;
+            item.appendChild(nameSpan);
+            if (checked) {
+                const check = doc.createElement('span');
+                check.className = 'cm-tag-check';
+                check.textContent = '✓';
+                item.appendChild(check);
+            }
+            item.onclick = () => {
+                const isSel = item.classList.contains('selected');
+                if (isSel) {
+                    item.classList.remove('selected');
+                    const chk = item.querySelector('.cm-tag-check');
+                    if (chk) chk.remove();
+                } else {
+                    item.classList.add('selected');
+                    const chk = doc.createElement('span');
+                    chk.className = 'cm-tag-check';
+                    chk.textContent = '✓';
+                    item.appendChild(chk);
+                }
+                onChange(!isSel);
+            };
+            list.appendChild(item);
+        };
+
+        addItem('❤️', '收藏', parentCfg.customFav, (v) => { parentCfg.customFav = v; saveRandomConfig(parentCfg); refreshSummary(); });
+        addItem('🏷️', '未分类', parentCfg.customUntagged, (v) => { parentCfg.customUntagged = v; saveRandomConfig(parentCfg); refreshSummary(); });
+
+        const sortedTags = getSortedTags();
+        sortedTags.forEach(tag => {
+            const checked = (parentCfg.customTagIds || []).includes(tag.id);
+            addItem('', tag.name, checked, (v) => {
+                if (v) { if (!parentCfg.customTagIds.includes(tag.id)) parentCfg.customTagIds.push(tag.id); }
+                else { parentCfg.customTagIds = parentCfg.customTagIds.filter(id => id !== tag.id); }
+                saveRandomConfig(parentCfg);
+                refreshSummary();
+            }, tag.color);
+        });
+
+        selector.appendChild(list);
+
+        subOv.appendChild(selector);
+        doc.body.appendChild(subOv);
+
+        subOv.onclick = (e) => { if (e.target === subOv) subOv.remove(); };
+        header.querySelector('.cm-tag-selector-close').onclick = () => subOv.remove();
+
+        const clearBtn = header.querySelector('#cmCustomClearBtn');
+        if (clearBtn) {
+            clearBtn.onclick = () => {
+            parentCfg.customFav = false;
+            parentCfg.customUntagged = false;
+            parentCfg.customTagIds = [];
+            saveRandomConfig(parentCfg);
+            list.querySelectorAll('.cm-tag-selector-item').forEach(el => {
+                el.classList.remove('selected');
+                const chk = el.querySelector('.cm-tag-check');
+                if (chk) chk.remove();
+            });
+            refreshSummary();
+            };
+        }
+    }
+
+    function showRandomModeMenu(targetBtn) {
+        const existing = doc.querySelector('.cm-random-config-overlay');
+        if (existing) { existing.remove(); return; }
+
+        const cfg = state.randomConfig || { scope: 'current', customFav: false, customUntagged: false, customTagIds: [], noChatOnly: false, dateStart: null, dateEnd: null };
+        state.randomConfig = cfg;
+
+        const ov = doc.createElement('div');
+        ov.className = 'cm-random-config-overlay cm-tag-dialog-overlay cm-theme-' + state.themeMode;
+        ov.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;height:100dvh;background:rgba(0,0,0,0.7);z-index:100030;backdrop-filter:blur(6px);';
+
+        const dialog = doc.createElement('div');
+        dialog.className = 'cm-tag-dialog cm-random-dialog';
+        dialog.style.maxWidth = '460px';
+        dialog.style.setProperty('--cm-font-scale', state.fontSizeScale || 1);
+
+        const header = doc.createElement('div');
+        header.className = 'cm-tag-dialog-header';
+        header.innerHTML = '<h3>🎲 随机抽卡设置</h3><button class="cm-tag-dialog-close">×</button>';
+        dialog.appendChild(header);
+
+        const body = doc.createElement('div');
+        body.className = 'cm-tag-dialog-body';
+
+        body.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:16px;">
+                <div>
+                    <div class="cm-random-group-title">抽取范围</div>
+                    <div style="display:flex;flex-direction:column;gap:6px;" id="cmRandomScopeRow">
+                        <button class="cm-toggle-btn cm-random-opt" data-scope="all"><span class="cm-random-opt-ind"></span>${cmIcon('grid')}<span class="cm-random-opt-text">所有角色</span></button>
+                        <button class="cm-toggle-btn cm-random-opt" data-scope="current"><span class="cm-random-opt-ind"></span>${cmIcon('folder')}<span class="cm-random-opt-text">当前分类</span></button>
+                        <button class="cm-toggle-btn cm-random-opt" data-scope="custom"><span class="cm-random-opt-ind"></span>${cmIcon('settings')}<span class="cm-random-opt-text">自定义</span></button>
+                        <div class="cm-random-custom-panel" id="cmRandomCustomPanel">
+                            <div class="cm-random-custom-head">
+                                <span class="cm-random-custom-title">${cmIcon('settings')}<span>已选条件</span></span>
+                                <button id="cmRandomCustomSettings" title="配置自定义条件">${cmIcon('settings')}<span>配置</span></button>
+                            </div>
+                            <div class="cm-random-custom-summary" id="cmRandomCustomSummary"></div>
+                        </div>
+                    </div>
+                </div>
+                <div>
+                    <div class="cm-random-group-title">筛选条件</div>
+                    <label class="cm-random-check-row">
+                        <span class="cm-random-check-label">仅抽取没聊过天的角色</span>
+                        <label class="switch" style="margin:0;flex-shrink:0;"><input type="checkbox" id="cmRandomNoChatCb"><span class="slider round"></span></label>
+                    </label>
+                </div>
+                <div>
+                    <div class="cm-random-group-title">导入时间范围</div>
+                    <div class="cm-random-date-row">
+                        <input type="date" id="cmRandomDateStart">
+                        <span class="cm-random-date-sep">至</span>
+                        <input type="date" id="cmRandomDateEnd">
+                        <button id="cmRandomDateClear" class="cm-random-date-clear" title="清除时间范围">✕</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        dialog.appendChild(body);
+
+        ov.appendChild(dialog);
+        doc.body.appendChild(ov);
+
+        const close = () => {
+            const subOv = doc.querySelector('.cm-custom-sub-overlay');
+            if (subOv) subOv.remove();
+            ov.remove();
+        };
+        ov.onclick = (e) => { if (e.target === ov) close(); };
+        header.querySelector('.cm-tag-dialog-close').onclick = close;
+
+        const summaryEl = body.querySelector('#cmRandomCustomSummary');
+        const refreshSummary = () => {
+            if (summaryEl) summaryEl.innerHTML = buildCustomSummaryHtml(cfg);
+        };
+
+        const ds = body.querySelector('#cmRandomDateStart');
+        const de = body.querySelector('#cmRandomDateEnd');
+        const saveDates = () => {
+            cfg.dateStart = ds ? ds.value || null : null;
+            cfg.dateEnd = de ? de.value || null : null;
+            saveRandomConfig(cfg);
+            updateDateClear();
+        };
+        const dateClearBtn = body.querySelector('#cmRandomDateClear');
+        const updateDateClear = () => {
+            if (dateClearBtn) dateClearBtn.style.display = (ds && ds.value) || (de && de.value) ? 'flex' : 'none';
+        };
+        if (ds) ds.onchange = saveDates;
+        if (de) de.onchange = saveDates;
+        if (dateClearBtn) {
+            dateClearBtn.onclick = () => {
+                if (ds) ds.value = '';
+                if (de) de.value = '';
+                saveDates();
+            };
+        }
+
+        const noChatCb = body.querySelector('#cmRandomNoChatCb');
+        if (noChatCb) {
+            noChatCb.checked = !!cfg.noChatOnly;
+            noChatCb.onchange = function() { cfg.noChatOnly = this.checked; saveRandomConfig(cfg); };
+        }
+
+        const customPanel = body.querySelector('#cmRandomCustomPanel');
+        const updatePanel = () => {
+            if (customPanel) customPanel.classList.toggle('active', cfg.scope === 'custom');
+        };
+
+        body.querySelectorAll('#cmRandomScopeRow .cm-random-opt').forEach(btn => {
+            btn.onclick = function() {
+                body.querySelectorAll('#cmRandomScopeRow .cm-random-opt').forEach(b => b.classList.remove('active'));
+                this.classList.add('active');
+                cfg.scope = this.dataset.scope;
+                saveRandomConfig(cfg);
+                updatePanel();
+            };
+        });
+
+        const settingsBtn = body.querySelector('#cmRandomCustomSettings');
+        if (settingsBtn) {
+            settingsBtn.onclick = () => showCustomSubModal(cfg, ov, refreshSummary);
+        }
+
+        if (ds) ds.value = cfg.dateStart || '';
+        if (de) de.value = cfg.dateEnd || '';
+        if (summaryEl) refreshSummary();
+        updateDateClear();
+
+        const scopeRow = body.querySelector('#cmRandomScopeRow');
+        if (scopeRow) {
+            scopeRow.querySelectorAll('.cm-random-opt').forEach(b => b.classList.remove('active'));
+            const activeBtn = scopeRow.querySelector('[data-scope="' + cfg.scope + '"]');
+            if (activeBtn) activeBtn.classList.add('active');
+        }
+        updatePanel();
+    }
+
+    function saveRandomConfig(cfg) {
+        localStorage.setItem('cm_random_config', JSON.stringify(cfg));
+    }
+
     function showSortMenu() {
         const existing = doc.querySelector('.cm-sort-menu');
         if (existing) { existing.remove(); return; }
@@ -27369,7 +29282,8 @@ return () => {
         const menu = doc.createElement('div');
         menu.className = 'cm-sort-menu cm-theme-' + state.themeMode;
         menu.style.setProperty('--cm-font-scale', state.fontSizeScale || 1);
-        menu.style.top = (rect.bottom + 6) + 'px';
+        menu.style.top = (rect.bottom + 5) + 'px';
+        menu.style.left = rect.left + 'px';
 
         const opts = [
             { txt: cmIconText('history', '创建日期 (新→旧)'), by: 'date', ord: 'desc' },
@@ -27399,12 +29313,6 @@ return () => {
         });
 
         doc.body.appendChild(menu);
-        const mw = menu.offsetWidth || 180;
-        const vw = parentWin.innerWidth || window.innerWidth;
-        let left = rect.right - mw;
-        if (left < 8) left = 8;
-        if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
-        menu.style.left = left + 'px';
 
         const closeHandler = (e) => {
             if (!menu.contains(e.target) && e.target !== btn) {
@@ -27422,6 +29330,680 @@ return () => {
         } catch (e) { return []; }
     }
 
+    function saveSearchPresets(presets) {
+        localStorage.setItem('cm_search_presets', JSON.stringify(presets));
+    }
+
+    function showSearchPresetMenu(anchor) {
+        const existing = doc.querySelector('.cm-search-preset-menu');
+        if (existing) { existing.remove(); return; }
+        const btn = anchor || doc.getElementById('cmSearchPresetBtn');
+        if (!btn) return;
+        const rect = btn.getBoundingClientRect();
+        const menu = doc.createElement('div');
+        menu.className = 'cm-sort-menu cm-search-preset-menu cm-theme-' + state.themeMode;
+        menu.style.setProperty('--cm-font-scale', state.fontSizeScale || 1);
+
+        menu.style.top = (rect.bottom + 5) + 'px';
+        menu.style.right = Math.max(4, parentWin.innerWidth - rect.right) + 'px';
+        menu.style.left = 'auto';
+
+        const presets = getSearchPresets();
+
+        const list = doc.createElement('div');
+        list.className = 'cm-preset-list';
+
+        if (presets.length === 0) {
+            const empty = doc.createElement('div');
+            empty.className = 'cm-preset-empty';
+            empty.textContent = '暂无预设';
+            list.appendChild(empty);
+        } else {
+            presets.forEach((p, idx) => {
+                const row = doc.createElement('div');
+                row.className = 'cm-preset-row';
+
+                const term = doc.createElement('div');
+                term.className = 'cm-preset-term';
+                term.textContent = p;
+                term.title = p;
+                term.onclick = function() {
+                    const input = doc.getElementById('cmSearchInput');
+                    if (input) {
+                        input.value = p;
+
+                        input.dispatchEvent(new Event('input'));
+                    }
+                    menu.remove();
+                };
+                row.appendChild(term);
+
+                const del = doc.createElement('button');
+                del.className = 'cm-preset-del';
+                del.innerHTML = cmIcon('del');
+                del.title = '删除预设';
+                del.onclick = function(e) {
+                    e.stopPropagation();
+                    const cur = getSearchPresets();
+                    if (cur[idx]) cur.splice(idx, 1);
+                    saveSearchPresets(cur);
+                    renderSearchPresetMenu(menu);
+                };
+                row.appendChild(del);
+
+                list.appendChild(row);
+            });
+        }
+
+        const footer = doc.createElement('div');
+        footer.className = 'cm-preset-add';
+        const addBtn = doc.createElement('button');
+        addBtn.className = 'cm-preset-add-btn';
+        addBtn.innerHTML = cmIcon('add');
+        addBtn.title = '添加预设';
+        addBtn.onclick = function() {
+            const input = doc.getElementById('cmSearchInput');
+            const term = input ? input.value.trim() : '';
+            if (!term) return;
+            const cur = getSearchPresets();
+            if (!cur.includes(term)) cur.push(term);
+            saveSearchPresets(cur);
+            renderSearchPresetMenu(menu);
+        };
+        footer.appendChild(addBtn);
+        menu.appendChild(list);
+        menu.appendChild(footer);
+
+        doc.body.appendChild(menu);
+
+        const closeHandler = (e) => {
+            if (!menu.contains(e.target) && e.target !== btn) {
+                menu.remove();
+                doc.removeEventListener('click', closeHandler);
+            }
+        };
+        setTimeout(() => doc.addEventListener('click', closeHandler), 0);
+    }
+
+    function renderSearchPresetMenu(menu) {
+        const btn = doc.getElementById('cmSearchPresetBtn');
+        if (menu && menu.parentNode) menu.remove();
+        showSearchPresetMenu(btn);
+    }
+
+    function getTagCategory(tagId) {
+        const tag = getTagById(tagId);
+        if (!tag) return 'main';
+        return tag.category || 'main';
+    }
+
+    function isSubTagEnabled() {
+        return !!state.subTagEnabled;
+    }
+
+    function getMainTags() {
+        return state.tags.filter(t => !t.category || t.category === 'main');
+    }
+
+    function getSubTags() {
+        return state.tags.filter(t => t.category === 'sub');
+    }
+
+    function getVisibleCharTags(fileName) {
+        const allTags = getCharTags(fileName);
+        if (!state.subTagEnabled) return allTags;
+        if (state.subTagDisplayMode === 'main_only') {
+            return allTags.filter(t => !t.category || t.category === 'main');
+        }
+        if (state.subTagDisplayMode === 'sub_only') {
+            return allTags.filter(t => t.category === 'sub');
+        }
+        return allTags;
+    }
+
+    function getVisibleSortTags() {
+        if (!state.subTagEnabled) return getSortedTags();
+        if (state.subTagDisplayMode === 'main_only') {
+            return getSortedTags().filter(t => !t.category || t.category === 'main');
+        }
+        if (state.subTagDisplayMode === 'sub_only') {
+            return getSortedTags().filter(t => t.category === 'sub');
+        }
+        return getSortedTags();
+    }
+
+    function setTagCategory(tagId, category) {
+        const tag = state.tags.find(t => t.id === tagId);
+        if (!tag) return false;
+        tag.category = category;
+        saveTags();
+        return true;
+    }
+
+    function renderSubTagManager() {
+        if (!state.subTagEnabled) {
+            renderTagManager();
+            return;
+        }
+        const body = doc.getElementById('cmTagManagerBody');
+        if (!body) return;
+
+        let html = '<div class="cm-tag-manager" style="max-width:800px;margin:0 auto;">';
+        html += '<div class="cm-section" style="padding:0 20px 20px 20px;">';
+        html += '<div style="display:flex;justify-content:space-between;align-items:center;margin:20px 0 10px;padding-bottom:10px;border-bottom:2px solid var(--cm-border);">';
+        html += '<h3 style="margin:0;color:var(--cm-text);display:flex;align-items:center;gap:6px;">' + cmIcon('tag') + ' 标签管理</h3>';
+        html += '<div style="display:flex;gap:8px"><button class="cm-btn cm-btn-secondary" id="cmSortTagBtn" title="拖拽排序">⇅</button><button class="cm-btn cm-btn-primary" id="cmAddTagBtn" title="新建标签">' + cmIcon('add') + '</button></div>';
+        html += '</div>';
+
+        if (state.selectedTags.size > 0) {
+            html += `<div class="cm-tag-batch-bar">
+                <div class="cm-tag-batch-info">已选 ${state.selectedTags.size} 项</div>
+                <div class="cm-tag-batch-actions">
+                    <button class="cm-btn cm-btn-secondary" id="cmSelectAllTag" style="padding:4px 8px;font-size:12px">全选</button>
+                    <button class="cm-btn cm-btn-secondary" id="cmInverseSelTag" style="padding:4px 8px;font-size:12px">反选</button>
+                    <div style="width:1px;height:16px;background:rgba(255,255,255,0.3)"></div>
+                    <button class="cm-btn cm-btn-secondary" id="cmBatchColorTag" style="padding:4px 8px;font-size:12px">${cmIconText('color', '改色')}</button>
+                    <button class="cm-btn cm-btn-danger" id="cmBatchDelTag" style="padding:4px 8px;font-size:12px">${cmIconText('del', '删除')}</button>
+                    <div style="width:1px;height:16px;background:rgba(255,255,255,0.3)"></div>
+                    <button class="cm-btn cm-btn-secondary" id="cmCancelTagSel" style="padding:4px 8px;font-size:12px">取消</button>
+                </div>
+            </div>`;
+        }
+
+        const mainTags = getSortedTags().filter(t => !t.category || t.category === 'main');
+        const subTags = getSortedTags().filter(t => t.category === 'sub');
+
+        function renderTagListItems(tags) {
+            if (tags.length === 0) {
+                return '<div class="cm-tag-empty">暂无此类标签</div>';
+            }
+            let items = '';
+            tags.forEach(tag => {
+                const count = getTagCharCount(tag.id);
+                const isSel = state.selectedTags.has(tag.id);
+                const catLabel = tag.category === 'sub' ? '<span style="font-size:10px;color:var(--cm-active);margin-left:4px;font-weight:normal">副</span>' : '';
+                items += `<div class="cm-tag-manager-item${isSel ? ' selected' : ''}" data-id="${tag.id}" style="border-radius:8px;margin-bottom:8px;">
+                    <div class="cm-tag-manager-info">
+                        <span class="cm-tag-color-big" style="background:${tag.color || '#666'}"></span>
+                        <div style="display:flex;flex-direction:column;justify-content:center;gap:2px;">
+                            <span class="cm-tag-manager-name" style="font-size:14px;">${escapeHtml(tag.name)}${catLabel}</span>
+                            <span class="cm-tag-manager-count">${count} 个关联角色</span>
+                        </div>
+                    </div>
+                    <div class="cm-tag-manager-actions">
+                        <button class="cm-btn cm-btn-secondary cm-tag-cat-switch" style="padding:4px 6px;font-size:11px" title="切换为主/副标签">${tag.category === 'sub' ? '→主' : '→副'}</button>
+                        <button class="cm-btn cm-btn-secondary cm-tag-edit" style="padding:4px 8px;">${cmIcon('edit')}</button>
+                        <button class="cm-btn cm-btn-danger cm-tag-delete" style="padding:4px 8px;">${cmIcon('del')}</button>
+                    </div>
+                </div>`;
+            });
+            return items;
+        }
+
+        html += '<div class="cm-tag-manager-list" id="cmTagManagerList">';
+        html += '<div style="padding:4px 8px;margin:8px 0 4px;font-size:12px;font-weight:600;color:var(--cm-text-sec);border-left:3px solid var(--cm-active);">主标签</div>';
+        html += renderTagListItems(mainTags);
+        html += '<div style="margin:12px 0 8px;border-top:2px solid var(--cm-border)"></div>';
+        html += '<div style="padding:4px 8px;margin:8px 0 4px;font-size:12px;font-weight:600;color:var(--cm-text-sec);border-left:3px solid var(--cm-active);opacity:0.8">副标签</div>';
+        html += renderTagListItems(subTags);
+        html += '</div></div>';
+        html += '<div style="height:60px"></div></div>';
+        body.innerHTML = html;
+
+        const sortBtn = body.querySelector('#cmSortTagBtn');
+        const listContainer = body.querySelector('#cmTagManagerList');
+        let dragIndicator = null;
+        let dragSrcItem = null;
+        let dropTargetInfo = null;
+
+        function handleDragStart(e) {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', e.currentTarget.dataset.id);
+            dragSrcItem = e.currentTarget;
+            dragSrcItem.style.opacity = '0.5';
+            dragIndicator = document.createElement('div');
+            dragIndicator.style.cssText = 'position:fixed;height:2px;background:#3b82f6;z-index:10000;pointer-events:none;transition:none;box-shadow:0 0 4px #3b82f6;display:none;';
+            document.body.appendChild(dragIndicator);
+        }
+
+        function handleDragEnd(e) {
+            if (dragSrcItem) dragSrcItem.style.opacity = '1';
+            if (dragIndicator) dragIndicator.remove();
+            dragIndicator = null;
+            if (dropTargetInfo) {
+                const { parent, sibling } = dropTargetInfo;
+                if (sibling !== dragSrcItem && sibling !== dragSrcItem.nextSibling) {
+                    parent.insertBefore(dragSrcItem, sibling);
+                    state.tagOrder = [...listContainer.querySelectorAll('.cm-tag-manager-item')].map(el => el.dataset.id);
+                    localStorage.setItem('cm_tag_order', JSON.stringify(state.tagOrder));
+                    renderTagSidebar();
+                }
+            }
+            dropTargetInfo = null;
+            dragSrcItem = null;
+        }
+
+        function handleItemDragOver(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!dragIndicator || !dragSrcItem) return;
+            const target = e.currentTarget;
+            if (target === dragSrcItem) return;
+            const box = target.getBoundingClientRect();
+            const offset = e.clientY - box.top;
+            const isTop = offset < box.height / 2;
+            dragIndicator.style.width = box.width + 'px';
+            dragIndicator.style.left = box.left + 'px';
+            dragIndicator.style.top = (isTop ? box.top : box.bottom) + 'px';
+            dragIndicator.style.display = 'block';
+            dropTargetInfo = {
+                parent: listContainer,
+                sibling: isTop ? target : target.nextSibling
+            };
+        }
+
+        if (sortBtn) {
+            if (state.isTagSortingMode) {
+                sortBtn.classList.add('active');
+                sortBtn.style.background = 'var(--cm-active)';
+                sortBtn.textContent = 'OK';
+            }
+            sortBtn.onclick = function() {
+                state.isTagSortingMode = !state.isTagSortingMode;
+                if (state.isTagSortingMode) state.selectedTags.clear();
+                else notify('排序已保存', 'success');
+                renderSubTagManager();
+            };
+        }
+
+        if (state.isTagSortingMode) {
+            listContainer.addEventListener('dragover', (e) => e.preventDefault());
+            listContainer.querySelectorAll('.cm-tag-manager-item').forEach(item => {
+                item.setAttribute('draggable', 'true');
+                item.style.cursor = 'move';
+                item.addEventListener('dragstart', handleDragStart);
+                item.addEventListener('dragover', handleItemDragOver);
+                item.addEventListener('dragend', handleDragEnd);
+            });
+        }
+
+        const addBtn = body.querySelector('#cmAddTagBtn');
+        if (addBtn) addBtn.onclick = function() { showCategoryTagEditor(null, 'main'); };
+
+        body.querySelectorAll('.cm-tag-manager-item').forEach(item => {
+            if (!state.isTagSortingMode) {
+                const toggle = () => {
+                    state.selectedTags.has(item.dataset.id)
+                        ? state.selectedTags.delete(item.dataset.id)
+                        : state.selectedTags.add(item.dataset.id);
+                    renderSubTagManager();
+                };
+                bindLongPress(item, toggle, (e) => {
+                    if (state.selectedTags.size > 0 && !e.target.closest('button')) toggle();
+                }, { shouldStart: (e) => !e.target.closest('button') });
+            }
+
+            const catSwitch = item.querySelector('.cm-tag-cat-switch');
+            if (catSwitch) catSwitch.onclick = function(e) {
+                e.stopPropagation();
+                const tagId = item.dataset.id;
+                const tag = state.tags.find(t => t.id === tagId);
+                if (tag) {
+                    const newCat = tag.category === 'sub' ? 'main' : 'sub';
+                    setTagCategory(tagId, newCat);
+                    renderSubTagManager();
+                    renderTagSidebar();
+                    notify('已设为' + (newCat === 'main' ? '主标签' : '副标签'), 'success');
+                }
+            };
+
+            const editBtn = item.querySelector('.cm-tag-edit');
+            if (editBtn) editBtn.onclick = function(e) {
+                e.stopPropagation();
+                const tagId = item.dataset.id;
+                const tag = state.tags.find(t => t.id === tagId);
+                if (tag) showCategoryTagEditor(tag);
+            };
+
+            const delBtn = item.querySelector('.cm-tag-delete');
+            if (delBtn) delBtn.onclick = async function(e) {
+                e.stopPropagation();
+                const tagId = item.dataset.id;
+                const tag = state.tags.find(t => t.id === tagId);
+                const count = getTagCharCount(tagId);
+                if (!await showConfirm('确定删除标签 "' + tag.name + '"？' + (count > 0 ? '\n该标签已关联 ' + count + ' 个角色' : ''))) return;
+                deleteTag(tagId);
+                state.selectedTags.delete(tagId);
+                renderSubTagManager();
+                renderTagSidebar();
+                notify('标签已删除', 'success');
+                if (parentWin.getCharacters) await parentWin.getCharacters();
+            };
+        });
+
+        const cancelSel = body.querySelector('#cmCancelTagSel');
+        if (cancelSel) cancelSel.onclick = () => { state.selectedTags.clear(); renderSubTagManager(); };
+
+        const selAllTag = body.querySelector('#cmSelectAllTag');
+        if (selAllTag) selAllTag.onclick = () => {
+            state.tags.forEach(t => state.selectedTags.add(t.id));
+            renderSubTagManager();
+        };
+
+        const invSelTag = body.querySelector('#cmInverseSelTag');
+        if (invSelTag) invSelTag.onclick = () => {
+            state.tags.forEach(t => {
+                if (state.selectedTags.has(t.id)) state.selectedTags.delete(t.id);
+                else state.selectedTags.add(t.id);
+            });
+            renderSubTagManager();
+        };
+
+        const batchDel = body.querySelector('#cmBatchDelTag');
+        if (batchDel) batchDel.onclick = async () => {
+            if (!await showConfirm(`确定删除选中的 ${state.selectedTags.size} 个标签？`)) return;
+            state.selectedTags.forEach(id => deleteTag(id));
+            state.selectedTags.clear();
+            renderSubTagManager();
+            renderTagSidebar();
+            notify('批量删除完成', 'success');
+            if (parentWin.getCharacters) await parentWin.getCharacters();
+        };
+
+        const batchColor = body.querySelector('#cmBatchColorTag');
+        if (batchColor) batchColor.onclick = () => {
+            const existing = doc.querySelector('.cm-tag-editor-overlay');
+            if (existing) existing.remove();
+            const ov = doc.createElement('div');
+            ov.className = 'cm-tag-editor-overlay cm-theme-' + state.themeMode;
+            let selectedColor = COLORS[0].value;
+            ov.innerHTML = `<div class="cm-tag-editor">
+                <div class="cm-tag-editor-header"><h3>批量修改颜色</h3><button class="cm-tag-editor-close">×</button></div>
+                <div class="cm-tag-editor-body">
+                    <div class="cm-form-group">
+                        <label>选择颜色</label>
+                        <div class="cm-color-picker"></div>
+                    </div>
+                    <div class="cm-form-group">
+                        <label>预览</label>
+                        <div class="cm-tag-preview"><span class="cm-tag-preview-tag" id="cmTagPreview" style="background:${selectedColor}">预览颜色</span></div>
+                    </div>
+                </div>
+                <div class="cm-tag-editor-footer">
+                    <button class="cm-btn cm-btn-secondary cm-tag-editor-cancel">取消</button>
+                    <button class="cm-btn cm-btn-primary cm-tag-editor-save">应用</button>
+                </div>
+            </div>`;
+            doc.body.appendChild(ov);
+            const updatePreview = (color) => {
+                selectedColor = color;
+                ov.querySelector('#cmTagPreview').style.background = color;
+            };
+            createSimpleColorPicker(ov.querySelector('.cm-color-picker'), selectedColor, updatePreview, (e) => {
+                createAdvancedColorPicker(selectedColor, (newColor) => {
+                    updatePreview(newColor);
+                    ov.querySelectorAll('.cm-color-option').forEach(o => o.classList.remove('selected'));
+                }, e.target);
+            });
+            ov.querySelector('.cm-tag-editor-close').onclick = () => ov.remove();
+            ov.querySelector('.cm-tag-editor-cancel').onclick = () => ov.remove();
+            ov.querySelector('.cm-tag-editor-save').onclick = () => {
+                state.selectedTags.forEach(id => {
+                    const t = state.tags.find(x => x.id === id);
+                    if (t) updateTag(id, t.name, selectedColor);
+                });
+                state.selectedTags.clear();
+                renderSubTagManager();
+                renderTagSidebar();
+                ov.remove();
+                notify('批量改色完成', 'success');
+            };
+        };
+    }
+
+    function renderSubTagDetailTags(char, container, detail) {
+        if (!state.subTagEnabled) {
+            renderDetailTags(char, container, detail);
+            return;
+        }
+        container.innerHTML = '';
+
+        const allCharTags = getCharTags(char.fileName);
+        const mainCharTags = allCharTags.filter(t => !t.category || t.category === 'main');
+        const subCharTags = allCharTags.filter(t => t.category === 'sub');
+
+        function renderTagRow(tags, category) {
+            const rowDiv = doc.createElement('div');
+            rowDiv.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center';
+
+            tags.forEach(tag => {
+                const span = doc.createElement('span');
+                span.className = 'cm-char-tag';
+                span.style.background = tag.color || '#666';
+                span.textContent = tag.name;
+                const removeBtn = doc.createElement('span');
+                removeBtn.className = 'cm-char-tag-remove';
+                removeBtn.textContent = '×';
+                removeBtn.onclick = async function(e) {
+                    e.stopPropagation();
+                    removeTagFromChar(char.fileName, tag.id);
+                    renderSubTagDetailTags(char, container, detail);
+                    renderTagSidebar();
+                    updateCardInView(char.fileName);
+                    notify('标签已移除', 'success');
+                    if (parentWin.getCharacters) await parentWin.getCharacters();
+                };
+                span.appendChild(removeBtn);
+                rowDiv.appendChild(span);
+            });
+
+            if (tags.length === 0) {
+                const noTag = doc.createElement('span');
+                noTag.style.cssText = 'color:#888;font-size:11px';
+                noTag.textContent = '无';
+                rowDiv.appendChild(noTag);
+            }
+
+            const addBtn = doc.createElement('span');
+            addBtn.className = 'cm-char-tag-add';
+            addBtn.textContent = '+';
+            addBtn.onclick = function(e) { e.stopPropagation(); showSubTagSelector(char, container, detail, category); };
+            rowDiv.appendChild(addBtn);
+
+            return rowDiv;
+        }
+
+        container.appendChild(renderTagRow(mainCharTags, 'main'));
+        const divider = doc.createElement('div');
+        divider.style.cssText = 'width:100%;height:1px;background:var(--cm-border);margin:4px 0';
+        container.appendChild(divider);
+        container.appendChild(renderTagRow(subCharTags, 'sub'));
+    }
+
+    function showSubTagSelector(char, tagsContainer, detail, category) {
+        const existing = doc.querySelector('.cm-tag-selector-overlay');
+        if (existing) existing.remove();
+        const overlay = doc.createElement('div');
+        overlay.className = 'cm-tag-selector-overlay cm-theme-' + state.themeMode;
+
+        overlay.style.setProperty('--cm-font-scale', state.fontSizeScale || 1);
+        overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
+        const selector = doc.createElement('div');
+        selector.className = 'cm-tag-selector';
+        const header = doc.createElement('div');
+        header.className = 'cm-tag-selector-header';
+        const titleText = category === 'sub' ? '选择副标签' : '选择主标签';
+        header.innerHTML = '<span>' + titleText + '</span><span class="cm-tag-selector-close">×</span>';
+        selector.appendChild(header);
+        header.querySelector('.cm-tag-selector-close').onclick = function() { overlay.remove(); };
+        const quickCreate = doc.createElement('div');
+        quickCreate.className = 'cm-quick-create';
+        quickCreate.innerHTML = '<input type="text" placeholder="搜索标签..." class="cm-input-sm"><button class="cm-btn-sm" title="新建标签">+</button>';
+        selector.appendChild(quickCreate);
+        const quickInput = quickCreate.querySelector('input');
+        const quickBtn = quickCreate.querySelector('button');
+        const list = doc.createElement('div');
+        list.className = 'cm-tag-selector-list cm-tag-selector-grid';
+
+        quickInput.oninput = () => { list.innerHTML = ''; renderListItems(); };
+
+        quickBtn.onclick = function() {
+            quickInput.value = '';
+            list.innerHTML = '';
+            renderListItems();
+            showCategoryTagEditor(null, category, function(newTag) {
+                addTagToChar(char.fileName, newTag.id);
+                notify('已创建并添加' + (category === 'sub' ? '副' : '主') + '标签', 'success');
+                renderSubTagDetailTags(char, tagsContainer, detail);
+                updateCardInView(char.fileName);
+                list.innerHTML = '';
+                renderListItems();
+            });
+        };
+
+        function renderListItems() {
+            const filter = quickInput.value.trim().toLowerCase();
+            const charTags = getCharTags(char.fileName);
+            const charTagIds = charTags.map(t => t.id);
+            const filteredTags = getSortedTags().filter(t => {
+                if (filter && !t.name.toLowerCase().includes(filter)) return false;
+                const tagCat = t.category || 'main';
+                return tagCat === category;
+            });
+
+            if (filteredTags.length === 0) {
+                const empty = doc.createElement('div');
+                empty.style.cssText = 'padding:20px;color:var(--cm-text-sec);text-align:center';
+                empty.textContent = '暂无此分类标签';
+                list.appendChild(empty);
+            } else {
+                filteredTags.forEach(tag => {
+                    const isSelected = charTagIds.includes(tag.id);
+                    const item = doc.createElement('div');
+                    item.className = 'cm-tag-selector-item' + (isSelected ? ' selected' : '');
+                    const colorSpan = doc.createElement('span');
+                    colorSpan.className = 'cm-tag-color';
+                    colorSpan.style.background = tag.color || '#666';
+                    item.appendChild(colorSpan);
+                    const nameSpan = doc.createElement('span');
+                    nameSpan.textContent = tag.name;
+                    item.appendChild(nameSpan);
+                    if (isSelected) {
+                        const check = doc.createElement('span');
+                        check.className = 'cm-tag-check';
+                        check.textContent = '✓';
+                        item.appendChild(check);
+                    }
+                    item.onclick = async function() {
+                        if (item.classList.contains('selected')) {
+                            removeTagFromChar(char.fileName, tag.id);
+                            item.classList.remove('selected');
+                            const check = item.querySelector('.cm-tag-check');
+                            if (check) check.remove();
+                        } else {
+                            addTagToChar(char.fileName, tag.id);
+                            item.classList.add('selected');
+                            const check = doc.createElement('span');
+                            check.className = 'cm-tag-check';
+                            check.textContent = '✓';
+                            item.appendChild(check);
+                        }
+                        renderSubTagDetailTags(char, tagsContainer, detail);
+                        renderTagSidebar();
+                        updateCardInView(char.fileName);
+                        if (parentWin.getCharacters) await parentWin.getCharacters();
+                    };
+                    list.appendChild(item);
+                });
+            }
+        }
+        renderListItems();
+        selector.appendChild(list);
+        overlay.appendChild(selector);
+        doc.body.appendChild(overlay);
+
+        if (state.isPC) quickInput.focus();
+    }
+
+    function showCategoryTagEditor(tag, defaultCategory, onCreated) {
+        const existing = doc.querySelector('.cm-tag-editor-overlay');
+        if (existing) existing.remove();
+        const isEdit = !!tag;
+        const currentName = tag ? tag.name : '';
+        const currentColor = tag ? (tag.color || COLORS[0].value) : COLORS[8].value;
+        const currentCategory = tag ? (tag.category || 'main') : (defaultCategory || 'main');
+        const ov = doc.createElement('div');
+        ov.className = 'cm-tag-editor-overlay cm-theme-' + state.themeMode;
+        const catLabel = currentCategory === 'sub' ? '副标签' : '主标签';
+
+        ov.innerHTML = '<div class="cm-tag-editor"><div class="cm-tag-editor-header"><h3>' + (isEdit ? '编辑' + catLabel : '新建' + catLabel) + '</h3><button class="cm-tag-editor-close">×</button></div><div class="cm-tag-editor-body"><div class="cm-form-group"><label>标签名称</label><input type="text" class="cm-input" id="cmTagName" value="' + escapeHtml(currentName) + '" placeholder="输入标签名称"></div><div class="cm-form-group"><label>选择颜色</label><div class="cm-color-picker"></div></div><div class="cm-form-group"><label>预览</label><div class="cm-tag-preview"><span class="cm-tag-preview-tag" id="cmTagPreview" style="background:' + currentColor + '">' + escapeHtml(currentName || '标签名称') + '</span></div></div></div><div class="cm-tag-editor-footer"><button class="cm-btn cm-btn-secondary cm-tag-editor-cancel">取消</button><button class="cm-btn cm-btn-primary cm-tag-editor-save">' + (isEdit ? '保存' : '创建') + '</button></div></div>';
+        let selectedColor = currentColor;
+        doc.body.appendChild(ov);
+
+        const updateColor = (newColor) => {
+            selectedColor = newColor;
+            ov.querySelector('#cmTagPreview').style.background = selectedColor;
+        };
+
+        createSimpleColorPicker(ov.querySelector('.cm-color-picker'), currentColor, updateColor, (e) => {
+            try {
+                createAdvancedColorPicker(selectedColor, (newColor) => {
+                    updateColor(newColor);
+                    ov.querySelectorAll('.cm-color-option').forEach(o => o.classList.remove('selected'));
+                }, e.target);
+            } catch(err) {
+                console.error('[CharManager] Picker Error:', err);
+                notify('打开调色板失败: ' + err.message, 'error');
+            }
+        });
+
+        ov.querySelector('.cm-tag-editor-close').onclick = function() { ov.remove(); };
+        ov.querySelector('.cm-tag-editor-cancel').onclick = function() { ov.remove(); };
+        ov.onclick = function(e) { if (e.target === ov) ov.remove(); };
+        const nameInput = ov.querySelector('#cmTagName');
+        nameInput.oninput = function() {
+            ov.querySelector('#cmTagPreview').textContent = this.value || '标签名称';
+        };
+        ov.querySelector('.cm-tag-editor-save').onclick = async function() {
+            const name = nameInput.value.trim();
+            if (!name) { notify('请输入标签名称', 'warning'); nameInput.focus(); return; }
+            let created = null;
+            if (isEdit) { updateTag(tag.id, name, selectedColor); notify('标签已更新', 'success'); }
+            else {
+                created = createTag(name, selectedColor);
+                setTagCategory(created.id, currentCategory);
+                notify(catLabel + '已创建', 'success');
+            }
+            ov.remove();
+            if (created && typeof onCreated === 'function') onCreated(created);
+            if (state.subTagEnabled) renderSubTagManager();
+            else renderTagManager();
+            renderTagSidebar();
+            if (parentWin.getCharacters) await parentWin.getCharacters();
+        };
+
+        if (state.isPC) nameInput.focus();
+    }
+
+    function getSubTagFilteredChars(fileName) {
+        const tags = getVisibleCharTags(fileName);
+        return tags.length === 0 ? '' : renderVisibleTags(fileName);
+    }
+
+    function renderVisibleTags(fileName, wrapInDiv, emptyHtml) {
+        const charTags = getVisibleCharTags(fileName);
+        if (charTags.length === 0) return emptyHtml || '';
+        let html = '';
+        if (state.maxTagDisplay > 0 && charTags.length > state.maxTagDisplay) {
+            const displayedTags = charTags.slice(0, state.maxTagDisplay);
+            html = displayedTags.map(t => `<span class="cm-card-tag" style="--tag-c:${t.color || '#666'}">${escapeHtml(t.name)}</span>`).join('');
+            html += `<span class="cm-card-tag cm-card-tag-overflow" title="还有 ${charTags.length - state.maxTagDisplay} 个标签">+${charTags.length - state.maxTagDisplay}</span>`;
+        } else {
+            html = charTags.map(t => `<span class="cm-card-tag" style="--tag-c:${t.color || '#666'}">${escapeHtml(t.name)}</span>`).join('');
+        }
+        return wrapInDiv ? `<div class="cm-card-tags">${html}</div>` : html;
+    }
+
     async function getCharChatHistory(char) {
         try {
             const response = await authFetch('/api/characters/chats', {
@@ -27435,11 +30017,12 @@ return () => {
                 file_name: value.file_name || key
             }));
 
+
             const seen = new Set();
             const unique = [];
             for (const chat of chats) {
                 let name = chat.file_name || '';
-                name = name.replace(/\.jsonl$/i, '');
+                name = name.replace(/\.jsonl$/i, '');   
                 if (!seen.has(name)) {
                     seen.add(name);
                     unique.push({ ...chat, file_name: name });
@@ -27454,6 +30037,7 @@ return () => {
             return [];
         }
     }
+
 
     function toChatFileArg(name) {
         return /\.jsonl$/i.test(name || '') ? name : (name || '') + '.jsonl';
@@ -27558,6 +30142,7 @@ return () => {
 
         const ctx = getSTContext();
 
+
         if (!ctx || typeof ctx.selectCharacterById !== 'function') {
             playCharacter(char.fileName);
             return;
@@ -27565,14 +30150,17 @@ return () => {
 
         const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+
         const selectedId = () => {
             const c = getSTContext();
             return c ? String(c.characterId) : '';
         };
 
+
         const isGenerating = () => {
             try { return parentWin.document.body.dataset.generating === 'true'; } catch (e) { return false; }
         };
+
 
         const waitHostIdle = async (maxWait) => {
             const deadline = Date.now() + maxWait;
@@ -27580,10 +30168,12 @@ return () => {
             return !isGenerating();
         };
 
+
         const hostChatCount = () => {
             const c = getSTContext();
             return (c && Array.isArray(c.chat)) ? c.chat.length : -1;
         };
+
 
         const clickHostNewChat = () => {
             const p = parentWin;
@@ -27601,6 +30191,7 @@ return () => {
             return false;
         };
 
+
         const currentChatId = () => {
             const c = getSTContext();
             if (c && typeof c.getCurrentChatId === 'function') {
@@ -27609,10 +30200,12 @@ return () => {
             return null;
         };
 
+
         const chatNameEq = (a, b) => {
             const norm = (x) => String(x == null ? '' : x).replace(/\.jsonl$/i, '');
             return norm(a) === norm(b);
         };
+
 
         const pullCharacters = async () => {
             const c = getSTContext();
@@ -27620,6 +30213,7 @@ return () => {
                 try { await c.getCharacters(); } catch (e) {   }
             }
         };
+
 
         const switchTo = async (wantChat) => {
 
@@ -27630,6 +30224,7 @@ return () => {
                 const id = getSTCharacters().findIndex(c => c && c.avatar === char.fileName);
                 if (id === -1) { await pullCharacters(); continue; }
 
+
                 if (selectedId() !== String(id)) {
                     try { await ctx.selectCharacterById(String(id)); } catch (e) {   }
                 }
@@ -27637,7 +30232,9 @@ return () => {
 
                 if (!wantChat) return true;
 
+
                 if (chatNameEq(currentChatId(), wantChat) && hostChatCount() > 0) return true;
+
 
                 const c2 = getSTContext();
                 if (c2 && typeof c2.openCharacterChat === 'function') {
@@ -27656,6 +30253,7 @@ return () => {
             }
             return false;
         };
+
 
         if (chatFile === '') {
 
@@ -27691,11 +30289,13 @@ return () => {
                     return;
                 }
 
+
                 if (!await switchTo('')) {
                     notify('启动失败：角色未能切换到位，请稍后重试', 'error');
                     return;
                 }
             }
+
 
             if (hostChatCount() === 0) {
                 await new Promise(r => setTimeout(r, 600));
@@ -27719,11 +30319,11 @@ return () => {
         ov.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.8);z-index:100060;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(5px);';
         ov.style.setProperty('--cm-detail-ui-scale', state.detailUIScale);
         ov.style.setProperty('--cm-detail-font-scale', state.detailFontScale);
-
+        
         const modal = doc.createElement('div');
         modal.className = 'cm-modal';
         modal.style.cssText = `background:var(--cm-bg-sec);border:1px solid var(--cm-border);border-radius:12px;width:90%;max-width:500px;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.5);zoom:${state.detailUIScale};`;
-
+        
         modal.innerHTML = `
             <div style="padding:16px 20px;border-bottom:1px solid var(--cm-border);display:flex;justify-content:space-between;align-items:center;">
                 <h3 style="margin:0;font-size:calc(16px * var(--cm-detail-font-scale, 1));color:var(--cm-text);display:flex;align-items:center;gap:4px;">${cmIconText('history', '聊天记录')}<button id="cmChatSortBtn" style="background:none;border:1px solid transparent;color:var(--cm-text-sec);cursor:pointer;font-size:calc(13px * var(--cm-detail-font-scale, 1));width:calc(24px * var(--cm-detail-font-scale, 1));height:calc(24px * var(--cm-detail-font-scale, 1));display:inline-flex;align-items:center;justify-content:center;border-radius:4px;padding:0;opacity:0.5;transition:all 0.15s;" title="切换排序">⇅</button></h3>
@@ -27738,10 +30338,10 @@ return () => {
                 <button class="cm-btn cm-btn-secondary" id="cmCancelChatBtn" style="font-size:calc(13px * var(--cm-detail-font-scale, 1));padding:calc(6px * var(--cm-detail-font-scale, 1)) calc(14px * var(--cm-detail-font-scale, 1));height:calc(32px * var(--cm-detail-font-scale, 1));">取消</button>
             </div>
         `;
-
+        
         ov.appendChild(modal);
         doc.body.appendChild(ov);
-
+        
         const close = () => ov.remove();
         ov.onclick = (e) => { if(e.target === ov) close(); };
         modal.querySelector('.cm-close-btn').onclick = close;
@@ -27751,7 +30351,7 @@ return () => {
         sortBtn.onmouseenter = () => { sortBtn.style.opacity = '0.9'; sortBtn.style.borderColor = 'var(--cm-border)'; };
         sortBtn.onmouseleave = () => { if (!doc.querySelector('.cm-chat-sort-menu')) { sortBtn.style.opacity = '0.5'; sortBtn.style.borderColor = 'transparent'; } };
         sortBtn.onclick = (e) => { e.stopPropagation(); showChatSortMenu(modal, sortBtn, renderList); };
-
+        
         modal.querySelector('#cmNewChatBtn').onclick = () => {
             close();
             launchChat(char, '');
@@ -27767,7 +30367,7 @@ return () => {
                 cachedHistory = history;
             }
             history = sortChatHistory(char, history);
-
+            
             var fragment = doc.createDocumentFragment();
             if (history.length === 0) {
                 var emptyDiv = doc.createElement('div');
@@ -27777,17 +30377,17 @@ return () => {
                 history.forEach(h => {
                     const item = doc.createElement('div');
                     item.style.cssText = 'padding:calc(10px * var(--cm-detail-font-scale, 1)) calc(12px * var(--cm-detail-font-scale, 1));border:1px solid var(--cm-border);border-radius:8px;display:flex;justify-content:space-between;align-items:center;background:var(--cm-bg);cursor:pointer;transition:all 0.2s;';
-
+                    
                     item.onmouseenter = () => item.style.borderColor = 'var(--cm-active)';
                     item.onmouseleave = () => item.style.borderColor = 'var(--cm-border)';
-
+                    
                     const base = char.fileName.replace(/\.[^.]+$/, '');
                     let chatName = h.file_name.replace(base + ' - ', '').replace(/\.jsonl$/i, '');
                     if (!chatName || chatName === h.file_name) chatName = h.file_name.replace(/\.jsonl$/i, '');
                     if (!chatName) chatName = '默认对话';
-
+                    
                     const dateStr = h.last_mes ? new Date(h.last_mes).toLocaleString() : '未知时间';
-
+                    
                     const aliasKey = `${char.fileName}__${h.file_name}`;
                     const displayName = state.chatAliases[aliasKey] || chatName;
 
@@ -27810,7 +30410,7 @@ return () => {
                     const nameEl = info.querySelector('.cm-chat-name');
                     const hasAlias = !!state.chatAliases[aliasKey];
                     const currentVal = state.chatAliases[aliasKey] || chatName;
-
+                    
                     const btn = info.querySelector('.cm-chat-edit');
                     if (btn) {
                         btn.innerHTML = cmIcon('save');
@@ -27832,7 +30432,7 @@ return () => {
                     input.onclick = (ev) => ev.stopPropagation();
                     input.onmousedown = (ev) => ev.stopPropagation();
                     input.onmouseup = (ev) => ev.stopPropagation();
-
+                    
                     const save = async () => {
                         const newVal = input.value.trim();
                         if (newVal && newVal !== chatName) {
@@ -27847,10 +30447,10 @@ return () => {
                         }
                         renderList();
                     };
-
+                    
                     input.onkeydown = (ev) => { if(ev.key === 'Enter') save(); };
                     input.addEventListener('dblclick', (ev) => { ev.stopPropagation(); save(); });
-
+                    
                     if (nameEl) {
                         nameEl.replaceWith(input);
                         input.focus();
@@ -27862,10 +30462,10 @@ return () => {
 
                 const nameEl = info.querySelector('.cm-chat-name');
                 if (nameEl) nameEl.ondblclick = startEdit;
-
+                
                 const editBtn = info.querySelector('.cm-chat-edit');
                 if (editBtn) editBtn.onclick = startEdit;
-
+                
                 const actionsDiv = doc.createElement('div');
                 actionsDiv.style.display = 'flex';
                 actionsDiv.style.gap = '8px';
@@ -27906,13 +30506,13 @@ return () => {
                         } catch (err) { notify('删除失败: ' + err.message, 'error'); }
                     }
                 };
-
+                
                 actionsDiv.appendChild(delBtn);
                 actionsDiv.appendChild(playBtn);
-
+                
                 item.style.cursor = 'default';
                 item.onclick = null;
-
+                
                 item.appendChild(info);
                 item.appendChild(actionsDiv);
                 fragment.appendChild(item);
@@ -27930,7 +30530,7 @@ return () => {
                 return;
             }
             if (!await showConfirm(`发现 ${targets.length} 个空聊，确定全部删除吗？`)) return;
-
+            
             let deleted = 0;
             const btn = modal.querySelector('#cmCleanChatBtn');
             const originalText = btn.innerHTML;
@@ -27954,7 +30554,7 @@ return () => {
             notify(`已清理 ${deleted} 个聊天` + (failed > 0 ? `，${failed} 个失败` : ''), failed > 0 ? 'warning' : 'success');
             renderList(true);
         };
-
+        
         renderList();
     }
 
@@ -27995,1151 +30595,6 @@ return () => {
         }
     }
 
-    function createModal() {
-        if (doc.getElementById(MODAL_ID)) return;
-        const m = doc.createElement('div');
-        m.id = MODAL_ID;
-        m.className = 'cm-theme-' + state.themeMode + (state.isWindowMode ? ' cm-window-mode' : '') + (!state.isPC && !state.isTablet ? ' cm-mobile' : '') + ' cm-tagstyle-' + state.cardTagStyle;
-        m.style.setProperty('--cm-font-scale', state.fontSizeScale);
-        m.style.setProperty('--cm-sidebar-font-scale', state.sidebarFontScale);
-        m.style.setProperty('--cm-settings-ui-scale', state.settingsUIScale);
-        m.style.setProperty('--cm-detail-ui-scale', state.detailUIScale);
-        m.style.setProperty('--cm-detail-info-font-scale', state.detailInfoFontScale);
-        m.style.setProperty('--cm-detail-body-font-scale', state.detailBodyFontScale);
-        m.style.setProperty('--cm-detail-font-scale', state.detailBodyFontScale);
-        m.style.setProperty('--cm-detail-meta-mobile-cols', state.detailMetaMobileCols);
-        m.style.setProperty('--cm-header-btn-scale', state.headerBtnScale);
-
-        if (state.isPC || state.isTablet) {
-            if (state.winW > 100 || state.winW < 20) state.winW = 80;
-            if (state.winH > 100 || state.winH < 20) state.winH = 80;
-
-            if (!state.isWindowLocked) {
-                const maxW = parentWin.innerWidth || window.innerWidth;
-                const maxH = parentWin.innerHeight || window.innerHeight;
-                if (!state.isWindowLocked) {
-                    if (state.winX < -maxW + 100 || state.winX > maxW - 100) state.winX = 100;
-                    if (state.winY < 0 || state.winY > maxH - 50) state.winY = 50;
-                }
-            }
-        }
-
-        if (state.winState === 0) {
-            const ww = parentWin.innerWidth || window.innerWidth, wh = parentWin.innerHeight || window.innerHeight;
-            const pxW = ww * (state.winW / 100);
-            const pxH = wh * (state.winH / 100);
-            state.winX = Math.max(0, (ww - pxW) / 2);
-            state.winY = Math.max(0, (wh - pxH) / 2);
-            state.winState = 1;
-            localStorage.setItem('cm2_win_state', 1);
-            localStorage.setItem('cm2_win_x', state.winX);
-            localStorage.setItem('cm2_win_y', state.winY);
-        }
-        m.style.setProperty('--cm-win-w', state.winW + '%');
-        m.style.setProperty('--cm-win-h', state.winH + '%');
-        m.style.left = state.winX + 'px';
-        m.style.top = state.winY + 'px';
-
-        let pcBtns = '';
-        if (state.isPC || state.isTablet) {
-            pcBtns = '<button class="cm-header-btn" id="cmLockBtn" title="' + (state.isWindowLocked ? '解锁位置' : '锁定位置') + '">' + (state.isWindowLocked ? cmIcon('lock') : cmIcon('unlock')) + '</button><button class="cm-header-btn" id="cmWinToggleBtn" title="切换窗口">' + cmIcon('window') + '</button>';
-        }
-
-        m.innerHTML = '<div class="cm-dialog">'
-            + '<div class="cm-header">'
-            + '<div class="cm-header-left">'
-            + '<span id="cmSfwToggle" class="cm-brand-btn" title="长按切换 SFW 隐私模式">' + cmIcon('card') + '</span>'
-            + '<div class="cm-brand-meta"><span class="cm-brand-title">角色卡管理</span><span id="cmHeaderStats" class="cm-header-stats">0 张</span></div>'
-            + '</div>'
-            + '<div class="cm-header-actions">'
-            + '<button type="button" class="cm-header-btn" id="cmThemeQuickBtn" title="切换浅色 / 深色"></button>'
-            + pcBtns
-            + '<button type="button" class="cm-header-btn" id="cmScanBtn" title="短按增量刷新 · 长按强制全量刷新"><span class="cm-scan-icon">↻</span></button>'
-            + '<button type="button" class="cm-header-btn cm-settings-btn" id="cmOpenSettings" title="设置">' + cmIcon('settings') + '</button>'
-            + '<button type="button" class="cm-close" title="关闭">×</button>'
-            + '</div></div>'
-            + '<div class="cm-nav-wrap"><div class="cm-nav-bar" id="cmNavBar">'
-            + '<button type="button" class="cm-nav-btn active" data-nav="cards" id="cmNavCards">' + cmIconText('grid', '角色卡') + '</button>'
-            + '<button type="button" class="cm-nav-btn" data-nav="tagManager" id="cmOpenTagManager">' + cmIconText('tag', '标签') + '</button>'
-            + '<button type="button" class="cm-nav-btn" data-nav="worldBook" id="cmOpenWorldBook">' + cmIconText('book', '世界书') + '</button>'
-            + '</div></div>'
-            + '<div class="cm-toolbar"><div class="cm-toolbar-row">'
-            + '<div class="cm-search-wrap">'
-            + '<button type="button" class="cm-search-icon" id="cmRandomDice" title="随机抽取 (长按设置条件)">' + cmIcon('dice') + '</button>'
-            + '<input type="text" class="cm-search-input" id="cmSearchInput" placeholder="搜索角色、作者、标签…">'
-            + '<button type="button" class="cm-search-clear" id="cmSearchClear" title="清空">×</button>'
-            + '<button type="button" class="cm-search-preset-inline" id="cmSearchPresetBtn" title="搜索预设">' + cmIcon('bookmark') + '</button>'
-            + '</div>'
-            + '<div class="cm-tool-actions">'
-            + '<button type="button" class="cm-btn cm-btn-secondary cm-tool-btn" id="cmSortMenuBtn" title="排序方式">⇅</button>'
-            + '<button type="button" class="cm-btn cm-btn-secondary cm-tool-btn" id="cmImportBtn" title="短按文件导入 · 长按链接导入">' + cmIcon('upload') + '</button>'
-            + '<button type="button" class="cm-btn cm-btn-secondary cm-tool-btn" id="cmBtnSelectMode" title="批量多选模式">' + cmIcon('select') + '</button>'
-            + '</div></div></div>'
-            + '<div class="cm-batch" id="cmBatchBar"><div class="cm-batch-group"><span>已选 <strong id="cmSelectedCount">0</strong></span><div class="cm-divider-v"></div>'
-            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmSelectAll">全选</button>'
-            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmInverseSel">反选</button>'
-            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmClearSel">取消</button>'
-            + '</div><div class="cm-batch-group">'
-            + '<button type="button" class="cm-btn cm-btn-primary" id="cmBatchTag">标签</button>'
-            + '<button type="button" class="cm-btn cm-btn-primary" id="cmBatchAuthor" title="批量修改作者">作者</button>'
-            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmBatchFav" title="批量收藏">' + ICONS.star + '</button>'
-            + '<button type="button" class="cm-btn cm-btn-secondary" id="cmBackupSel" title="批量打包导出">' + ICONS.download + '</button>'
-            + '<button type="button" class="cm-btn cm-btn-danger" id="cmDelSel" title="批量删除">' + ICONS.trash + '</button>'
-            + '</div></div>'
-            + '<div class="cm-main"><div class="cm-sidebar" id="cmTagSidebar"></div>'
-            + '<div class="cm-body" id="cmBody">' + renderEmptyState('folder', '还没有角色卡', '点击下方按钮加载角色列表', '<button type="button" class="cm-btn cm-btn-primary" id="cmEmptyScanBtn">' + cmIconText('refresh', '加载角色列表') + '</button>') + '</div>'
-            + '<div class="cm-body" id="cmSettingsBody" style="display:none"></div>'
-            + '<div class="cm-body" id="cmTagManagerBody" style="display:none"></div>'
-            + '<div class="cm-body" id="cmWorldBookBody" style="display:none"></div>'
-            + '</div></div>';
-
-        const themeBtnInit = m.querySelector('#cmThemeQuickBtn');
-        if (themeBtnInit) themeBtnInit.innerHTML = state.isDarkMode ? cmIcon('sun') : cmIcon('moon');
-        const emptyScanBtn = m.querySelector('#cmEmptyScanBtn');
-        if (emptyScanBtn) emptyScanBtn.onclick = function() { scan(); };
-
-        m.querySelector('.cm-close').onclick = closeModal;
-        const themeQuickBtn = m.querySelector('#cmThemeQuickBtn');
-        if (themeQuickBtn) {
-            themeQuickBtn.title = state.isDarkMode ? '切换为浅色模式' : '切换为深色模式';
-            themeQuickBtn.onclick = () => toggleThemeDayNight();
-        }
-
-        const sfwToggle = m.querySelector('#cmSfwToggle');
-        if (sfwToggle) {
-            bindLongPress(sfwToggle, () => {
-                state.isSfwMode = !state.isSfwMode;
-                localStorage.setItem('cm_sfw_mode', state.isSfwMode ? 'true' : 'false');
-                if (state.isSfwMode) {
-                    doc.body.classList.add('cm-sfw-mode');
-                    notify('SFW 模式已开启', 'success');
-                } else {
-                    doc.body.classList.remove('cm-sfw-mode');
-                    notify('SFW 模式已关闭', 'info');
-                }
-            }, null, { preventDefault: true, stopPropagation: true });
-        }
-
-        if (state.isPC || state.isTablet) {
-
-            const winBtn = m.querySelector('#cmWinToggleBtn');
-            if (winBtn) {
-                winBtn.onclick = () => {
-                    state.isWindowMode = !state.isWindowMode;
-                    saveWindowState();
-                    updateWindowStyle();
-                };
-            }
-
-            const lockBtn = m.querySelector('#cmLockBtn');
-            if (lockBtn) {
-                lockBtn.onclick = () => {
-                    state.isWindowLocked = !state.isWindowLocked;
-                    localStorage.setItem('cm2_window_locked', state.isWindowLocked);
-                    lockBtn.innerHTML = state.isWindowLocked ? cmIcon('lock') : cmIcon('unlock');
-                    lockBtn.title = state.isWindowLocked ? '解锁位置' : '锁定位置';
-                    notify(state.isWindowLocked ? '窗口位置已锁定' : '窗口位置已解锁', 'info');
-                };
-            }
-
-            const header = m.querySelector('.cm-header');
-
-            const bindDrag = (target, moveTarget) => {
-                let startX = 0, startY = 0;
-                let initLeft = 0, initTop = 0;
-                let isDragging = false;
-                let hasMoved = false;
-
-                const onMouseDown = (e) => {
-                    if (!state.isWindowMode || state.isWindowLocked) return;
-                    if (e.target.closest('.cm-header-btn') || e.target.closest('.cm-close')) return;
-                    if (e.button !== 0) return;
-
-                    e.preventDefault(); e.stopPropagation();
-                    startDrag(e.clientX, e.clientY);
-                    doc.addEventListener('mousemove', onMouseMove);
-                    doc.addEventListener('mouseup', onMouseUp);
-                };
-
-                const onMouseMove = (e) => {
-                    if (!isDragging) return;
-                    e.preventDefault();
-                    moveDrag(e.clientX, e.clientY);
-                };
-
-                const onMouseUp = (e) => {
-                    if (!isDragging) return;
-                    endDrag(e);
-                    doc.removeEventListener('mousemove', onMouseMove);
-                    doc.removeEventListener('mouseup', onMouseUp);
-                };
-
-                const onTouchStart = (e) => {
-                    if (!state.isWindowMode || state.isWindowLocked) return;
-                    if (e.target.closest('.cm-header-btn') || e.target.closest('.cm-close')) return;
-
-                    if (e.cancelable) e.preventDefault(); e.stopPropagation();
-                    startDrag(e.touches[0].clientX, e.touches[0].clientY);
-                    doc.addEventListener('touchmove', onTouchMove, { passive: false });
-                    doc.addEventListener('touchend', onTouchEnd, { passive: false });
-                    doc.addEventListener('touchcancel', onTouchEnd, { passive: false });
-                };
-
-                const onTouchMove = (e) => {
-                    if (!isDragging) return;
-                    if (e.cancelable) e.preventDefault(); e.stopPropagation();
-                    moveDrag(e.touches[0].clientX, e.touches[0].clientY);
-                };
-
-                const onTouchEnd = (e) => {
-
-                    doc.removeEventListener('touchmove', onTouchMove);
-                    doc.removeEventListener('touchend', onTouchEnd);
-                    doc.removeEventListener('touchcancel', onTouchEnd);
-                    if (!isDragging) return;
-                    endDrag(e);
-                };
-
-                const startDrag = (x, y) => {
-                    const rect = moveTarget.getBoundingClientRect();
-                    initLeft = rect.left; initTop = rect.top;
-
-                    moveTarget.style.right = 'auto'; moveTarget.style.bottom = 'auto';
-                    moveTarget.style.left = initLeft + 'px'; moveTarget.style.top = initTop + 'px';
-                    moveTarget.style.width = state.winW + '%'; moveTarget.style.height = state.winH + '%';
-                    moveTarget.style.transition = 'none';
-
-                    startX = x; startY = y;
-                    isDragging = true; hasMoved = false;
-                };
-
-                const moveDrag = (x, y) => {
-                    const dx = x - startX; const dy = y - startY;
-                    if (!hasMoved && Math.hypot(dx, dy) > 5) {
-                        hasMoved = true;
-                    }
-
-                    if (hasMoved) {
-                        let nl = initLeft + dx; let nt = initTop + dy;
-                        const maxW = parentWin.innerWidth || window.innerWidth;
-                        const maxH = parentWin.innerHeight || window.innerHeight;
-                        const rect = moveTarget.getBoundingClientRect();
-
-                        if (nl < -rect.width + 30) nl = -rect.width + 30;
-                        if (nl > maxW - 30) nl = maxW - 30;
-                        if (nt < 0) nt = 0;
-                        if (nt > maxH - 30) nt = maxH - 30;
-
-                        moveTarget.style.left = nl + 'px'; moveTarget.style.top = nt + 'px';
-                    }
-                };
-
-                const endDrag = (e) => {
-                    isDragging = false;
-                    moveTarget.style.transition = '';
-
-                    if (hasMoved) {
-                        state.winX = parseFloat(moveTarget.style.left);
-                        state.winY = parseFloat(moveTarget.style.top);
-                        saveWindowState();
-                    }
-                };
-
-                target.addEventListener('mousedown', onMouseDown);
-                target.addEventListener('touchstart', onTouchStart, { passive: false });
-            };
-
-            bindDrag(header, m);
-        }
-
-        const scanBtn = m.querySelector('#cmScanBtn');
-        if (scanBtn) {
-            bindLongPress(scanBtn, async () => {
-                if (state.isScanning) return;
-                if (!await showConfirm('确定强制全量刷新？\n这将清空当前缓存并重新拉取所有角色卡。')) return;
-                state.characters = [];
-                invalidateCharacterCaches();
-                await scan();
-            }, () => { scan(); }, { preventDefault: true, stopPropagation: true });
-        }
-
-        const importBtn = m.querySelector('#cmImportBtn');
-        bindLongPress(importBtn, () => showUrlImportModal(), async (e) => {
-            const btn = parentWin.document.getElementById('character_import_button');
-            const input = parentWin.document.getElementById('character_import_file');
-
-            if (btn && input) {
-                input.setAttribute('multiple', 'multiple');
-                if (parentWin.getCharacters) await parentWin.getCharacters();
-                const oldLen = getSTCharacters().length;
-
-                const handleChange = () => {
-                    monitorImportProgress(oldLen);
-                };
-
-                input.addEventListener('change', handleChange, { once: true });
-                btn.click();
-            } else {
-                notify('未找到导入功能', 'error');
-            }
-        });
-
-        const cmBody = m.querySelector('#cmBody');
-        let dragCounter = 0;
-
-        m.addEventListener('dragenter', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            dragCounter++;
-            m.classList.add('cm-drag-over');
-        });
-
-        m.addEventListener('dragleave', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            dragCounter--;
-            if (dragCounter === 0) {
-                m.classList.remove('cm-drag-over');
-            }
-        });
-
-        m.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = 'copy';
-        });
-
-        m.addEventListener('drop', async (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            m.classList.remove('cm-drag-over');
-            dragCounter = 0;
-
-            if (!e.dataTransfer.types.includes('Files')) return;
-
-            const files = Array.from(e.dataTransfer.files);
-            if (!files.length) return;
-
-            const validFiles = files.filter(f =>
-                f.type === 'image/png' ||
-                f.type === 'application/json' ||
-                f.type === 'application/x-zip-compressed' ||
-                f.name.endsWith('.png') ||
-                f.name.endsWith('.json') ||
-                f.name.endsWith('.zip')
-            );
-
-            if (validFiles.length === 0) {
-                notify('仅支持 PNG / JSON / ZIP 文件', 'warning');
-                return;
-            }
-
-            const input = parentWin.document.getElementById('character_import_file');
-            if (input) {
-                if (parentWin.getCharacters) await parentWin.getCharacters();
-                const startCount = getSTCharacters().length;
-
-                const dt = new DataTransfer();
-                validFiles.forEach(file => dt.items.add(file));
-                input.files = dt.files;
-
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-
-                notify(`正在处理 ${validFiles.length} 个文件...`, 'info');
-
-                monitorImportProgress(startCount);
-            } else {
-                notify('未找到导入接口，无法拖拽导入', 'error');
-            }
-        });
-
-        m.addEventListener('paste', async (e) => {
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-
-            const text = (e.clipboardData || window.clipboardData).getData('text');
-            if (!text) return;
-
-            const urls = text.match(/https?:\/\/(?:(?!https?:\/\/)[^\s"'])+/g);
-            if (urls && urls.length > 0) {
-                e.preventDefault();
-                if (await showConfirm(`检测到 ${urls.length} 个链接，是否尝试导入？`)) {
-                    importFromUrls(urls);
-                }
-            }
-        });
-
-        const sidebar = m.querySelector('#cmTagSidebar');
-        let lastHoverTag = null;
-
-        let startW = 0;
-        let startX = 0;
-        let rafId = null;
-
-        const mainContent = sidebar.nextElementSibling || sidebar.parentElement.querySelector('.cm-main');
-
-        const bindSidebarResize = (container) => {
-            let startX = 0;
-            let startW = 0;
-            let isResizing = false;
-
-            let pressTimer = null;
-
-            const onMove = (e) => {
-                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-                if (!isResizing) {
-                    if (Math.abs(clientX - startX) > 10) {
-                        clearTimeout(pressTimer);
-                    }
-                    return;
-                }
-                e.preventDefault();
-
-                const nw = Math.max(40, Math.min(500, startW + (clientX - startX)));
-                state.sidebarWidth = nw;
-                container.style.width = nw + 'px';
-
-                const fs = Math.max(12, Math.min(20, 13 + (nw - 150) / 40));
-                container.style.setProperty('--sb-fs', fs.toFixed(1) + 'px');
-
-                if (nw < 75) {
-                    if (!container.classList.contains('sys-compact')) container.classList.add('sys-compact');
-                } else {
-                    container.classList.remove('sys-compact');
-                    const checkEl = container.querySelector('.cm-tag-item[data-tag="untagged"] .cm-tag-name') ||
-                                    container.querySelector('.cm-tag-item[data-tag="all"] .cm-tag-name');
-                    if (checkEl && checkEl.scrollWidth > checkEl.clientWidth) {
-                        container.classList.add('sys-compact');
-                    }
-                }
-            };
-
-            const onUp = () => {
-                clearTimeout(pressTimer);
-
-                doc.removeEventListener('mousemove', onMove);
-                doc.removeEventListener('mouseup', onUp);
-                doc.removeEventListener('touchmove', onMove);
-                doc.removeEventListener('touchend', onUp);
-                doc.removeEventListener('touchcancel', onUp);
-                if (!isResizing) return;
-                isResizing = false;
-
-                container.classList.remove('resizing');
-                doc.getElementById('cmBody').classList.remove('resizing');
-
-                if (mainContent) {
-                    mainContent.classList.remove('layout-locked');
-                    mainContent.style.minHeight = '';
-                }
-
-                localStorage.setItem('cm_sidebar_width', state.sidebarWidth);
-            };
-
-            const start = (e) => {
-                if (!e.target.classList.contains('cm-sidebar-resize-handle')) return;
-                if (e.type === 'mousedown' && e.button !== 0) return;
-
-                e.preventDefault();
-                e.stopPropagation();
-
-                startX = e.touches ? e.touches[0].clientX : e.clientX;
-                startW = container.offsetWidth;
-
-                const beginDrag = () => {
-                    isResizing = true;
-
-                    container.classList.add('resizing');
-                    doc.getElementById('cmBody').classList.add('resizing');
-
-                    if (mainContent) {
-                        mainContent.classList.add('layout-locked');
-                        mainContent.style.minHeight = mainContent.offsetHeight + 'px';
-                    }
-                };
-
-                if (e.type === 'touchstart') {
-                    pressTimer = setTimeout(beginDrag, 200);
-                } else {
-                    beginDrag();
-                }
-
-                doc.addEventListener('mousemove', onMove);
-                doc.addEventListener('mouseup', onUp);
-                doc.addEventListener('touchmove', onMove, { passive: false });
-                doc.addEventListener('touchend', onUp);
-                doc.addEventListener('touchcancel', onUp);
-            };
-
-            container.addEventListener('mousedown', start);
-            container.addEventListener('touchstart', start, { passive: false });
-        };
-
-        bindSidebarResize(sidebar);
-
-        const selectModeBtn = m.querySelector('#cmBtnSelectMode');
-        if (selectModeBtn) {
-            selectModeBtn.onclick = function() {
-                if (state.isBatchSelectMode || state.selectedCards.size > 0) {
-                    state.isBatchSelectMode = false;
-                    state.selectedCards.clear();
-                } else {
-                    state.isBatchSelectMode = true;
-                }
-                updateBatchBar();
-            };
-        }
-
-        const isPanelView = (view) => view === 'settings' || view === 'tagManager' || view === 'worldBook';
-        const clearPanelButtons = () => {
-            ['cmOpenSettings', 'cmOpenTagManager', 'cmOpenWorldBook'].forEach(id => {
-                const btn = m.querySelector('#' + id);
-                if (btn) btn.classList.remove('active');
-            });
-        };
-        const restoreLastListView = () => {
-            if (state.lastView && !isPanelView(state.lastView)) {
-                state.currentView = state.lastView;
-                state.currentTag = state.lastTag;
-            } else {
-                state.currentView = 'all';
-                state.currentTag = null;
-                if (state.activeTags) state.activeTags.clear();
-            }
-            clearPanelButtons();
-        };
-        const openPanelView = (viewName, button) => {
-            const body = doc.getElementById('cmBody');
-            state.skipSaveScroll = true;
-            if (state.currentView === viewName) {
-                restoreLastListView();
-            } else {
-                if (body && !isPanelView(state.currentView)) {
-                    state.scrollHistory[state.currentView] = body.scrollTop;
-                    state.lastView = state.currentView;
-                    state.lastTag = state.currentTag;
-                }
-                state.scrollHistory[viewName] = 0;
-                state.currentView = viewName;
-                clearPanelButtons();
-                if (button) button.classList.add('active');
-            }
-            renderView();
-            renderTagSidebar();
-        };
-        window._cmReturnToListView = () => {
-            state.skipSaveScroll = true;
-            restoreLastListView();
-            renderView();
-            renderTagSidebar();
-        };
-
-        const navCardsBtn = m.querySelector('#cmNavCards');
-        if (navCardsBtn) {
-            navCardsBtn.onclick = function() {
-                if (isPanelView(state.currentView)) {
-                    restoreLastListView();
-                    renderView();
-                    renderTagSidebar();
-                } else {
-                    const b = doc.getElementById('cmBody');
-                    if (b) b.scrollTop = 0;
-                }
-            };
-        }
-
-        m.querySelector('#cmOpenSettings').onclick = function() {
-            openPanelView('settings', this);
-        };
-
-        m.querySelector('#cmOpenTagManager').onclick = function() {
-            openPanelView('tagManager', this);
-        };
-
-        m.querySelector('#cmOpenWorldBook').onclick = function() {
-            openPanelView('worldBook', this);
-        };
-
-        m.querySelector('#cmSortMenuBtn').onclick = showSortMenu;
-
-        const presetBtn = m.querySelector('#cmSearchPresetBtn');
-        if (presetBtn) presetBtn.onclick = function() { showSearchPresetMenu(this); };
-
-        const diceBtn = m.querySelector('#cmRandomDice');
-        if (diceBtn) {
-            bindLongPress(diceBtn, () => showRandomModeMenu(diceBtn), () => executeRandomPick());
-        }
-
-        const searchInput = m.querySelector('#cmSearchInput');
-        const searchClear = m.querySelector('#cmSearchClear');
-        let searchTimeout;
-
-        const toggleClearBtn = () => {
-            searchClear.style.display = searchInput.value.length > 0 ? 'block' : 'none';
-        };
-
-        searchInput.oninput = function() {
-            toggleClearBtn();
-            clearTimeout(searchTimeout);
-            searchTimeout = setTimeout(() => {
-                state.searchQuery = this.value.trim();
-                renderView();
-                renderTagSidebar();
-            }, 300);
-        };
-
-        searchClear.onclick = function() {
-            searchInput.value = '';
-            toggleClearBtn();
-            state.searchQuery = '';
-            renderView();
-            renderTagSidebar();
-            searchInput.focus();
-        };
-
-        function updateSelectionUI() {
-            const body = doc.getElementById('cmBody');
-            if (!body) return;
-            const items = body.querySelectorAll('.cm-card, .cm-list-item');
-            items.forEach(el => {
-                const fn = el.dataset.file;
-                if (fn) {
-                    if (state.selectedCards.has(fn)) el.classList.add('cm-sel');
-                    else el.classList.remove('cm-sel');
-                }
-            });
-        }
-
-        m.querySelector('#cmSelectAll').onclick = function() {
-            const currentList = getFilteredList();
-            currentList.forEach(c => state.selectedCards.add(c.fileName));
-            updateSelectionUI();
-            updateBatchBar();
-        };
-
-        m.querySelector('#cmInverseSel').onclick = function() {
-            const currentList = getFilteredList();
-            currentList.forEach(c => {
-                if (state.selectedCards.has(c.fileName)) state.selectedCards.delete(c.fileName);
-                else state.selectedCards.add(c.fileName);
-            });
-            updateSelectionUI();
-            updateBatchBar();
-        };
-
-        m.querySelector('#cmClearSel').onclick = function() {
-            state.isBatchSelectMode = false;
-            state.selectedCards.clear();
-            updateSelectionUI();
-            updateBatchBar();
-        };
-
-        m.querySelector('#cmBatchTag').onclick = showBatchTagDialog;
-
-        const batchAuthorBtn = m.querySelector('#cmBatchAuthor');
-        if (batchAuthorBtn) batchAuthorBtn.onclick = showBatchAuthorDialog;
-
-        m.querySelector('#cmBatchFav').onclick = async function() {
-            if (!state.selectedCards.size) return;
-            const files = Array.from(state.selectedCards);
-            const selectedChars = files.map(fn => state.characters.find(c => c.fileName === fn)).filter(Boolean);
-            const allFaved = selectedChars.length > 0 && selectedChars.every(c => !!c.fav);
-            const doFav = !allFaved;
-            const actionLabel = doFav ? '收藏' : '取消收藏';
-            if (!await showConfirm(`确定批量${actionLabel}已选中的 ${files.length} 张角色卡？`)) return;
-            await runWithConcurrency(files, 4, async (fn) => {
-                const c = state.characters.find(x => x.fileName === fn);
-                if (c && !!c.fav !== doFav) {
-                    await toggleFavorite(fn, !doFav);
-                }
-            });
-            state.isBatchSelectMode = false;
-            state.selectedCards.clear();
-            updateBatchBar();
-            renderView();
-            renderTagSidebar();
-            notify(`已完成批量${actionLabel}`, 'success');
-        };
-
-        m.querySelector('#cmDelSel').onclick = async function() {
-            if (!state.selectedCards.size) return;
-
-            const avatarList = Array.from(state.selectedCards).filter(Boolean);
-            const selectedSet = new Set(avatarList);
-            const selectedChars = avatarList
-                .map(fn => state.characters.find(c => c.fileName === fn))
-                .filter(Boolean);
-
-            if (!avatarList.length || !selectedChars.length) return;
-
-            const verifyWorldBooks = async (deletableWorldInfos) => {
-                const verifiedWorldBooks = new Set();
-                if (deletableWorldInfos.length > 0) {
-                    await runWithConcurrency(deletableWorldInfos, 4, async (wi) => {
-                        try {
-                            await getWorldBookCached(wi);
-                            verifiedWorldBooks.add(wi);
-                        } catch(e) {
-                            console.warn('[CharManager] 批量删除前校验：世界书不存在或无法访问', wi, e);
-                        }
-                    });
-                }
-                return deletableWorldInfos.filter(wi => verifiedWorldBooks.has(wi));
-            };
-
-            const candidateWorldInfos = [];
-            for (const wi of new Set(selectedChars.map(c => c.character_book).filter(Boolean))) {
-                const isSharedWithRemaining = state.characters.some(c => !selectedSet.has(c.fileName) && c.character_book === wi);
-                if (!isSharedWithRemaining) {
-                    candidateWorldInfos.push(wi);
-                }
-            }
-
-            const confirmRes = await showDeleteConfirm(selectedChars[0], {
-                bulk: true,
-                total: avatarList.length,
-                worldInfoCount: candidateWorldInfos.length,
-                worldInfoNames: candidateWorldInfos,
-            });
-            if (!confirmRes || !confirmRes.confirm) return;
-
-            const { delChats, delWi } = confirmRes;
-
-            try {
-                const toastrApi = parentWin.toastr || window.toastr;
-                const showLoaderFn = parentWin.showLoader || window.showLoader;
-                const hideLoaderFn = parentWin.hideLoader || window.hideLoader;
-                let toast = null;
-
-                if (typeof showLoaderFn === 'function') showLoaderFn();
-                if (toastrApi && typeof toastrApi.info === 'function') {
-                    toast = toastrApi.info('正在批量删除角色，请稍候...', '处理中');
-                }
-
-                let deletedCount = 0;
-                const deletedAvatars = [];
-                let deletedWorldInfoCount = 0;
-
-                const verifiedWorldBooksPromise = (delWi && candidateWorldInfos.length > 0)
-                    ? verifyWorldBooks(candidateWorldInfos)
-                    : null;
-
-                await closeChatIfDeletingCurrent(selectedSet);
-                try {
-                    await runWithConcurrency(avatarList, 4, async (avatarUrl) => {
-                        try {
-                            const res = await authFetch('/api/characters/delete', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                    avatar_url: avatarUrl,
-                                    delete_chats: !!delChats
-                                })
-                            });
-                            if (res.ok) {
-                                deletedCount++;
-                                deletedAvatars.push(avatarUrl);
-                            } else {
-                                console.warn('[CharManager] Failed to delete ' + avatarUrl);
-                            }
-                        } catch (err) {
-                            console.error('[CharManager] Error deleting ' + avatarUrl, err);
-                        }
-                    });
-                } finally {
-                    if (toastrApi && toast && typeof toastrApi.clear === 'function') toastrApi.clear(toast);
-                    if (typeof hideLoaderFn === 'function') await hideLoaderFn();
-                }
-
-                if (deletedCount === 0 && avatarList.length > 0) {
-                    throw new Error('全部删除失败');
-                }
-
-                if (verifiedWorldBooksPromise) {
-                    try {
-                        const deletableWorldInfos = await verifiedWorldBooksPromise;
-                        await runWithConcurrency(deletableWorldInfos, 4, async (wi) => {
-                            try {
-                                await authFetch('/api/worldinfo/delete', {
-                                    method: 'POST',
-                                    body: JSON.stringify({ name: wi })
-                                });
-                                invalidateWorldBookCache(wi);
-                                deletedWorldInfoCount++;
-                            } catch (e) {
-                                console.error('[CharManager] 删除世界书失败', e);
-                            }
-                        });
-                    } catch (e) {
-                        console.warn('[CharManager] 世界书清理异常', e);
-                    }
-                }
-
-                if (deletedWorldInfoCount > 0) {
-                    try {
-                        if (parentWin.SillyTavern && parentWin.SillyTavern.getContext) {
-                            const context = parentWin.SillyTavern.getContext();
-                            if (typeof context.updateWorldInfoList === 'function') {
-                                await context.updateWorldInfoList();
-                            }
-                        }
-                    } catch (e) { }
-
-                    notify('已清理 ' + deletedWorldInfoCount + ' 个关联世界书', 'info');
-                }
-
-                const deletedSet = new Set(deletedAvatars);
-                state.characters = state.characters.filter(c => !deletedSet.has(c.fileName));
-                invalidateCharacterCaches();
-
-                cleanupDeletedCharTraces(deletedAvatars);
-
-                if (parentWin.characters && Array.isArray(parentWin.characters)) {
-                    parentWin.characters = parentWin.characters.filter(c => !deletedSet.has(c.avatar));
-                }
-
-                if (state.currentDetailChar && deletedSet.has(state.currentDetailChar.fileName)) {
-                    const detailOverlay = doc.querySelector('.cm-detail-overlay');
-                    if (detailOverlay) {
-                        detailOverlay.remove();
-                    }
-                    state.currentDetailChar = null;
-                }
-
-                state.isBatchSelectMode = false;
-                state.selectedCards.clear();
-                findDuplicates();
-                updateStats();
-                updateBatchBar();
-                renderTagSidebar();
-                renderView();
-                notify('已删除 ' + deletedCount + ' 个角色', 'success');
-                if (deletedCount < avatarList.length) {
-                    notify((avatarList.length - deletedCount) + ' 个角色删除失败', 'warning');
-                }
-                saveCache();
-
-                setTimeout(() => {
-                    try {
-                        const p = parentWin.SillyTavern && parentWin.SillyTavern.getContext
-                            ? parentWin.SillyTavern.getContext().getCharacters()
-                            : (typeof parentWin.getCharacters === 'function' ? parentWin.getCharacters() : null);
-                        if (p && typeof p.catch === 'function') p.catch(() => {});
-                    } catch (e) { }
-                }, 0);
-            } catch (e) {
-                console.error('[CharManager] Batch delete error', e);
-                notify('批量删除失败: ' + e.message, 'error');
-            }
-        };
-
-        let zipLibPromise = null;
-
-        function getJSZip() {
-            if (window.JSZip) return Promise.resolve(window.JSZip);
-            if (parentWin.JSZip) return Promise.resolve(parentWin.JSZip);
-            if (!zipLibPromise) {
-                zipLibPromise = import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm')
-                    .then(function(mod) {
-                        if (!window.JSZip) window.JSZip = mod.default;
-                        return mod.default;
-                    })
-                    .catch(function(e) { zipLibPromise = null; throw e; });
-            }
-            return zipLibPromise;
-        }
-
-        m.querySelector('#cmBackupSel').onclick = async function() {
-            const files = Array.from(state.selectedCards);
-            if (!files.length) return;
-
-            const btn = this;
-            const originalText = btn.innerHTML;
-            btn.disabled = true;
-
-            try {
-                let JSZip = window.JSZip || parentWin.JSZip;
-                if (!JSZip) {
-                    notify('正在加载压缩库...', 'info');
-                    JSZip = await getJSZip();
-                }
-                const zip = new JSZip();
-                const folder = zip.folder("characters");
-
-                let processed = 0;
-                let failed = 0;
-
-                const BATCH = 20;
-                const MAX_RETRY = 2;
-                const queue = files.slice();
-                let sliceStart = 0;
-                while (sliceStart < queue.length) {
-                    const slice = queue.slice(sliceStart, sliceStart + BATCH);
-                    sliceStart += BATCH;
-                    const fresh = await runWithConcurrency(slice, BATCH, async (fn) => {
-                        for (let attempt = 1; attempt <= MAX_RETRY; attempt++) {
-                            try {
-                                const r = await authFetch('/characters/' + encodeURIComponent(fn));
-                                if (r.ok) {
-                                    const blob = await r.blob();
-                                    if (blob.size > 0) {
-                                        folder.file(fn, blob);
-                                        return { ok: true };
-                                    }
-                                }
-                            } catch (err) {   }
-                            if (attempt < MAX_RETRY) await new Promise(res => setTimeout(res, 400 * attempt));
-                        }
-                        return { ok: false, fn: fn };
-                    });
-                    processed += fresh.length;
-                    btn.innerHTML = cmIconText('box', processed + '/' + files.length);
-                    const failedNames = fresh.filter(x => !x.ok).map(x => x.fn);
-                    if (failedNames.length && sliceStart < queue.length) {
-                        queue.push.apply(queue, failedNames);
-                    } else {
-                        failed += failedNames.length;
-                    }
-                    await new Promise(res => setTimeout(res, 0));
-                }
-
-                if (failed === files.length) throw new Error('所有角色卡获取失败，请检查网络后重试');
-
-                btn.innerHTML = cmIconText('box', '0%');
-                await new Promise(r => setTimeout(r, 50));
-
-                const content = await zip.generateAsync({
-                    type: "blob",
-                    compression: "STORE"
-                }, (meta) => {
-                    btn.innerHTML = cmIconText('box', meta.percent.toFixed(0) + '%');
-                });
-
-                const zipName = `characters_export_${new Date().toISOString().slice(0,10)}.zip`;
-                const url = URL.createObjectURL(content);
-
-                const a = doc.createElement('a');
-                a.href = url;
-                a.download = zipName;
-                doc.body.appendChild(a);
-                a.click();
-
-                setTimeout(() => {
-                    a.remove();
-                    window.URL.revokeObjectURL(url);
-                }, 60000);
-
-                if (failed > 0) notify(`ZIP 已生成（${failed} 张卡获取失败），正在唤起下载...`, 'warn');
-                else notify('ZIP 已生成，正在唤起下载...', 'success');
-            } catch(e) {
-                console.error(e);
-                notify('打包失败: ' + e.message, 'error');
-            } finally {
-                btn.innerHTML = originalText;
-                btn.disabled = false;
-                state.isBatchSelectMode = false;
-                state.selectedCards.clear();
-                updateBatchBar();
-                renderView();
-            }
-        };
-
-        doc.body.appendChild(m);
-        if (state.isPC || state.isTablet) updateWindowStyle();
-    }
-
-    function updateLayoutMode() {
-        const m = doc.getElementById(MODAL_ID);
-        if (!m) return;
-        const main = m.querySelector('.cm-main');
-        const sidebar = doc.getElementById('cmTagSidebar');
-
-        if (!main || !sidebar) return;
-
-        const prevM = main.style.transition;
-        const prevS = sidebar.style.transition;
-        main.style.transition = 'none';
-        sidebar.style.transition = 'none';
-
-        if (state.tagBarMode === 'top') {
-            main.classList.add('cm-layout-top');
-            sidebar.classList.remove('closed');
-            sidebar.style.width = '';
-            main.classList.remove('sidebar-closed');
-        } else {
-            main.classList.remove('cm-layout-top');
-            sidebar.classList.remove('closed');
-            sidebar.style.width = state.sidebarWidth + 'px';
-            main.classList.remove('sidebar-closed');
-        }
-
-        requestAnimationFrame(() => {
-            main.style.transition = prevM;
-            sidebar.style.transition = prevS;
-        });
-        renderTagSidebar();
-    }
-
-    let lastOpenTriggerAt = 0;
-    function openModal() {
-        const now = Date.now();
-        if (now - lastOpenTriggerAt < 180) return;
-        lastOpenTriggerAt = now;
-        try {
-            createModal();
-            const modal = doc.getElementById(MODAL_ID);
-            if (!modal) return;
-            modal.style.display = 'block';
-            applyTheme();
-            const extMenu = doc.getElementById('extensionsMenu') || doc.getElementById('extensions_menu');
-            if (extMenu && extMenu.style.display !== 'none' && extMenu.offsetParent !== null) {
-                try { extMenu.style.display = 'none'; } catch (e) {}
-            }
-
-            const view = parentWin && typeof parentWin.requestAnimationFrame === 'function' ? parentWin : window;
-            view.requestAnimationFrame(() => {
-                try {
-                    loadTags();
-                    if (!state._layoutInitialized) {
-                        state._layoutInitialized = true;
-                        updateLayoutMode();
-                    } else {
-                        renderTagSidebar();
-                    }
-                    syncTopNavAndToolbar();
-                    state.skipSaveScroll = true;
-                    if (state.characters.length > 0) {
-                        findDuplicates();
-                        updateStats();
-                        renderView();
-                        if (state.dedupMethod !== 'name') {
-                            computeAllHashes();
-                        }
-                    } else if (!state.isScanning) {
-                        scan(false);
-                    }
-                } catch (err) {
-                    console.error('[CharManager] openModal render error:', err);
-                }
-            });
-        } catch (err) {
-            console.error('[CharManager] openModal error:', err);
-        }
-    }
-
-    function closeModal() {
-        const m = doc.getElementById(MODAL_ID);
-        if (m) {
-            const body = doc.getElementById('cmBody');
-            if (body && state.currentView !== 'settings' && state.currentView !== 'tagManager' && state.currentView !== 'worldBook') {
-                if (state.rememberScroll) {
-                    state.scrollHistory[state.currentView] = body.scrollTop;
-                } else {
-                    state.scrollHistory[state.currentView] = 0;
-                }
-            }
-            m.style.display = 'none';
-        }
-    }
-
-    function createButton() {
-        const menu = doc.getElementById('extensionsMenu') || doc.getElementById('extensions_menu');
-        if (!menu) {
-            setTimeout(createButton, 600);
-            return;
-        }
-        let btn = doc.getElementById(BUTTON_ID);
-        if (!btn) {
-            btn = doc.createElement('div');
-            btn.id = BUTTON_ID;
-            btn.className = 'list-group-item flex-container flexGap5 interactable';
-            btn.innerHTML = '<span>📇</span><span>角色卡管理</span>';
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                openModal();
-            });
-            menu.prepend(btn);
-        } else if (!menu.contains(btn)) {
-            menu.prepend(btn);
-        }
-        const menuTrigger = doc.getElementById('extensionsMenuButton');
-        if (menuTrigger && !menuTrigger._cmEnsured) {
-            menuTrigger._cmEnsured = true;
-            menuTrigger.addEventListener('click', () => setTimeout(createButton, 60));
-        }
-    }
-
-    function getCurrentPlayingChar() {
-        try {
-            const ctx = getSTContext();
-            const stChars = getSTCharacters();
-            const currentId = ctx ? ctx.characterId : (parentWin.this_chid !== undefined ? parentWin.this_chid : -1);
-            if (!Array.isArray(stChars) || currentId === undefined || currentId === -1 || !stChars[currentId]) return null;
-
-            const stChar = stChars[currentId];
-            const fileName = stChar.avatar || stChar.file_name || stChar.fileName;
-            if (!fileName) return null;
-
-            const cached = state.characters.find(c => c.fileName === fileName);
-            if (cached) return cached;
-
-            return {
-                fileName,
-                name: stChar.name || fileName.replace(/\.[^/.]+$/, ''),
-                avatarUrl: '/characters/' + encodeURIComponent(fileName),
-                fav: !!stChar.fav,
-                date_added: stChar.date_added || 0,
-                create_date: stChar.create_date || 0,
-                date_last_chat: stChar.date_last_chat || stChar.last_chat || 0,
-                character_book: stChar.character_book || (stChar.data && stChar.data.character_book),
-                character_version: stChar.character_version || (stChar.data && stChar.data.character_version)
-            };
-        } catch (e) {
-            return null;
-        }
-    }
-
-    function openCurrentChatManager() {
-        const char = getCurrentPlayingChar();
-        if (!char) {
-            notify('未找到当前游玩角色', 'warning');
-            return;
-        }
-        showChatHistoryModal(char);
-    }
-
-    function openCurrentCharDetail() {
-        const char = getCurrentPlayingChar();
-        if (!char) {
-            notify('未找到当前游玩角色', 'warning');
-            return;
-        }
-        loadTags();
-        showDetail(char);
-    }
-
-    function openCurrentSearchReplace() {
-        const char = getCurrentPlayingChar();
-        if (!char) {
-            notify('未找到当前游玩角色', 'warning');
-            return;
-        }
-        openSearchReplaceModal(char);
-    }
-
-    function bindExternalButtons() {
-        const wrap = typeof errorCatched === 'function' ? errorCatched : (fn) => fn;
-        if (typeof eventOnButton === 'function') {
-            try { eventOnButton('角色卡管理-Like二改', wrap(openModal)); } catch (e) {}
-        }
-        if (typeof eventOn === 'function' && typeof getButtonEvent === 'function') {
-            eventOn(getButtonEvent('角色卡管理-Like二改'), wrap(openModal));
-            eventOn(getButtonEvent('📜'), wrap(openCurrentChatManager));
-            eventOn(getButtonEvent('🪪'), wrap(openCurrentCharDetail));
-            eventOn(getButtonEvent('🔍'), wrap(openCurrentSearchReplace));
-            eventOn(getButtonEvent('📇'), wrap(openModal));
-        }
-    }
 
     async function init() {
         try { if (typeof parentWin.__cmPluginCleanup === 'function') parentWin.__cmPluginCleanup(); } catch (e) { }
@@ -29183,7 +30638,7 @@ return () => {
                     } catch (e) { console.error('Migration failed', e); }
                 }
             }
-
+            
             if (cached) {
                 cached.forEach(function(c) {
                     delete c._translationResult;
@@ -29205,6 +30660,144 @@ return () => {
             if (charMeta) state.charMeta = charMeta;
         } catch (e) { console.error(e); }
 
+
+        let startDist = 0;
+        let isPinching = false;
+  
+        const getDist = (touches) => {
+            const dx = touches[0].clientX - touches[1].clientX;
+            const dy = touches[0].clientY - touches[1].clientY;
+            return Math.hypot(dx, dy);
+        };
+
+        const handleStart = (e) => {
+            if (state.gestureType === 'none') return;
+            if (e.touches.length === 2) {
+                isPinching = true;
+                startDist = getDist(e.touches);
+            }
+        };
+
+        const handleEnd = (e) => {
+            if (!isPinching) return;
+            if (e.touches.length < 2) isPinching = false;
+        };
+
+        const handleMove = (e) => {
+            if (!isPinching || state.gestureType === 'none' || e.touches.length !== 2) return;
+      
+            const currentDist = getDist(e.touches);
+            const diff = currentDist - startDist;
+            const threshold = 100; 
+      
+            let action = null;
+            if (state.gestureType === 'pinch_in' && diff < -threshold) {
+                action = 'toggle';
+            } else if (state.gestureType === 'pinch_out' && diff > threshold) {
+                action = 'toggle';
+            } else if (state.gestureType === 'out_open_in_close') {
+                if (diff > threshold) action = 'open';
+                else if (diff < -threshold) action = 'close';
+            } else if (state.gestureType === 'in_open_out_close') {
+                if (diff < -threshold) action = 'open';
+                else if (diff > threshold) action = 'close';
+            }
+
+            if (action) {
+                isPinching = false;
+
+
+                const wbPanelEl = parentWin.document.querySelector('#enhanced-lorebook-panel');
+                if (wbPanelEl) {
+                    const wbStyle = parentWin.getComputedStyle ? parentWin.getComputedStyle(wbPanelEl) : null;
+                    const wbVisible = wbStyle ? (wbStyle.display !== 'none' && wbStyle.visibility !== 'hidden') : (wbPanelEl.style.display !== 'none');
+                    if (wbVisible) {
+                        const wbCloseFn = (typeof parentWin.closeEnhancedLorebookPanel === 'function')
+                            ? parentWin.closeEnhancedLorebookPanel
+                            : (typeof window.closeEnhancedLorebookPanel === 'function' ? window.closeEnhancedLorebookPanel : null);
+                        if (wbCloseFn) wbCloseFn();
+                        else {
+                            const wbCloseBtn = wbPanelEl.querySelector('.close-button');
+                            if (wbCloseBtn) wbCloseBtn.click();
+                            else wbPanelEl.style.display = 'none';
+                        }
+                        return;
+                    }
+                }
+
+                const imgViewer = doc.querySelector('.cm-image-viewer');
+                if (imgViewer) {
+                    imgViewer.click();
+                    return;
+                }
+
+                const fieldEditOv = doc.querySelector('.cm-field-edit-overlay');
+                if (fieldEditOv) {
+                    if (typeof fieldEditOv._cmClose === 'function') fieldEditOv._cmClose();
+                    else fieldEditOv.remove();
+                    return;
+                }
+
+                const srOv = doc.querySelector('.cm-search-replace-overlay');
+                if (srOv) {
+                    if (typeof srOv._cmCleanup === 'function') srOv._cmCleanup();
+                    srOv.remove();
+                    return;
+                }
+
+                const textOv = doc.querySelector('.cm-text-modal-overlay');
+                if (textOv) {
+                    textOv.remove();
+                    return;
+                }
+
+                const chatOv = doc.querySelector('.cm-modal-overlay');
+                if (chatOv) {
+                    const closeBtn = chatOv.querySelector('.cm-close-btn');
+                    if (closeBtn) closeBtn.click();
+                    else chatOv.remove();
+                    return;
+                }
+
+                const detailOv = doc.querySelector('.cm-detail-overlay');
+                if (detailOv) {
+                    const closeBtn = detailOv.querySelector('.cm-detail-close');
+                    if (closeBtn) closeBtn.click();
+                    else detailOv.remove();
+                    return;
+                }
+
+                const m = doc.getElementById(MODAL_ID);
+                const isOpen = m && m.style.display === 'block';
+                const isPanelOpen = isOpen && (state.currentView === 'settings' || state.currentView === 'tagManager' || state.currentView === 'worldBook');
+                if ((action === 'toggle' || action === 'close') && isPanelOpen) {
+                    if (typeof window._cmReturnToListView === 'function') window._cmReturnToListView();
+                    return;
+                }
+
+                if (action === 'toggle') {
+                    if (isOpen) closeModal();
+                    else openModal();
+                } else if (action === 'open' && !isOpen) {
+                    openModal();
+                } else if (action === 'close' && isOpen) {
+                    closeModal();
+                }
+            }
+        };
+
+        const parentBody = parentWin.document && parentWin.document.body;
+        const localBody = doc.body;
+        if (parentBody) {
+            __cmOn(parentBody, 'touchstart', handleStart, {passive: true});
+            __cmOn(parentBody, 'touchmove', handleMove, {passive: true});
+            __cmOn(parentBody, 'touchend', handleEnd, {passive: true});
+        }
+        if (localBody && localBody !== parentBody) {
+            __cmOn(localBody, 'touchstart', handleStart, {passive: true});
+            __cmOn(localBody, 'touchmove', handleMove, {passive: true});
+            __cmOn(localBody, 'touchend', handleEnd, {passive: true});
+        }
         if (state.autoOpen) setTimeout(openModal, 800);
 
         if (state.autoRefresh) {
@@ -29233,6 +30826,127 @@ return () => {
             setTimeout(() => tryAutoScan(), 2000);
         }
 
+        if (state.isPC) {
+            let rTimer = null;
+            const handleRDown = (e) => {
+                if ((e.key === 'r' || e.key === 'R') && !rTimer && !e.repeat) {
+                    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+                    rTimer = setTimeout(() => {
+                        state.isWindowMode = false;
+                        state.winX = 0;
+                        state.winY = 0;
+                        state.winW = 100;
+                        state.winH = 100;
+                        state.isWindowLocked = false;
+                        localStorage.setItem('cm2_window_locked', 'false');
+                        const lockBtn = doc.getElementById('cmLockBtn');
+                        if (lockBtn) {
+                            lockBtn.innerHTML = cmIcon('unlock');
+                            lockBtn.title = '锁定位置';
+                        }
+                        saveWindowState();
+                        updateWindowStyle();
+                        notify('窗口已重置', 'success');
+                    }, 5000);
+                }
+            };
+            const handleRUp = (e) => {
+                if (e.key === 'r' || e.key === 'R') {
+                    if (rTimer) { clearTimeout(rTimer); rTimer = null; }
+                }
+            };
+            __cmOn(window, 'keydown', handleRDown);
+            __cmOn(window, 'keyup', handleRUp);
+            if (parentWin !== window) {
+                __cmOn(parentWin, 'keydown', handleRDown);
+                __cmOn(parentWin, 'keyup', handleRUp);
+            }
+        }
+
+        const shortcutListener = (e) => {
+            if (!state.openShortcut) return;
+            const parts = [];
+            if (e.ctrlKey) parts.push('Ctrl');
+            if (e.shiftKey) parts.push('Shift');
+            if (e.altKey) parts.push('Alt');
+            if (e.metaKey) parts.push('Meta');
+            const key = e.key.toUpperCase();
+            if (!['CONTROL','SHIFT','ALT','META'].includes(key)) parts.push(key);
+            const sc = parts.join('+');
+            if (sc === state.openShortcut) {
+                e.preventDefault();
+
+                const imgViewer = doc.querySelector('.cm-image-viewer');
+                if (imgViewer) {
+                    imgViewer.click();
+                    return;
+                }
+
+                const fieldEditOv = doc.querySelector('.cm-field-edit-overlay');
+                if (fieldEditOv) {
+                    if (typeof fieldEditOv._cmClose === 'function') fieldEditOv._cmClose();
+                    else fieldEditOv.remove();
+                    return;
+                }
+
+                const srOv = doc.querySelector('.cm-search-replace-overlay');
+                if (srOv) {
+                    if (typeof srOv._cmCleanup === 'function') srOv._cmCleanup();
+                    srOv.remove();
+                    return;
+                }
+
+                const textOv = doc.querySelector('.cm-text-modal-overlay');
+                if (textOv) {
+                    if (typeof closeTextModalOverlay === 'function') closeTextModalOverlay(textOv);
+                    else textOv.remove();
+                    return;
+                }
+
+                const chatOv = doc.querySelector('.cm-modal-overlay');
+                if (chatOv) {
+                    const closeBtn = chatOv.querySelector('.cm-close-btn');
+                    if (closeBtn) closeBtn.click();
+                    else chatOv.remove();
+                    return;
+                }
+
+                const detailOv = doc.querySelector('.cm-detail-overlay');
+                if (detailOv) {
+                    const closeBtn = detailOv.querySelector('.cm-detail-close');
+                    if (closeBtn) closeBtn.click();
+                    else detailOv.remove();
+                    return;
+                }
+
+                const m = doc.getElementById(MODAL_ID);
+                if (m && m.style.display === 'block') closeModal();
+                else openModal();
+            }
+        };
+        __cmOn(window, 'keydown', shortcutListener);
+        if (parentWin !== window) __cmOn(parentWin, 'keydown', shortcutListener);
+
+        const randomShortcutListener = (e) => {
+            if (!state.randomShortcut) return;
+            const parts = [];
+            if (e.ctrlKey) parts.push('Ctrl');
+            if (e.shiftKey) parts.push('Shift');
+            if (e.altKey) parts.push('Alt');
+            if (e.metaKey) parts.push('Meta');
+            const key = e.key.toUpperCase();
+            if (!['CONTROL','SHIFT','ALT','META'].includes(key)) parts.push(key);
+            const sc = parts.join('+');
+            if (sc === state.randomShortcut) {
+                e.preventDefault();
+                const m = doc.getElementById(MODAL_ID);
+                if (!m || m.style.display !== 'block') return;
+                if (typeof executeRandomPick === 'function') executeRandomPick();
+            }
+        };
+        __cmOn(window, 'keydown', randomShortcutListener);
+        if (parentWin !== window) __cmOn(parentWin, 'keydown', randomShortcutListener);
+
         parentWin.__cmPluginCleanup = function() {
             __cmListeners.forEach(function(entry) {
                 try { entry[0].removeEventListener(entry[1], entry[2], entry[3]); } catch (e) { }
@@ -29250,10 +30964,13 @@ return () => {
         log('插件已加载');
     }
 
+
     void init();
+    window.lmmwOpenCharManager = () => { try { openModal(); } catch (e) { console.error(e); } };
     return () => {
         try { if (typeof parentWin.__cmPluginCleanup === 'function') parentWin.__cmPluginCleanup(); } catch {}
     };
+
                 })();
             };
             unmountCharManager = () => {
