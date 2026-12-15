@@ -2399,13 +2399,11 @@
         if (cssHlPumpId) { cancelAnimationFrame(cssHlPumpId); cssHlPumpId = 0; }
         const raw = String(text ?? '');
         if (raw.length > 120000) {
-            hi.textContent = raw + '
-';
+            hi.textContent = raw + '\n';
             hi.scrollTop = ta.scrollTop;
             return;
         }
-        hi.innerHTML = tokenizeCssChunk(raw) + '
-';
+        hi.innerHTML = tokenizeCssChunk(raw) + '\n';
         hi.scrollTop = ta.scrollTop;
     }
 
