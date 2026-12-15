@@ -14,6 +14,7 @@
         groups: 'ltm_groups_v1',
         bindings: 'lmmw_script_bindings_v1',
         favorites: 'lmmw_favorites_v1',
+        imgSchemes: 'lmmw_img_schemes_v1',
     };
 
     const PAGE_SIZE = 40;
@@ -29,6 +30,7 @@
     let searchTimer = null;
     let renderToken = 0;
     let activePopover = null;
+    let activePopoverAnchor = null;
     let popoverCleanup = null;
 
     const SORT_OPTIONS = [
@@ -168,6 +170,7 @@
     })();
     let scriptBindings = readJsonLS(STORAGE_KEYS.bindings, {});
     let favoriteSet = new Set(Array.isArray(readJsonLS(STORAGE_KEYS.favorites, [])) ? readJsonLS(STORAGE_KEYS.favorites, []) : []);
+    let imgSchemes = readJsonLS(STORAGE_KEYS.imgSchemes, {});
 
     function hydratePersistentState() {
         const store = getExtStore();
@@ -180,6 +183,9 @@
         }
         if (Array.isArray(store.favorites)) {
             for (const f of store.favorites) favoriteSet.add(f);
+        }
+        if (store.imgSchemes && typeof store.imgSchemes === 'object') {
+            imgSchemes = { ...imgSchemes, ...store.imgSchemes };
         }
         if (store.groups && Array.isArray(store.groups.groups) && !groupState.groups.length) {
             groupState = {
@@ -227,6 +233,15 @@
         const store = getExtStore();
         if (store) {
             store.favorites = arr;
+            triggerSaveSettings();
+        }
+    }
+
+    function saveImgSchemes() {
+        writeJsonLS(STORAGE_KEYS.imgSchemes, imgSchemes);
+        const store = getExtStore();
+        if (store) {
+            store.imgSchemes = imgSchemes;
             triggerSaveSettings();
         }
     }
@@ -714,6 +729,7 @@
             activePopover.remove();
             activePopover = null;
         }
+        activePopoverAnchor = null;
         if (popoverCleanup) {
             popoverCleanup();
             popoverCleanup = null;
@@ -721,8 +737,13 @@
     }
 
     function openPopover(anchorEl, items) {
+        if (activePopover && activePopoverAnchor === anchorEl) {
+            closePopover();
+            return;
+        }
         closePopover();
         if (!anchorEl) return;
+        activePopoverAnchor = anchorEl;
 
         const pop = document.createElement('div');
         pop.className = 'ltm-popover';
@@ -2046,10 +2067,15 @@
         }
     }
 
-    // ==================== 自定义 CSS 折叠编辑器 ====================
+    // ==================== 自定义 CSS 折叠编辑器 + 图片替换 ====================
     let cssSearchMatches = [];
     let cssSearchIdx = -1;
     let cssSyncTimer = null;
+    let cssHighlightTimer = null;
+    let cssImgParseTimer = null;
+
+    const NON_IMAGE_URL_RE = /\.(?:woff2?|ttf|otf|eot|css|js|mjs|json|mp3|wav|ogg|flac|m4a|mp4|webm|mov|txt|xml|pdf|zip)(?:[?#]|$)/i;
+    const CSS_TOKEN_RE = /(\/\*[\s\S]*?\*\/)|(@[a-zA-Z-]+)|(--[a-zA-Z0-9_-]+)|(!important\b)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(#[0-9a-fA-F]{3,8}\b)|(\b\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|dvh|dvw|ch|deg|s|ms|fr)\b)|([a-zA-Z-]+(?=\s*:))/g;
 
     function getCurrentCssText() {
         const nativeArea = document.getElementById('customCSS');
@@ -2066,6 +2092,71 @@
         countEl.textContent = lines ? `${lines} 行` : '空';
     }
 
+    function highlightCssCode(code, searchKw, activeStart, activeEnd) {
+        if (!code) return '\n';
+        let out = '';
+        let lastIdx = 0;
+        CSS_TOKEN_RE.lastIndex = 0;
+
+        let match;
+        while ((match = CSS_TOKEN_RE.exec(code)) !== null) {
+            if (match.index > lastIdx) {
+                out += escapeHtml(code.slice(lastIdx, match.index));
+            }
+            const token = match[0];
+            let cls = '';
+            if (match[1]) cls = 'ltm-hl-comment';
+            else if (match[2]) cls = 'ltm-hl-at';
+            else if (match[3]) cls = 'ltm-hl-var';
+            else if (match[4]) cls = 'ltm-hl-imp';
+            else if (match[5]) cls = 'ltm-hl-str';
+            else if (match[6]) cls = 'ltm-hl-color';
+            else if (match[7]) cls = 'ltm-hl-num';
+            else if (match[8]) cls = 'ltm-hl-prop';
+
+            out += cls ? `<span class="${cls}">${escapeHtml(token)}</span>` : escapeHtml(token);
+            lastIdx = CSS_TOKEN_RE.lastIndex;
+        }
+        if (lastIdx < code.length) {
+            out += escapeHtml(code.slice(lastIdx));
+        }
+
+        // 若有搜索高亮当前命中，使用轻量位置标记（仅在无搜索时跳过）
+        if (searchKw && activeStart >= 0 && activeEnd > activeStart) {
+            const rawBefore = code.slice(0, activeStart);
+            const rawHit = code.slice(activeStart, activeEnd);
+            const rawAfter = code.slice(activeEnd);
+            return (
+                highlightCssCode(rawBefore, '', -1, -1) +
+                `<mark class="ltm-css-mark-cur">${escapeHtml(rawHit)}</mark>` +
+                highlightCssCode(rawAfter, '', -1, -1)
+            );
+        }
+
+        return out + '\n';
+    }
+
+    function renderCssHighlight(rootEl) {
+        if (!rootEl || !rootEl.classList.contains('ltm-open')) return;
+        const ta = rootEl.querySelector('.ltm-css-textarea');
+        const hi = rootEl.querySelector('.ltm-css-highlight');
+        if (!ta || !hi) return;
+
+        const kw = (rootEl.querySelector('.ltm-css-search-input')?.value || '').trim();
+        const hit = kw && cssSearchIdx >= 0 ? cssSearchMatches[cssSearchIdx] : null;
+        hi.innerHTML = highlightCssCode(ta.value, kw, hit ? hit.start : -1, hit ? hit.end : -1);
+        hi.scrollTop = ta.scrollTop;
+    }
+
+    function scheduleCssHighlight(rootEl, immediate = false) {
+        if (cssHighlightTimer) clearTimeout(cssHighlightTimer);
+        if (immediate) {
+            renderCssHighlight(rootEl);
+            return;
+        }
+        cssHighlightTimer = setTimeout(() => renderCssHighlight(rootEl), 120);
+    }
+
     function syncCssEditorFromNative(forceText) {
         const rootEl = document.getElementById(CSS_ROOT_ID);
         if (!rootEl) return;
@@ -2076,14 +2167,12 @@
             if (ta && document.activeElement !== ta && ta.value !== text) {
                 ta.value = text;
             }
+            scheduleCssHighlight(rootEl, true);
+            renderCssImagesPanel(rootEl, text);
         }
     }
 
-    function applyEditedCss(newCss) {
-        const nativeArea = document.getElementById('customCSS');
-        if (nativeArea && nativeArea.value !== newCss) nativeArea.value = newCss;
-        if (powerUserMod?.power_user) powerUserMod.power_user.custom_css = newCss;
-
+    function setLiveStyleCss(cssText) {
         const existing = Array.from(document.querySelectorAll('style#custom-style'));
         let style = existing[0] || null;
         for (let i = 1; i < existing.length; i++) existing[i].remove();
@@ -2091,70 +2180,59 @@
             style = document.createElement('style');
             style.id = 'custom-style';
         }
-        style.textContent = newCss;
+        style.textContent = cssText;
         document.head.appendChild(style);
+    }
 
+    function applyEditedCss(newCss, syncTa = false) {
+        const nativeArea = document.getElementById('customCSS');
+        if (nativeArea && nativeArea.value !== newCss) nativeArea.value = newCss;
+        if (powerUserMod?.power_user) powerUserMod.power_user.custom_css = newCss;
+
+        setLiveStyleCss(newCss);
         updateCssHeaderMeta(newCss);
+
+        if (syncTa) {
+            const rootEl = document.getElementById(CSS_ROOT_ID);
+            const ta = rootEl?.querySelector('.ltm-css-textarea');
+            if (ta && ta.value !== newCss) {
+                const prevTop = ta.scrollTop;
+                ta.value = newCss;
+                ta.scrollTop = prevTop;
+            }
+            if (rootEl) {
+                scheduleCssHighlight(rootEl, true);
+                renderCssImagesPanel(rootEl, newCss);
+            }
+        }
         triggerSaveSettings();
     }
 
-    function parseCssSections(cssText) {
-        const sections = [];
-        if (!cssText) return sections;
-
-        const lines = cssText.split('\n');
-        let offset = 0;
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            const trimmed = line.trim();
-
-            if (trimmed) {
-                let label = '';
-                const commentMatch = trimmed.match(/^\/\*[!*\-\s=]*([^*\/\n]{2,40}?)[*\-\s=]*\*\/$/);
-                if (commentMatch) {
-                    const candidate = commentMatch[1].trim();
-                    if (candidate && !/^https?:/i.test(candidate)) {
-                        label = candidate;
-                    }
-                } else if (/^@import\b/i.test(trimmed)) {
-                    if (!sections.some((s) => s.label === '@import 字体/样式')) {
-                        label = '@import 字体/样式';
-                    }
-                } else if (/^:root(?:\.[a-z0-9_-]+)?\s*\{/i.test(trimmed)) {
-                    const m = trimmed.match(/^(:root(?:\.[a-z0-9_-]+)?)/i);
-                    label = `${m[1]} 变量`;
-                } else if (/^@media\b/i.test(trimmed)) {
-                    const m = trimmed.match(/^@media\s+([^{]+)/i);
-                    if (m) label = `@media ${m[1].trim().slice(0, 26)}`;
-                }
-
-                if (label) {
-                    sections.push({
-                        label,
-                        line: i + 1,
-                        start: offset,
-                        end: offset + line.length,
-                    });
-                }
-            }
-            offset += line.length + 1;
-        }
-        return sections;
-    }
-
+    // ---- 搜索与定位（仅滚动 CSS 编辑框，不动外层页面） ----
     function jumpTextareaToOffset(ta, start, end) {
         if (!ta) return;
-        ta.focus();
+        try {
+            ta.focus({ preventScroll: true });
+        } catch {
+            ta.focus();
+        }
         try {
             ta.setSelectionRange(start, end);
         } catch {}
 
-        const before = ta.value.slice(0, start);
-        const lineNum = before.split('\n').length - 1;
-        const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 18;
-        const targetTop = Math.max(0, lineNum * lineHeight - ta.clientHeight * 0.3);
+        const hi = ta.parentElement?.querySelector('.ltm-css-highlight');
+        const mark = hi?.querySelector('.ltm-css-mark-cur');
+        if (mark && hi) {
+            const targetTop = Math.max(0, mark.offsetTop - ta.clientHeight * 0.35);
+            ta.scrollTop = targetTop;
+            hi.scrollTop = targetTop;
+            return;
+        }
+
+        const ratio = ta.value.length ? start / ta.value.length : 0;
+        const targetTop = Math.max(0, ta.scrollHeight * ratio - ta.clientHeight * 0.35);
         ta.scrollTop = targetTop;
+        if (hi) hi.scrollTop = targetTop;
     }
 
     function computeCssSearchMatches(ta, keyword) {
@@ -2174,13 +2252,14 @@
         }
     }
 
-    function updateCssMatchInfo(rootEl) {
+    function updateCssSearchBarUI(rootEl, hasKeyword) {
+        const navWrap = rootEl?.querySelector('.ltm-css-search-nav');
         const infoEl = rootEl?.querySelector('.ltm-css-match-info');
-        if (!infoEl) return;
-        if (!cssSearchMatches.length) {
-            infoEl.textContent = '';
-        } else {
-            infoEl.textContent = `${cssSearchIdx + 1}/${cssSearchMatches.length}`;
+        const clearBtn = rootEl?.querySelector('.ltm-css-search-clear');
+        if (clearBtn) clearBtn.hidden = !hasKeyword;
+        if (navWrap) navWrap.hidden = !hasKeyword;
+        if (infoEl) {
+            infoEl.textContent = cssSearchMatches.length ? `${cssSearchIdx + 1}/${cssSearchMatches.length}` : '0/0';
         }
     }
 
@@ -2189,9 +2268,573 @@
         if (!ta || !cssSearchMatches.length) return;
         const len = cssSearchMatches.length;
         cssSearchIdx = cssSearchIdx < 0 ? 0 : (cssSearchIdx + delta + len) % len;
+        renderCssHighlight(rootEl);
         const hit = cssSearchMatches[cssSearchIdx];
         jumpTextareaToOffset(ta, hit.start, hit.end);
-        updateCssMatchInfo(rootEl);
+        updateCssSearchBarUI(rootEl, true);
+    }
+
+    // ---- CSS 图片自动解析与方案管理 ----
+    function parseCssImages(cssText) {
+        if (!cssText) return [];
+        const lines = cssText.split('\n');
+        const byUrl = new Map();
+        const urlRe = /url\(\s*(['"]?)([^)'"\s]+)\1\s*\)/gi;
+        let lastSelector = '';
+        let lastComment = '';
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+
+            const cmt = trimmed.match(/^\/\*[!*\-\s]*([^*\/\n]{1,28}?)[*\-\s]*\*\/$/);
+            if (cmt) {
+                lastComment = cmt[1].trim();
+                continue;
+            }
+            if (trimmed.includes('{') && !trimmed.startsWith('@')) {
+                const sel = trimmed.split('{')[0].trim();
+                if (sel && sel !== ':root') lastSelector = sel.slice(0, 28);
+            }
+            if (/^@import\b/i.test(trimmed) || /^@font-face\b/i.test(trimmed)) continue;
+
+            urlRe.lastIndex = 0;
+            let m;
+            while ((m = urlRe.exec(line)) !== null) {
+                const url = (m[2] || '').trim();
+                if (!url || url === 'none') continue;
+                if (NON_IMAGE_URL_RE.test(url)) continue;
+                if (url.startsWith('#') || url.startsWith('data:font') || url.startsWith('data:application')) continue;
+
+                const varMatch = line.match(/(--[a-zA-Z0-9_-]+)\s*:/);
+                let slotKey = varMatch ? varMatch[1] : (lastSelector || `图片 ${byUrl.size + 1}`);
+                let label = varMatch
+                    ? (lastComment && lastComment.length <= 16 ? `${lastComment}` : varMatch[1])
+                    : (lastSelector || `图片 ${byUrl.size + 1}`);
+
+                if (!byUrl.has(url)) {
+                    byUrl.set(url, { url, slotKey, label, count: 1 });
+                } else {
+                    byUrl.get(url).count++;
+                }
+            }
+            if (!trimmed.startsWith('/*')) lastComment = '';
+        }
+
+        return Array.from(byUrl.values());
+    }
+
+    function replaceUrlInCss(cssText, oldUrl, newUrl) {
+        if (!oldUrl || !newUrl || oldUrl === newUrl) return cssText;
+        return cssText.split(oldUrl).join(newUrl);
+    }
+
+    function getThemeSchemeBucket(themeName) {
+        const key = themeName || '__default__';
+        if (!imgSchemes[key] || typeof imgSchemes[key] !== 'object') {
+            imgSchemes[key] = { original: {}, presets: [] };
+        }
+        if (!imgSchemes[key].original || typeof imgSchemes[key].original !== 'object') {
+            imgSchemes[key].original = {};
+        }
+        if (!Array.isArray(imgSchemes[key].presets)) {
+            imgSchemes[key].presets = [];
+        }
+        return imgSchemes[key];
+    }
+
+    function snapshotOriginalImagesIfNeeded(themeName, images) {
+        const bucket = getThemeSchemeBucket(themeName);
+        let dirty = false;
+        for (const img of images) {
+            if (!bucket.original[img.slotKey]) {
+                bucket.original[img.slotKey] = img.url;
+                dirty = true;
+            }
+        }
+        if (dirty) saveImgSchemes();
+    }
+
+    async function uploadCroppedBlobToServer(blob) {
+        try {
+            const b64 = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+            });
+            if (!b64) return '';
+
+            const resp = await fetch('/api/images/upload', {
+                method: 'POST',
+                headers: getHeaders(),
+                body: JSON.stringify({
+                    image: b64,
+                    format: 'webp',
+                    ch_name: 'LikeMiaomiaowu',
+                    filename: `css-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                }),
+            });
+            if (resp.ok) {
+                const data = await resp.json();
+                if (data?.path) {
+                    return '/' + String(data.path).replace(/\\/g, '/').replace(/^\/+/, '');
+                }
+            }
+        } catch (err) {
+            console.warn(`[${MODULE_NAME}] Image upload fallback to dataURL:`, err);
+        }
+        return '';
+    }
+
+    function blobToDataUrl(blob) {
+        return new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(String(r.result || ''));
+            r.onerror = reject;
+            r.readAsDataURL(blob);
+        });
+    }
+
+    function openImageReplacerModal(imgItem) {
+        document.querySelector('.ltm-crop-sheet')?.remove();
+
+        const rootEl = document.getElementById(CSS_ROOT_ID);
+        const origCss = getCurrentCssText();
+        const themeName = getActiveThemeName();
+        const allParsed = parseCssImages(origCss);
+        snapshotOriginalImagesIfNeeded(themeName, allParsed);
+
+        const RATIOS = [
+            { id: 'free', label: '自由', w: 16, h: 10 },
+            { id: '1:1', label: '1:1', w: 1, h: 1 },
+            { id: '16:9', label: '16:9', w: 16, h: 9 },
+            { id: '4:1', label: '4:1', w: 4, h: 1 },
+            { id: '3:4', label: '3:4', w: 3, h: 4 },
+        ];
+
+        const sheet = document.createElement('div');
+        sheet.className = 'ltm-crop-sheet';
+        sheet.innerHTML =
+            `<div class="ltm-crop-card">` +
+                `<div class="ltm-crop-head">` +
+                    `<span class="ltm-crop-title">换图 · ${escapeHtml(imgItem.label)}</span>` +
+                    `<button type="button" class="ltm-modal-close ltm-crop-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>` +
+                `<div class="ltm-crop-src-row">` +
+                    `<button type="button" class="menu_button ltm-crop-pick-btn"><i class="fa-solid fa-upload"></i><span>本地</span></button>` +
+                    `<input type="text" class="text_pole ltm-crop-url-input" placeholder="或输入图片 URL..." value="${escapeHtml(imgItem.url)}" autocomplete="off" />` +
+                    `<button type="button" class="menu_button ltm-crop-load-btn">载入</button>` +
+                    `<input type="file" class="ltm-crop-file" accept="image/*" hidden />` +
+                `</div>` +
+                `<div class="ltm-crop-stage">` +
+                    `<div class="ltm-crop-viewport">` +
+                        `<img class="ltm-crop-img" draggable="false" alt="" />` +
+                    `</div>` +
+                    `<div class="ltm-crop-hint">拖动调整显示区域 · 实时同步背景预览</div>` +
+                `</div>` +
+                `<div class="ltm-crop-controls">` +
+                    `<div class="ltm-crop-ratios">` +
+                        RATIOS.map((r, idx) => `<button type="button" class="ltm-ratio-btn${idx === 0 ? ' ltm-btn-active' : ''}" data-ratio="${r.id}">${r.label}</button>`).join('') +
+                    `</div>` +
+                    `<div class="ltm-crop-zoom-row">` +
+                        `<i class="fa-solid fa-magnifying-glass-minus"></i>` +
+                        `<input type="range" class="ltm-crop-zoom" min="50" max="300" value="100" />` +
+                        `<i class="fa-solid fa-magnifying-glass-plus"></i>` +
+                    `</div>` +
+                `</div>` +
+                `<div class="ltm-crop-foot">` +
+                    `<button type="button" class="menu_button ltm-crop-cancel">取消</button>` +
+                    `<button type="button" class="menu_button ltm-crop-apply">应用</button>` +
+                `</div>` +
+            `</div>`;
+
+        const viewport = sheet.querySelector('.ltm-crop-viewport');
+        const previewImg = sheet.querySelector('.ltm-crop-img');
+        const urlInput = sheet.querySelector('.ltm-crop-url-input');
+        const fileInput = sheet.querySelector('.ltm-crop-file');
+        const zoomInput = sheet.querySelector('.ltm-crop-zoom');
+        const applyBtn = sheet.querySelector('.ltm-crop-apply');
+
+        let loadedImage = null;
+        let canExportCanvas = false;
+        let currentSourceUrl = imgItem.url;
+        let isLocalUpload = false;
+        let zoom = 1;
+        let offsetX = 0;
+        let offsetY = 0;
+        let ratioObj = RATIOS[0];
+        let liveObjectUrl = null;
+        let liveTimer = null;
+        let dirtyCrop = false;
+
+        const revokeLiveUrl = () => {
+            if (liveObjectUrl) {
+                URL.revokeObjectURL(liveObjectUrl);
+                liveObjectUrl = null;
+            }
+        };
+
+        const updateViewportAspect = () => {
+            const maxW = Math.min(window.innerWidth - 56, 320);
+            const maxH = 150;
+            let w = maxW;
+            let h = Math.round(w * (ratioObj.h / ratioObj.w));
+            if (h > maxH) {
+                h = maxH;
+                w = Math.round(h * (ratioObj.w / ratioObj.h));
+            }
+            viewport.style.width = `${Math.max(80, w)}px`;
+            viewport.style.height = `${Math.max(56, h)}px`;
+        };
+
+        const renderPreviewTransform = () => {
+            previewImg.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${zoom})`;
+        };
+
+        const renderCroppedBlob = (maxDim, quality) => {
+            return new Promise((resolve) => {
+                if (!loadedImage || !canExportCanvas) return resolve(null);
+                const vw = viewport.clientWidth || 240;
+                const vh = viewport.clientHeight || 150;
+                const scaleFactor = Math.min(maxDim / Math.max(vw, vh), 4);
+                const outW = Math.max(32, Math.round(vw * scaleFactor));
+                const outH = Math.max(32, Math.round(vh * scaleFactor));
+
+                const canvas = document.createElement('canvas');
+                canvas.width = outW;
+                canvas.height = outH;
+                const ctx2d = canvas.getContext('2d');
+                if (!ctx2d) return resolve(null);
+
+                const iw = loadedImage.naturalWidth || 1;
+                const ih = loadedImage.naturalHeight || 1;
+                const baseScale = Math.max(vw / iw, vh / ih);
+                const drawW = iw * baseScale * zoom * scaleFactor;
+                const drawH = ih * baseScale * zoom * scaleFactor;
+                const dx = (outW - drawW) / 2 + offsetX * scaleFactor;
+                const dy = (outH - drawH) / 2 + offsetY * scaleFactor;
+
+                try {
+                    ctx2d.drawImage(loadedImage, dx, dy, drawW, drawH);
+                    canvas.toBlob((blob) => resolve(blob), 'image/webp', quality);
+                } catch {
+                    canExportCanvas = false;
+                    resolve(null);
+                }
+            });
+        };
+
+        const pushLivePreview = () => {
+            if (liveTimer) clearTimeout(liveTimer);
+            liveTimer = setTimeout(async () => {
+                if (!sheet.isConnected) return;
+                if (canExportCanvas && (dirtyCrop || isLocalUpload)) {
+                    const blob = await renderCroppedBlob(960, 0.72);
+                    if (blob && sheet.isConnected) {
+                        const nextUrl = URL.createObjectURL(blob);
+                        revokeLiveUrl();
+                        liveObjectUrl = nextUrl;
+                        setLiveStyleCss(replaceUrlInCss(origCss, imgItem.url, nextUrl));
+                        return;
+                    }
+                }
+                if (currentSourceUrl && currentSourceUrl !== imgItem.url) {
+                    setLiveStyleCss(replaceUrlInCss(origCss, imgItem.url, currentSourceUrl));
+                }
+            }, 110);
+        };
+
+        const loadSource = (src, fromFile = false) => {
+            if (!src) return;
+            isLocalUpload = fromFile;
+            currentSourceUrl = src;
+            zoom = 1;
+            offsetX = 0;
+            offsetY = 0;
+            dirtyCrop = fromFile;
+            zoomInput.value = '100';
+            renderPreviewTransform();
+
+            const tryLoad = (useCors) => {
+                const img = new Image();
+                if (useCors) img.crossOrigin = 'anonymous';
+                img.onload = () => {
+                    loadedImage = img;
+                    canExportCanvas = useCors || fromFile || src.startsWith('/') || src.startsWith('data:') || src.startsWith('blob:');
+                    previewImg.src = src;
+                    pushLivePreview();
+                };
+                img.onerror = () => {
+                    if (useCors) {
+                        tryLoad(false);
+                    } else {
+                        notify('warning', '图片加载失败');
+                    }
+                };
+                img.src = src;
+            };
+
+            const isRemote = /^https?:\/\//i.test(src);
+            tryLoad(isRemote);
+        };
+
+        // 拖动移动显示区域
+        let dragging = false;
+        let startX = 0;
+        let startY = 0;
+        let startOffX = 0;
+        let startOffY = 0;
+
+        viewport.addEventListener('pointerdown', (e) => {
+            dragging = true;
+            startX = e.clientX;
+            startY = e.clientY;
+            startOffX = offsetX;
+            startOffY = offsetY;
+            viewport.setPointerCapture?.(e.pointerId);
+        });
+        viewport.addEventListener('pointermove', (e) => {
+            if (!dragging) return;
+            offsetX = startOffX + (e.clientX - startX);
+            offsetY = startOffY + (e.clientY - startY);
+            dirtyCrop = true;
+            renderPreviewTransform();
+            pushLivePreview();
+        });
+        const stopDrag = () => { dragging = false; };
+        viewport.addEventListener('pointerup', stopDrag);
+        viewport.addEventListener('pointercancel', stopDrag);
+
+        zoomInput.addEventListener('input', () => {
+            zoom = Number(zoomInput.value) / 100;
+            dirtyCrop = true;
+            renderPreviewTransform();
+            pushLivePreview();
+        });
+
+        sheet.querySelectorAll('.ltm-ratio-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const found = RATIOS.find((r) => r.id === btn.dataset.ratio);
+                if (!found) return;
+                ratioObj = found;
+                sheet.querySelectorAll('.ltm-ratio-btn').forEach((b) => b.classList.toggle('ltm-btn-active', b === btn));
+                updateViewportAspect();
+                dirtyCrop = true;
+                pushLivePreview();
+            });
+        });
+
+        sheet.querySelector('.ltm-crop-pick-btn').addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', () => {
+            const file = fileInput.files?.[0];
+            fileInput.value = '';
+            if (!file) return;
+            const localUrl = URL.createObjectURL(file);
+            urlInput.value = file.name;
+            loadSource(localUrl, true);
+        });
+
+        sheet.querySelector('.ltm-crop-load-btn').addEventListener('click', () => {
+            const val = urlInput.value.trim();
+            if (!val) return;
+            loadSource(val, false);
+        });
+        urlInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const val = urlInput.value.trim();
+                if (val) loadSource(val, false);
+            }
+        });
+
+        const cleanupAndClose = (restoreOrig) => {
+            if (liveTimer) clearTimeout(liveTimer);
+            document.removeEventListener('keydown', onKey, true);
+            revokeLiveUrl();
+            if (restoreOrig) setLiveStyleCss(origCss);
+            sheet.remove();
+        };
+
+        const onKey = (e) => {
+            if (e.key === 'Escape') cleanupAndClose(true);
+        };
+        document.addEventListener('keydown', onKey, true);
+
+        sheet.querySelector('.ltm-crop-close').addEventListener('click', () => cleanupAndClose(true));
+        sheet.querySelector('.ltm-crop-cancel').addEventListener('click', () => cleanupAndClose(true));
+
+        applyBtn.addEventListener('click', async () => {
+            applyBtn.disabled = true;
+            try {
+                let finalUrl = currentSourceUrl;
+
+                if (canExportCanvas && (dirtyCrop || isLocalUpload)) {
+                    const blob = await renderCroppedBlob(1440, 0.84);
+                    if (blob) {
+                        const uploadedPath = await uploadCroppedBlobToServer(blob);
+                        if (uploadedPath) {
+                            finalUrl = uploadedPath;
+                        } else {
+                            const compactBlob = await renderCroppedBlob(960, 0.72);
+                            finalUrl = await blobToDataUrl(compactBlob || blob);
+                        }
+                    }
+                } else if (!isLocalUpload) {
+                    const typed = urlInput.value.trim();
+                    if (typed) finalUrl = typed;
+                }
+
+                if (!finalUrl || finalUrl.startsWith('blob:')) {
+                    notify('warning', '请先选择有效图片');
+                    applyBtn.disabled = false;
+                    return;
+                }
+
+                const nextCss = replaceUrlInCss(origCss, imgItem.url, finalUrl);
+                cleanupAndClose(false);
+                applyEditedCss(nextCss, true);
+                if (rootEl) renderCssImagesPanel(rootEl, nextCss);
+                notify('success', '已替换图片');
+            } catch (err) {
+                console.error(`[${MODULE_NAME}] Replace image failed:`, err);
+                notify('error', '换图失败');
+                applyBtn.disabled = false;
+            }
+        });
+
+        (document.documentElement || document.body).appendChild(sheet);
+        updateViewportAspect();
+        loadSource(imgItem.url, false);
+    }
+
+    function applyImageScheme(rootEl, schemeMap) {
+        if (!schemeMap || typeof schemeMap !== 'object') return;
+        let cssText = getCurrentCssText();
+        const curImages = parseCssImages(cssText);
+        let changed = false;
+
+        for (const img of curImages) {
+            const targetUrl = schemeMap[img.slotKey];
+            if (targetUrl && targetUrl !== img.url) {
+                cssText = replaceUrlInCss(cssText, img.url, targetUrl);
+                changed = true;
+            }
+        }
+        if (changed) {
+            applyEditedCss(cssText, true);
+            if (rootEl) renderCssImagesPanel(rootEl, cssText);
+        }
+    }
+
+    function openImageSchemesMenu(anchorEl, rootEl) {
+        const themeName = getActiveThemeName();
+        const bucket = getThemeSchemeBucket(themeName);
+        const curImages = parseCssImages(getCurrentCssText());
+        snapshotOriginalImagesIfNeeded(themeName, curImages);
+
+        const items = [];
+        if (Object.keys(bucket.original).length) {
+            items.push({
+                label: '还原原版图片',
+                icon: 'fa-rotate-left',
+                onClick: () => {
+                    applyImageScheme(rootEl, bucket.original);
+                    notify('success', '已还原原版');
+                },
+            });
+        }
+
+        if (bucket.presets.length) {
+            if (items.length) items.push({ divider: true });
+            for (const preset of bucket.presets) {
+                items.push({
+                    label: preset.name,
+                    icon: 'fa-images',
+                    onClick: () => {
+                        applyImageScheme(rootEl, preset.map);
+                        notify('success', `已切换「${preset.name}」`);
+                    },
+                });
+            }
+        }
+
+        if (items.length) items.push({ divider: true });
+        items.push({
+            label: '存为新方案',
+            icon: 'fa-plus',
+            onClick: async () => {
+                const raw = await ltmPrompt('方案名称：', `方案 ${bucket.presets.length + 1}`);
+                if (raw === null) return;
+                const name = raw.trim();
+                if (!name) return;
+                const map = {};
+                for (const img of parseCssImages(getCurrentCssText())) {
+                    map[img.slotKey] = img.url;
+                }
+                const existingIdx = bucket.presets.findIndex((p) => p.name === name);
+                if (existingIdx >= 0) bucket.presets[existingIdx].map = map;
+                else bucket.presets.push({ id: `s_${Date.now().toString(36)}`, name, map });
+                saveImgSchemes();
+                notify('success', `已存「${name}」`);
+            },
+        });
+
+        if (bucket.presets.length) {
+            items.push({
+                label: '管理/删除方案',
+                icon: 'fa-trash-can',
+                danger: true,
+                onClick: (anchor) => {
+                    openPopover(
+                        anchor,
+                        bucket.presets.map((p) => ({
+                            label: `删除「${p.name}」`,
+                            icon: 'fa-trash-can',
+                            danger: true,
+                            onClick: () => {
+                                bucket.presets = bucket.presets.filter((x) => x.id !== p.id);
+                                saveImgSchemes();
+                                notify('success', '已删除方案');
+                            },
+                        }))
+                    );
+                },
+            });
+        }
+
+        openPopover(anchorEl, items);
+    }
+
+    function renderCssImagesPanel(rootEl, cssText) {
+        if (!rootEl) return;
+        const gridEl = rootEl.querySelector('.ltm-css-img-grid');
+        const countEl = rootEl.querySelector('.ltm-css-img-count');
+        if (!gridEl) return;
+
+        const images = parseCssImages(cssText ?? getCurrentCssText());
+        if (countEl) countEl.textContent = images.length ? `(${images.length})` : '';
+
+        if (!images.length) {
+            gridEl.innerHTML = '<div class="ltm-empty">当前 CSS 未检测到图片</div>';
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const item of images) {
+            const card = document.createElement('div');
+            card.className = 'ltm-css-img-card';
+            card.innerHTML =
+                `<div class="ltm-css-img-thumb"><img src="${escapeHtml(item.url)}" loading="lazy" alt="" /></div>` +
+                `<div class="ltm-css-img-info">` +
+                    `<span class="ltm-css-img-label" title="${escapeHtml(item.slotKey)}">${escapeHtml(item.label)}</span>` +
+                    `<button type="button" class="menu_button ltm-css-img-swap">换图</button>` +
+                `</div>`;
+            card.querySelector('.ltm-css-img-swap').addEventListener('click', () => openImageReplacerModal(item));
+            frag.appendChild(card);
+        }
+        gridEl.replaceChildren(frag);
     }
 
     function locateAndHideNativeCssArea() {
@@ -2233,32 +2876,33 @@
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content ltm-css-content">
-                    <div class="ltm-css-search-row">
+                    <div class="ltm-css-top-bar">
                         <div class="ltm-search-box">
-                            <input type="text" class="text_pole ltm-css-search-input" placeholder="搜索 CSS 关键词..." autocomplete="off" />
+                            <input type="text" class="text_pole ltm-css-search-input" placeholder="搜索 CSS..." autocomplete="off" />
                             <button type="button" class="ltm-css-search-clear" title="清空" hidden><i class="fa-solid fa-xmark"></i></button>
                         </div>
-                        <span class="ltm-css-match-info"></span>
-                        <button type="button" class="menu_button ltm-css-nav-btn ltm-css-prev-btn" title="上一个"><i class="fa-solid fa-chevron-up"></i></button>
-                        <button type="button" class="menu_button ltm-css-nav-btn ltm-css-next-btn" title="下一个"><i class="fa-solid fa-chevron-down"></i></button>
+                        <div class="ltm-css-search-nav" hidden>
+                            <span class="ltm-css-match-info">0/0</span>
+                            <button type="button" class="menu_button ltm-css-icon-btn ltm-css-prev-btn" title="上一个"><i class="fa-solid fa-chevron-up"></i></button>
+                            <button type="button" class="menu_button ltm-css-icon-btn ltm-css-next-btn" title="下一个"><i class="fa-solid fa-chevron-down"></i></button>
+                        </div>
+                        <button type="button" class="menu_button ltm-css-icon-btn ltm-css-top-btn" title="CSS 回顶"><i class="fa-solid fa-angles-up"></i></button>
+                        <button type="button" class="menu_button ltm-css-icon-btn ltm-css-bottom-btn" title="CSS 回底"><i class="fa-solid fa-angles-down"></i></button>
+                        <button type="button" class="menu_button ltm-css-icon-btn ltm-css-save-btn" title="保存到当前美化"><i class="fa-solid fa-floppy-disk"></i></button>
                     </div>
 
-                    <div class="ltm-css-toolbar">
-                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-sections-btn" title="自动解析 CSS 区块并跳转">
-                            <i class="fa-solid fa-list-ul"></i><span>区块</span>
-                        </button>
-                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-top-btn" title="一键回顶">
-                            <i class="fa-solid fa-angles-up"></i>
-                        </button>
-                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-bottom-btn" title="一键回底">
-                            <i class="fa-solid fa-angles-down"></i>
-                        </button>
-                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-save-btn" title="保存到当前美化">
-                            <i class="fa-solid fa-floppy-disk"></i>
-                        </button>
+                    <div class="ltm-css-editor-wrap">
+                        <pre class="ltm-css-highlight" aria-hidden="true"></pre>
+                        <textarea class="ltm-css-textarea" spellcheck="false" autocomplete="off" placeholder="在此编辑自定义 CSS..."></textarea>
                     </div>
 
-                    <textarea class="text_pole ltm-css-textarea" spellcheck="false" autocomplete="off" placeholder="在此编辑自定义 CSS..."></textarea>
+                    <div class="ltm-css-img-section">
+                        <div class="ltm-css-img-head">
+                            <span class="ltm-css-img-title"><i class="fa-solid fa-image"></i> 图片替换 <span class="ltm-css-img-count"></span></span>
+                            <button type="button" class="menu_button ltm-css-scheme-btn" title="图片方案预设"><i class="fa-solid fa-layer-group"></i><span>方案</span></button>
+                        </div>
+                        <div class="ltm-css-img-grid"></div>
+                    </div>
                 </div>
             </div>
         `);
@@ -2266,6 +2910,14 @@
 
     function bindCssEditorEvents($root) {
         const rootEl = $root[0];
+        const ta = rootEl.querySelector('.ltm-css-textarea');
+        const hi = rootEl.querySelector('.ltm-css-highlight');
+
+        if (ta && hi) {
+            ta.addEventListener('scroll', () => {
+                hi.scrollTop = ta.scrollTop;
+            }, { passive: true });
+        }
 
         $root.children('.inline-drawer-toggle').on('click.lmmw', function (e) {
             e.preventDefault();
@@ -2283,30 +2935,36 @@
             $icon.toggleClass('fa-circle-chevron-down', !willOpen).toggleClass('fa-circle-chevron-up', willOpen);
 
             if (willOpen) {
-                const ta = rootEl.querySelector('.ltm-css-textarea');
-                const cur = getCurrentCssText();
-                if (ta && ta.value !== cur) ta.value = cur;
-                updateCssHeaderMeta(cur);
+                requestAnimationFrame(() => {
+                    const cur = getCurrentCssText();
+                    if (ta && ta.value !== cur) ta.value = cur;
+                    updateCssHeaderMeta(cur);
+                    renderCssHighlight(rootEl);
+                    renderCssImagesPanel(rootEl, cur);
+                });
             }
         });
 
         $root.on('input.lmmw', '.ltm-css-textarea', function () {
             const val = this.value;
+            scheduleCssHighlight(rootEl, false);
             if (cssSyncTimer) clearTimeout(cssSyncTimer);
-            cssSyncTimer = setTimeout(() => applyEditedCss(val), 180);
+            cssSyncTimer = setTimeout(() => applyEditedCss(val, false), 180);
+            if (cssImgParseTimer) clearTimeout(cssImgParseTimer);
+            cssImgParseTimer = setTimeout(() => renderCssImagesPanel(rootEl, val), 500);
         });
 
         $root.on('input.lmmw', '.ltm-css-search-input', function () {
             const kw = this.value || '';
-            const clearBtn = rootEl.querySelector('.ltm-css-search-clear');
-            if (clearBtn) clearBtn.hidden = !kw;
-            const ta = rootEl.querySelector('.ltm-css-textarea');
             computeCssSearchMatches(ta, kw);
             if (cssSearchMatches.length) {
                 cssSearchIdx = 0;
+                renderCssHighlight(rootEl);
                 jumpTextareaToOffset(ta, cssSearchMatches[0].start, cssSearchMatches[0].end);
+            } else {
+                renderCssHighlight(rootEl);
             }
-            updateCssMatchInfo(rootEl);
+            updateCssSearchBarUI(rootEl, Boolean(kw.trim()));
         });
 
         $root.on('keydown.lmmw', '.ltm-css-search-input', function (e) {
@@ -2322,65 +2980,54 @@
                 inp.value = '';
                 inp.focus();
             }
-            const clearBtn = rootEl.querySelector('.ltm-css-search-clear');
-            if (clearBtn) clearBtn.hidden = true;
             cssSearchMatches = [];
             cssSearchIdx = -1;
-            updateCssMatchInfo(rootEl);
+            updateCssSearchBarUI(rootEl, false);
+            renderCssHighlight(rootEl);
         });
 
         $root.on('click.lmmw', '.ltm-css-prev-btn', () => jumpCssMatch(rootEl, -1));
         $root.on('click.lmmw', '.ltm-css-next-btn', () => jumpCssMatch(rootEl, 1));
 
         $root.on('click.lmmw', '.ltm-css-top-btn', () => {
-            const ta = rootEl.querySelector('.ltm-css-textarea');
             if (!ta) return;
             ta.scrollTop = 0;
-            ta.focus();
-            try { ta.setSelectionRange(0, 0); } catch {}
+            if (hi) hi.scrollTop = 0;
+            try {
+                ta.focus({ preventScroll: true });
+                ta.setSelectionRange(0, 0);
+            } catch {}
         });
 
         $root.on('click.lmmw', '.ltm-css-bottom-btn', () => {
-            const ta = rootEl.querySelector('.ltm-css-textarea');
             if (!ta) return;
             ta.scrollTop = ta.scrollHeight;
-            ta.focus();
-            const end = ta.value.length;
-            try { ta.setSelectionRange(end, end); } catch {}
+            if (hi) hi.scrollTop = ta.scrollTop;
+            try {
+                ta.focus({ preventScroll: true });
+                const end = ta.value.length;
+                ta.setSelectionRange(end, end);
+            } catch {}
         });
 
         $root.on('click.lmmw', '.ltm-css-save-btn', () => {
-            const ta = rootEl.querySelector('.ltm-css-textarea');
-            if (ta) applyEditedCss(ta.value);
+            if (ta) applyEditedCss(ta.value, false);
             handleSaveCurrentChanges();
         });
 
-        $root.on('click.lmmw', '.ltm-css-sections-btn', function (e) {
+        $root.on('click.lmmw', '.ltm-css-scheme-btn', function (e) {
             e.stopPropagation();
-            const ta = rootEl.querySelector('.ltm-css-textarea');
-            if (!ta) return;
-            const sections = parseCssSections(ta.value);
-            if (!sections.length) {
-                notify('info', '未解析到 CSS 区块');
-                return;
-            }
-            openPopover(
-                this,
-                sections.map((sec) => ({
-                    label: sec.label,
-                    rightText: `L${sec.line}`,
-                    onClick: () => jumpTextareaToOffset(ta, sec.start, sec.end),
-                }))
-            );
+            openImageSchemesMenu(this, rootEl);
         });
     }
 
     function unmountCssEditor() {
         closePopover();
-        if (cssSyncTimer) {
-            clearTimeout(cssSyncTimer);
-            cssSyncTimer = null;
-        }
+        document.querySelector('.ltm-crop-sheet')?.remove();
+        if (cssSyncTimer) clearTimeout(cssSyncTimer);
+        if (cssHighlightTimer) clearTimeout(cssHighlightTimer);
+        if (cssImgParseTimer) clearTimeout(cssImgParseTimer);
+        cssSyncTimer = cssHighlightTimer = cssImgParseTimer = null;
         document.getElementById(CSS_ROOT_ID)?.remove();
         restoreNativeCssArea();
     }
