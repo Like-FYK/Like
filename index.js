@@ -4,6 +4,7 @@
     const MODULE_NAME = 'like-miaomiaowu';
     const EXT_SETTINGS_KEY = 'like_miaomiaowu';
     const ROOT_ID = 'ltm-root';
+    const CSS_ROOT_ID = 'ltm-css-root';
     const EXT_PANEL_ID = 'lmmw-ext-settings';
 
     const STORAGE_KEYS = {
@@ -12,14 +13,15 @@
         meta: 'ltm_theme_meta_v1',
         groups: 'ltm_groups_v1',
         bindings: 'lmmw_script_bindings_v1',
+        favorites: 'lmmw_favorites_v1',
     };
 
-    const CHUNK_FIRST = 60;
-    const CHUNK_STEP = 80;
+    const PAGE_SIZE = 40;
 
     let powerUserMod = null;
     let cachedThemes = [];
     let searchKeyword = '';
+    let favOnly = false;
     let isBusy = false;
     let isApplyingTheme = false;
     let isListRendered = false;
@@ -85,6 +87,7 @@
 
     const DEFAULT_SETTINGS = {
         themeManagerEnabled: true,
+        cssEditorEnabled: true,
         autoSwitchBoundScripts: true,
         hideScrollbars: false,
     };
@@ -164,6 +167,7 @@
         return { groups: [], map: {}, ungroupedCollapsed: false };
     })();
     let scriptBindings = readJsonLS(STORAGE_KEYS.bindings, {});
+    let favoriteSet = new Set(Array.isArray(readJsonLS(STORAGE_KEYS.favorites, [])) ? readJsonLS(STORAGE_KEYS.favorites, []) : []);
 
     function hydratePersistentState() {
         const store = getExtStore();
@@ -173,6 +177,9 @@
         }
         if (store.scriptBindings && typeof store.scriptBindings === 'object') {
             scriptBindings = { ...scriptBindings, ...store.scriptBindings };
+        }
+        if (Array.isArray(store.favorites)) {
+            for (const f of store.favorites) favoriteSet.add(f);
         }
         if (store.groups && Array.isArray(store.groups.groups) && !groupState.groups.length) {
             groupState = {
@@ -214,6 +221,24 @@
         }
     }
 
+    function saveFavorites() {
+        const arr = Array.from(favoriteSet);
+        writeJsonLS(STORAGE_KEYS.favorites, arr);
+        const store = getExtStore();
+        if (store) {
+            store.favorites = arr;
+            triggerSaveSettings();
+        }
+    }
+
+    function toggleFavorite(themeName) {
+        if (!themeName) return;
+        if (favoriteSet.has(themeName)) favoriteSet.delete(themeName);
+        else favoriteSet.add(themeName);
+        saveFavorites();
+        refreshUI();
+    }
+
     function escapeHtml(str) {
         return String(str ?? '')
             .replace(/&/g, '&amp;')
@@ -225,9 +250,7 @@
 
     function notify(type, message) {
         if (window.toastr && typeof window.toastr[type] === 'function') {
-            window.toastr[type](message, '', { timeOut: 1500, extendedTimeOut: 500 });
-        } else {
-            console.log(`[${MODULE_NAME}] ${message}`);
+            window.toastr[type](message, '', { timeOut: 1200, extendedTimeOut: 300, preventDuplicates: true });
         }
     }
 
@@ -827,6 +850,7 @@
 
         const cssArea = document.getElementById('customCSS');
         if (cssArea && cssArea.value !== newCss) cssArea.value = newCss;
+        syncCssEditorFromNative(newCss);
     }
 
     function forceChromeRepaint() {
@@ -1009,9 +1033,8 @@
             }
 
             refreshUI();
-            if (!silent) {
-                const diff = added || removed ? ` (+${added}/-${removed})` : '';
-                notify('success', `共 ${cachedThemes.length} 个${diff}`);
+            if (!silent && (added || removed)) {
+                notify('success', `已更新 (+${added}/-${removed})`);
             }
         } catch (err) {
             console.error(`[${MODULE_NAME}] Rescan failed:`, err);
@@ -1115,6 +1138,11 @@
                 delete scriptBindings[oldName];
                 saveScriptBindings();
             }
+            if (favoriteSet.has(oldName)) {
+                favoriteSet.delete(oldName);
+                favoriteSet.add(newName);
+                saveFavorites();
+            }
 
             setThemesInMemory(cachedThemes);
 
@@ -1155,6 +1183,10 @@
             if (scriptBindings[themeName]) {
                 delete scriptBindings[themeName];
                 saveScriptBindings();
+            }
+            if (favoriteSet.has(themeName)) {
+                favoriteSet.delete(themeName);
+                saveFavorites();
             }
             setThemesInMemory(cachedThemes);
             syncNativeSelectOptionsSilently(activeName === themeName ? '' : activeName);
@@ -1343,7 +1375,14 @@
         const curGid = groupState.map[themeName] || '';
         const curGrp = groupState.groups.find((g) => g.id === curGid);
 
+        const isFav = favoriteSet.has(themeName);
         openPopover(anchorEl, [
+            {
+                label: isFav ? '取消收藏' : '收藏',
+                icon: 'fa-star',
+                active: isFav,
+                onClick: () => toggleFavorite(themeName),
+            },
             {
                 label: '绑定脚本',
                 icon: 'fa-scroll',
@@ -1521,6 +1560,7 @@
 
     function buildItemHtml(theme, activeName) {
         const isActive = theme.name === activeName;
+        const isFav = favoriteSet.has(theme.name);
         const boundCnt = getBoundScriptCount(theme.name);
         const esc = escapeHtml(theme.name);
         return (
@@ -1528,33 +1568,56 @@
                 `<button type="button" class="ltm-item-main" title="${esc}">` +
                     `<span class="ltm-dot"></span>` +
                     `<span class="ltm-item-name">${esc}</span>` +
+                    (isFav ? '<span class="ltm-fav-tag" title="已收藏"><i class="fa-solid fa-star"></i></span>' : '') +
                     (boundCnt ? `<span class="ltm-script-tag" title="已绑定 ${boundCnt} 个脚本"><i class="fa-solid fa-scroll"></i></span>` : '') +
                     (isActive ? '<span class="ltm-badge">使用中</span>' : '') +
                 `</button>` +
-                `<button type="button" class="menu_button ltm-more-btn" title="操作"><i class="fa-solid fa-ellipsis"></i></button>` +
+                `<button type="button" class="ltm-more-btn" title="操作"><i class="fa-solid fa-ellipsis"></i></button>` +
             `</div>`
         );
     }
 
-    function appendItemsChunked(container, themes, activeName, token) {
+    function appendItemsChunked(container, themes, activeName) {
+        container._ltmAll = themes;
+        container._ltmOffset = 0;
+        container.innerHTML = '';
         if (!themes.length) return;
-        if (themes.length <= CHUNK_FIRST) {
-            container.innerHTML = themes.map((t) => buildItemHtml(t, activeName)).join('');
-            return;
+
+        const first = themes.slice(0, PAGE_SIZE);
+        container.innerHTML = first.map((t) => buildItemHtml(t, activeName)).join('');
+        container._ltmOffset = first.length;
+
+        if (first.length < themes.length) {
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button';
+            moreBtn.className = 'ltm-load-more';
+            moreBtn.textContent = `加载更多 (${first.length}/${themes.length})`;
+            container.appendChild(moreBtn);
         }
+    }
 
-        container.innerHTML = themes.slice(0, CHUNK_FIRST).map((t) => buildItemHtml(t, activeName)).join('');
-        let offset = CHUNK_FIRST;
+    function loadMoreInContainer(container) {
+        if (!container || !Array.isArray(container._ltmAll)) return false;
+        const all = container._ltmAll;
+        const offset = container._ltmOffset || 0;
+        if (offset >= all.length) return false;
 
-        const pump = () => {
-            if (token !== renderToken || !container.isConnected) return;
-            const slice = themes.slice(offset, offset + CHUNK_STEP);
-            if (!slice.length) return;
-            container.insertAdjacentHTML('beforeend', slice.map((t) => buildItemHtml(t, activeName)).join(''));
-            offset += CHUNK_STEP;
-            if (offset < themes.length) requestAnimationFrame(pump);
-        };
-        requestAnimationFrame(pump);
+        const activeName = getActiveThemeName();
+        const next = all.slice(offset, offset + PAGE_SIZE);
+        const oldBtn = container.querySelector(':scope > .ltm-load-more');
+        if (oldBtn) oldBtn.remove();
+
+        container.insertAdjacentHTML('beforeend', next.map((t) => buildItemHtml(t, activeName)).join(''));
+        container._ltmOffset = offset + next.length;
+
+        if (container._ltmOffset < all.length) {
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button';
+            moreBtn.className = 'ltm-load-more';
+            moreBtn.textContent = `加载更多 (${container._ltmOffset}/${all.length})`;
+            container.appendChild(moreBtn);
+        }
+        return true;
     }
 
     function renderList() {
@@ -1573,11 +1636,12 @@
         const clearBtn = rootEl.querySelector('.ltm-search-clear');
         if (clearBtn) clearBtn.hidden = !kw;
 
-        const sorted = sortThemesList(cachedThemes);
+        let base = favOnly ? cachedThemes.filter((t) => favoriteSet.has(t.name)) : cachedThemes;
+        const sorted = sortThemesList(base);
         const filtered = kw ? sorted.filter((t) => t.name.toLowerCase().includes(kw)) : sorted;
 
         if (!filtered.length) {
-            listEl.innerHTML = `<div class="ltm-empty">${kw ? '无匹配美化' : '暂无美化'}</div>`;
+            listEl.innerHTML = `<div class="ltm-empty">${kw ? '无匹配美化' : (favOnly ? '暂无收藏美化' : '暂无美化')}</div>`;
             isListRendered = true;
             return;
         }
@@ -1709,12 +1773,15 @@
         };
 
         if (!locate()) {
-            let tries = 0;
-            const retry = () => {
-                if (locate() || ++tries > 20) return;
-                requestAnimationFrame(retry);
-            };
-            requestAnimationFrame(retry);
+            const listEl = rootEl.querySelector('.ltm-list');
+            const containers = groupState.groups.length > 0
+                ? Array.from(rootEl.querySelectorAll('.ltm-group:not(.ltm-collapsed) > .ltm-group-body'))
+                : (listEl ? [listEl] : []);
+            for (const c of containers) {
+                while (loadMoreInContainer(c)) {
+                    if (locate()) return;
+                }
+            }
         }
     }
 
@@ -1732,9 +1799,12 @@
                 <div class="inline-drawer-content ltm-drawer-content">
                     <div class="ltm-search-row">
                         <div class="ltm-search-box">
-                            <input type="search" class="text_pole ltm-search-input" placeholder="搜索美化..." autocomplete="off" />
+                            <input type="text" class="text_pole ltm-search-input" placeholder="搜索美化..." autocomplete="off" />
                             <button type="button" class="ltm-search-clear" title="清空" hidden><i class="fa-solid fa-xmark"></i></button>
                         </div>
+                        <button type="button" class="menu_button ltm-fav-filter-btn${favOnly ? ' ltm-btn-active' : ''}" title="仅看收藏">
+                            <i class="fa-solid fa-star"></i>
+                        </button>
                         <button type="button" class="menu_button ltm-sort-btn" title="排序方式">
                             <i class="fa-solid fa-arrow-down-wide-short"></i><span class="ltm-sort-label">${opt.short}</span>
                         </button>
@@ -1786,8 +1856,9 @@
             $icon.toggleClass('fa-circle-chevron-down', !willOpen).toggleClass('fa-circle-chevron-up', willOpen);
 
             if (willOpen) {
-                if (!isListRendered) renderList();
-                requestAnimationFrame(scrollToActiveItem);
+                requestAnimationFrame(() => {
+                    if (!isListRendered) renderList();
+                });
             }
         });
 
@@ -1820,8 +1891,38 @@
             pluginSettings.hideScrollbars = !pluginSettings.hideScrollbars;
             savePluginSettings();
             applyHideScrollbars(pluginSettings.hideScrollbars);
-            notify('success', pluginSettings.hideScrollbars ? '已隐藏滚动条' : '已显示滚动条');
         });
+
+        $root.on('click.lmmw', '.ltm-fav-filter-btn', function () {
+            closePopover();
+            favOnly = !favOnly;
+            this.classList.toggle('ltm-btn-active', favOnly);
+            renderList();
+        });
+
+        $root.on('click.lmmw', '.ltm-load-more', function () {
+            const container = this.parentElement;
+            loadMoreInContainer(container);
+        });
+
+        const listScrollEl = $root[0].querySelector('.ltm-list');
+        if (listScrollEl) {
+            listScrollEl.addEventListener('scroll', () => {
+                if (listScrollEl.scrollTop + listScrollEl.clientHeight >= listScrollEl.scrollHeight - 80) {
+                    if (groupState.groups.length === 0) {
+                        loadMoreInContainer(listScrollEl);
+                    } else {
+                        const openBodies = listScrollEl.querySelectorAll('.ltm-group:not(.ltm-collapsed) > .ltm-group-body');
+                        for (const b of openBodies) {
+                            if (b.querySelector(':scope > .ltm-load-more')) {
+                                loadMoreInContainer(b);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }, { passive: true });
+        }
 
         $root.on('click.lmmw', '.ltm-sort-btn', function (e) {
             e.stopPropagation();
@@ -1945,6 +2046,361 @@
         }
     }
 
+    // ==================== 自定义 CSS 折叠编辑器 ====================
+    let cssSearchMatches = [];
+    let cssSearchIdx = -1;
+    let cssSyncTimer = null;
+
+    function getCurrentCssText() {
+        const nativeArea = document.getElementById('customCSS');
+        if (nativeArea) return String(nativeArea.value ?? '');
+        return String(powerUserMod?.power_user?.custom_css ?? '');
+    }
+
+    function updateCssHeaderMeta(cssText) {
+        const rootEl = document.getElementById(CSS_ROOT_ID);
+        if (!rootEl) return;
+        const countEl = rootEl.querySelector('.ltm-header-count');
+        if (!countEl) return;
+        const lines = cssText ? cssText.split('\n').length : 0;
+        countEl.textContent = lines ? `${lines} 行` : '空';
+    }
+
+    function syncCssEditorFromNative(forceText) {
+        const rootEl = document.getElementById(CSS_ROOT_ID);
+        if (!rootEl) return;
+        const text = forceText !== undefined ? String(forceText) : getCurrentCssText();
+        updateCssHeaderMeta(text);
+        if (rootEl.classList.contains('ltm-open')) {
+            const ta = rootEl.querySelector('.ltm-css-textarea');
+            if (ta && document.activeElement !== ta && ta.value !== text) {
+                ta.value = text;
+            }
+        }
+    }
+
+    function applyEditedCss(newCss) {
+        const nativeArea = document.getElementById('customCSS');
+        if (nativeArea && nativeArea.value !== newCss) nativeArea.value = newCss;
+        if (powerUserMod?.power_user) powerUserMod.power_user.custom_css = newCss;
+
+        const existing = Array.from(document.querySelectorAll('style#custom-style'));
+        let style = existing[0] || null;
+        for (let i = 1; i < existing.length; i++) existing[i].remove();
+        if (!style) {
+            style = document.createElement('style');
+            style.id = 'custom-style';
+        }
+        style.textContent = newCss;
+        document.head.appendChild(style);
+
+        updateCssHeaderMeta(newCss);
+        triggerSaveSettings();
+    }
+
+    function parseCssSections(cssText) {
+        const sections = [];
+        if (!cssText) return sections;
+
+        const lines = cssText.split('\n');
+        let offset = 0;
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const trimmed = line.trim();
+
+            if (trimmed) {
+                let label = '';
+                const commentMatch = trimmed.match(/^\/\*[!*\-\s=]*([^*\/\n]{2,40}?)[*\-\s=]*\*\/$/);
+                if (commentMatch) {
+                    const candidate = commentMatch[1].trim();
+                    if (candidate && !/^https?:/i.test(candidate)) {
+                        label = candidate;
+                    }
+                } else if (/^@import\b/i.test(trimmed)) {
+                    if (!sections.some((s) => s.label === '@import 字体/样式')) {
+                        label = '@import 字体/样式';
+                    }
+                } else if (/^:root(?:\.[a-z0-9_-]+)?\s*\{/i.test(trimmed)) {
+                    const m = trimmed.match(/^(:root(?:\.[a-z0-9_-]+)?)/i);
+                    label = `${m[1]} 变量`;
+                } else if (/^@media\b/i.test(trimmed)) {
+                    const m = trimmed.match(/^@media\s+([^{]+)/i);
+                    if (m) label = `@media ${m[1].trim().slice(0, 26)}`;
+                }
+
+                if (label) {
+                    sections.push({
+                        label,
+                        line: i + 1,
+                        start: offset,
+                        end: offset + line.length,
+                    });
+                }
+            }
+            offset += line.length + 1;
+        }
+        return sections;
+    }
+
+    function jumpTextareaToOffset(ta, start, end) {
+        if (!ta) return;
+        ta.focus();
+        try {
+            ta.setSelectionRange(start, end);
+        } catch {}
+
+        const before = ta.value.slice(0, start);
+        const lineNum = before.split('\n').length - 1;
+        const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+        const targetTop = Math.max(0, lineNum * lineHeight - ta.clientHeight * 0.3);
+        ta.scrollTop = targetTop;
+    }
+
+    function computeCssSearchMatches(ta, keyword) {
+        cssSearchMatches = [];
+        cssSearchIdx = -1;
+        const q = String(keyword || '').trim().toLowerCase();
+        if (!ta || !q) return;
+
+        const text = ta.value.toLowerCase();
+        let pos = 0;
+        while (true) {
+            const idx = text.indexOf(q, pos);
+            if (idx === -1) break;
+            cssSearchMatches.push({ start: idx, end: idx + q.length });
+            pos = idx + q.length;
+            if (cssSearchMatches.length >= 500) break;
+        }
+    }
+
+    function updateCssMatchInfo(rootEl) {
+        const infoEl = rootEl?.querySelector('.ltm-css-match-info');
+        if (!infoEl) return;
+        if (!cssSearchMatches.length) {
+            infoEl.textContent = '';
+        } else {
+            infoEl.textContent = `${cssSearchIdx + 1}/${cssSearchMatches.length}`;
+        }
+    }
+
+    function jumpCssMatch(rootEl, delta) {
+        const ta = rootEl?.querySelector('.ltm-css-textarea');
+        if (!ta || !cssSearchMatches.length) return;
+        const len = cssSearchMatches.length;
+        cssSearchIdx = cssSearchIdx < 0 ? 0 : (cssSearchIdx + delta + len) % len;
+        const hit = cssSearchMatches[cssSearchIdx];
+        jumpTextareaToOffset(ta, hit.start, hit.end);
+        updateCssMatchInfo(rootEl);
+    }
+
+    function locateAndHideNativeCssArea() {
+        const cssArea = document.getElementById('customCSS');
+        if (!cssArea) return null;
+
+        const $area = $(cssArea);
+        const $block = $area.closest('#CustomCSS-block, .custom_css_block');
+        if ($block.length) {
+            $block.addClass('ltm-css-native-target ltm-native-hidden').attr('data-ltm-hidden', '1');
+            return $block;
+        }
+
+        const $parent = $area.parent();
+        if ($parent.length && !$parent.is('#user-settings-block, #user-settings-block-content')) {
+            $parent.addClass('ltm-css-native-target ltm-native-hidden').attr('data-ltm-hidden', '1');
+            return $parent;
+        }
+
+        $area.addClass('ltm-css-native-target ltm-native-hidden').attr('data-ltm-hidden', '1');
+        return $area;
+    }
+
+    function restoreNativeCssArea() {
+        document.querySelectorAll('.ltm-css-native-target').forEach((el) => {
+            el.classList.remove('ltm-native-hidden', 'ltm-css-native-target');
+            el.removeAttribute('data-ltm-hidden');
+        });
+    }
+
+    function buildCssEditorUI() {
+        return $(`
+            <div id="${CSS_ROOT_ID}" class="inline-drawer ltm-drawer">
+                <div class="inline-drawer-toggle inline-drawer-header ltm-drawer-header">
+                    <div class="ltm-header-left">
+                        <span class="ltm-header-title">自定义 CSS</span>
+                        <span class="ltm-header-count"></span>
+                    </div>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content ltm-css-content">
+                    <div class="ltm-css-search-row">
+                        <div class="ltm-search-box">
+                            <input type="text" class="text_pole ltm-css-search-input" placeholder="搜索 CSS 关键词..." autocomplete="off" />
+                            <button type="button" class="ltm-css-search-clear" title="清空" hidden><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <span class="ltm-css-match-info"></span>
+                        <button type="button" class="menu_button ltm-css-nav-btn ltm-css-prev-btn" title="上一个"><i class="fa-solid fa-chevron-up"></i></button>
+                        <button type="button" class="menu_button ltm-css-nav-btn ltm-css-next-btn" title="下一个"><i class="fa-solid fa-chevron-down"></i></button>
+                    </div>
+
+                    <div class="ltm-css-toolbar">
+                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-sections-btn" title="自动解析 CSS 区块并跳转">
+                            <i class="fa-solid fa-list-ul"></i><span>区块</span>
+                        </button>
+                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-top-btn" title="一键回顶">
+                            <i class="fa-solid fa-angles-up"></i>
+                        </button>
+                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-bottom-btn" title="一键回底">
+                            <i class="fa-solid fa-angles-down"></i>
+                        </button>
+                        <button type="button" class="menu_button ltm-css-tool-btn ltm-css-save-btn" title="保存到当前美化">
+                            <i class="fa-solid fa-floppy-disk"></i>
+                        </button>
+                    </div>
+
+                    <textarea class="text_pole ltm-css-textarea" spellcheck="false" autocomplete="off" placeholder="在此编辑自定义 CSS..."></textarea>
+                </div>
+            </div>
+        `);
+    }
+
+    function bindCssEditorEvents($root) {
+        const rootEl = $root[0];
+
+        $root.children('.inline-drawer-toggle').on('click.lmmw', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            closePopover();
+
+            const contentEl = rootEl.querySelector('.ltm-css-content');
+            const willOpen = !rootEl.classList.contains('ltm-open');
+            rootEl.classList.toggle('ltm-open', willOpen);
+            if (contentEl) contentEl.style.display = willOpen ? 'block' : 'none';
+
+            const $icon = $(this).find('.inline-drawer-icon');
+            $icon.toggleClass('down', !willOpen).toggleClass('up', willOpen);
+            $icon.toggleClass('fa-circle-chevron-down', !willOpen).toggleClass('fa-circle-chevron-up', willOpen);
+
+            if (willOpen) {
+                const ta = rootEl.querySelector('.ltm-css-textarea');
+                const cur = getCurrentCssText();
+                if (ta && ta.value !== cur) ta.value = cur;
+                updateCssHeaderMeta(cur);
+            }
+        });
+
+        $root.on('input.lmmw', '.ltm-css-textarea', function () {
+            const val = this.value;
+            if (cssSyncTimer) clearTimeout(cssSyncTimer);
+            cssSyncTimer = setTimeout(() => applyEditedCss(val), 180);
+        });
+
+        $root.on('input.lmmw', '.ltm-css-search-input', function () {
+            const kw = this.value || '';
+            const clearBtn = rootEl.querySelector('.ltm-css-search-clear');
+            if (clearBtn) clearBtn.hidden = !kw;
+            const ta = rootEl.querySelector('.ltm-css-textarea');
+            computeCssSearchMatches(ta, kw);
+            if (cssSearchMatches.length) {
+                cssSearchIdx = 0;
+                jumpTextareaToOffset(ta, cssSearchMatches[0].start, cssSearchMatches[0].end);
+            }
+            updateCssMatchInfo(rootEl);
+        });
+
+        $root.on('keydown.lmmw', '.ltm-css-search-input', function (e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                jumpCssMatch(rootEl, e.shiftKey ? -1 : 1);
+            }
+        });
+
+        $root.on('click.lmmw', '.ltm-css-search-clear', () => {
+            const inp = rootEl.querySelector('.ltm-css-search-input');
+            if (inp) {
+                inp.value = '';
+                inp.focus();
+            }
+            const clearBtn = rootEl.querySelector('.ltm-css-search-clear');
+            if (clearBtn) clearBtn.hidden = true;
+            cssSearchMatches = [];
+            cssSearchIdx = -1;
+            updateCssMatchInfo(rootEl);
+        });
+
+        $root.on('click.lmmw', '.ltm-css-prev-btn', () => jumpCssMatch(rootEl, -1));
+        $root.on('click.lmmw', '.ltm-css-next-btn', () => jumpCssMatch(rootEl, 1));
+
+        $root.on('click.lmmw', '.ltm-css-top-btn', () => {
+            const ta = rootEl.querySelector('.ltm-css-textarea');
+            if (!ta) return;
+            ta.scrollTop = 0;
+            ta.focus();
+            try { ta.setSelectionRange(0, 0); } catch {}
+        });
+
+        $root.on('click.lmmw', '.ltm-css-bottom-btn', () => {
+            const ta = rootEl.querySelector('.ltm-css-textarea');
+            if (!ta) return;
+            ta.scrollTop = ta.scrollHeight;
+            ta.focus();
+            const end = ta.value.length;
+            try { ta.setSelectionRange(end, end); } catch {}
+        });
+
+        $root.on('click.lmmw', '.ltm-css-save-btn', () => {
+            const ta = rootEl.querySelector('.ltm-css-textarea');
+            if (ta) applyEditedCss(ta.value);
+            handleSaveCurrentChanges();
+        });
+
+        $root.on('click.lmmw', '.ltm-css-sections-btn', function (e) {
+            e.stopPropagation();
+            const ta = rootEl.querySelector('.ltm-css-textarea');
+            if (!ta) return;
+            const sections = parseCssSections(ta.value);
+            if (!sections.length) {
+                notify('info', '未解析到 CSS 区块');
+                return;
+            }
+            openPopover(
+                this,
+                sections.map((sec) => ({
+                    label: sec.label,
+                    rightText: `L${sec.line}`,
+                    onClick: () => jumpTextareaToOffset(ta, sec.start, sec.end),
+                }))
+            );
+        });
+    }
+
+    function unmountCssEditor() {
+        closePopover();
+        if (cssSyncTimer) {
+            clearTimeout(cssSyncTimer);
+            cssSyncTimer = null;
+        }
+        document.getElementById(CSS_ROOT_ID)?.remove();
+        restoreNativeCssArea();
+    }
+
+    function mountCssEditor() {
+        if (!pluginSettings.cssEditorEnabled) {
+            unmountCssEditor();
+            return;
+        }
+        if (document.getElementById(CSS_ROOT_ID)) return;
+
+        const $anchor = locateAndHideNativeCssArea();
+        if (!$anchor || !$anchor.length) return;
+
+        const $root = buildCssEditorUI();
+        $anchor.before($root);
+        bindCssEditorEvents($root);
+        updateCssHeaderMeta(getCurrentCssText());
+    }
+
     // ==================== 扩展列表页：Likeの妙妙屋 设置面板 ====================
     function mountExtensionSettingsPanel() {
         if (document.getElementById(EXT_PANEL_ID)) return;
@@ -1961,6 +2417,10 @@
                     <label class="lmmw-setting-row">
                         <span>美化管理</span>
                         <input type="checkbox" id="lmmw-toggle-theme-mgr" ${pluginSettings.themeManagerEnabled ? 'checked' : ''} />
+                    </label>
+                    <label class="lmmw-setting-row">
+                        <span>CSS 编辑器</span>
+                        <input type="checkbox" id="lmmw-toggle-css-ed" ${pluginSettings.cssEditorEnabled ? 'checked' : ''} />
                     </label>
                 </div>
             </div>
@@ -1992,6 +2452,16 @@
             }
         });
 
+        $panel.on('change.lmmw', '#lmmw-toggle-css-ed', (e) => {
+            pluginSettings.cssEditorEnabled = Boolean(e.target.checked);
+            savePluginSettings();
+            if (pluginSettings.cssEditorEnabled) {
+                mountCssEditor();
+            } else {
+                unmountCssEditor();
+            }
+        });
+
         $(container).append($panel);
     }
 
@@ -2003,6 +2473,7 @@
             applyHideScrollbars(pluginSettings.hideScrollbars);
             mountExtensionSettingsPanel();
             await mountThemeManager();
+            mountCssEditor();
         } finally {
             isMounting = false;
         }

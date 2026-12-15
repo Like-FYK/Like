@@ -15,20 +15,24 @@
 }
 
 #ltm-root > .ltm-drawer-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
     gap: 8px;
+    padding: 6px 12px !important;
+    box-sizing: border-box !important;
     cursor: pointer;
     user-select: none;
+    width: 100%;
 }
 
 #ltm-root .ltm-header-left {
     display: flex;
     align-items: center;
     gap: 6px;
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
 }
 
 #ltm-root .ltm-header-title {
@@ -57,6 +61,7 @@
 
 #ltm-root .ltm-drawer-content {
     padding: 8px 2px 4px;
+    box-sizing: border-box;
 }
 
 #ltm-root .ltm-search-row {
@@ -69,38 +74,50 @@
 
 #ltm-root .ltm-search-box {
     position: relative;
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     display: flex;
     align-items: center;
 }
 
 #ltm-root .ltm-search-input {
-    width: 100%;
-    box-sizing: border-box;
-    margin: 0;
-    min-height: 30px;
-    padding: 3px 24px 3px 9px;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    min-height: 32px;
+    padding: 4px 28px 4px 10px !important;
     font-size: 0.84em;
     border-radius: 8px;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+#ltm-root .ltm-search-input::-webkit-search-cancel-button,
+#ltm-root .ltm-search-input::-webkit-search-decoration {
+    -webkit-appearance: none !important;
+    display: none !important;
 }
 
 #ltm-root .ltm-search-clear {
     position: absolute;
-    right: 3px;
-    width: 22px;
-    height: 22px;
-    border: none;
+    right: 5px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 20px;
+    border: none !important;
     border-radius: 50%;
-    background: transparent;
+    background: transparent !important;
+    box-shadow: none !important;
     color: inherit;
-    opacity: 0.55;
+    opacity: 0.6;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.84em;
-    padding: 0;
+    font-size: 0.82em;
+    padding: 0 !important;
+    margin: 0 !important;
 }
 
 #ltm-root .ltm-search-clear[hidden] {
@@ -109,27 +126,31 @@
 
 #ltm-root .ltm-sort-btn {
     flex: 0 0 auto;
-    height: 30px;
-    padding: 0 7px;
-    margin: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    height: 32px;
+    padding: 0 8px !important;
+    margin: 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     gap: 3px;
     font-size: 0.78em;
     border-radius: 8px;
     white-space: nowrap;
 }
 
-#ltm-root .ltm-locate-btn {
+#ltm-root .ltm-locate-btn,
+#ltm-root .ltm-fav-filter-btn {
     flex: 0 0 auto;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    margin: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    width: 32px !important;
+    min-width: 32px !important;
+    height: 32px;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     font-size: 0.84em;
     border-radius: 8px;
 }
@@ -139,21 +160,34 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 6px;
     margin-bottom: 8px;
+    width: 100%;
+    box-sizing: border-box;
 }
 
 #ltm-root .ltm-action-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 30px;
-    padding: 0;
-    margin: 0;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    height: 32px;
+    min-width: 0 !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
     font-size: 0.86em;
-    width: 100%;
     border-radius: 8px;
+    overflow: hidden;
 }
 
-#ltm-root .ltm-action-btn.ltm-btn-active {
+#ltm-root .ltm-action-btn > i,
+#ltm-root .ltm-locate-btn > i,
+#ltm-root .ltm-fav-filter-btn > i {
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1;
+}
+
+#ltm-root .ltm-btn-active {
     border-color: var(--SmartThemeQuoteColor, currentColor) !important;
     color: var(--SmartThemeQuoteColor, inherit) !important;
     background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 16%, transparent) !important;
@@ -268,13 +302,7 @@
     border-radius: 8px;
     border: 1px solid transparent;
     background-color: rgba(128, 128, 128, 0.08);
-    content-visibility: auto;
-    contain-intrinsic-size: 0 36px;
     contain: layout style;
-}
-
-#ltm-root .ltm-item:hover {
-    border-color: var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.25));
 }
 
 #ltm-root .ltm-item.ltm-active {
@@ -286,7 +314,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     padding: 5px 2px;
     border: none;
@@ -312,7 +340,7 @@
 }
 
 #ltm-root .ltm-item-name {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     font-size: 0.87em;
     white-space: nowrap;
@@ -322,6 +350,12 @@
 
 #ltm-root .ltm-item.ltm-active .ltm-item-name {
     font-weight: 600;
+}
+
+#ltm-root .ltm-fav-tag {
+    flex-shrink: 0;
+    font-size: 0.74em;
+    color: #e6b422;
 }
 
 #ltm-root .ltm-script-tag {
@@ -350,8 +384,31 @@
     height: 28px;
     padding: 0;
     margin: 0;
+    border: 1px solid transparent;
     border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.72;
+    cursor: pointer;
     font-size: 0.84em;
+}
+
+#ltm-root .ltm-more-btn:hover {
+    opacity: 1;
+    background-color: rgba(128, 128, 128, 0.16);
+}
+
+#ltm-root .ltm-load-more {
+    width: 100%;
+    padding: 6px;
+    margin-top: 2px;
+    border: 1px dashed var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.72;
+    font-size: 0.8em;
+    cursor: pointer;
 }
 
 #ltm-root .ltm-empty {
@@ -612,31 +669,12 @@
     font-size: 0.88em;
 }
 
-#lmmw-ext-settings .lmmw-setting-label {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
-
-#lmmw-ext-settings .lmmw-setting-desc {
-    font-size: 0.8em;
-    opacity: 0.66;
-}
-
-#lmmw-ext-settings .lmmw-setting-foot {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px dashed var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.25));
-    font-size: 0.78em;
-    opacity: 0.58;
-    text-align: center;
-}
-
 html.lmmw-hide-scrollbars,
-html.lmmw-hide-scrollbars *,
-html.lmmw-hide-scrollbars *::before,
-html.lmmw-hide-scrollbars *::after {
+html.lmmw-hide-scrollbars body,
+html.lmmw-hide-scrollbars #chat,
+html.lmmw-hide-scrollbars #sheld,
+html.lmmw-hide-scrollbars .drawer-content,
+html.lmmw-hide-scrollbars * {
     scrollbar-width: none !important;
     -ms-overflow-style: none !important;
 }
@@ -646,4 +684,176 @@ html.lmmw-hide-scrollbars *::-webkit-scrollbar {
     width: 0 !important;
     height: 0 !important;
     display: none !important;
+}
+
+#ltm-css-root.ltm-drawer {
+    width: 100%;
+    box-sizing: border-box;
+    margin: 6px 0;
+}
+
+#ltm-css-root > .ltm-drawer-header {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px;
+    padding: 6px 12px !important;
+    box-sizing: border-box !important;
+    cursor: pointer;
+    user-select: none;
+    width: 100%;
+}
+
+#ltm-css-root .ltm-header-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+
+#ltm-css-root .ltm-header-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#ltm-css-root .ltm-header-count {
+    flex-shrink: 0;
+    font-weight: 400;
+    font-size: 0.8em;
+    opacity: 0.65;
+}
+
+#ltm-css-root:not(.ltm-open) > .ltm-css-content {
+    display: none !important;
+}
+
+#ltm-css-root.ltm-open > .ltm-css-content {
+    display: block !important;
+}
+
+#ltm-css-root .ltm-css-content {
+    padding: 8px 2px 4px;
+    box-sizing: border-box;
+}
+
+#ltm-css-root .ltm-css-search-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    margin-bottom: 6px;
+}
+
+#ltm-css-root .ltm-search-box {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+}
+
+#ltm-css-root .ltm-css-search-input {
+    width: 100% !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    min-height: 30px;
+    padding: 3px 26px 3px 9px !important;
+    font-size: 0.83em;
+    border-radius: 8px;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+#ltm-css-root .ltm-css-search-clear {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 20px;
+    border: none !important;
+    border-radius: 50%;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: inherit;
+    opacity: 0.6;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8em;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+
+#ltm-css-root .ltm-css-search-clear[hidden] {
+    display: none !important;
+}
+
+#ltm-css-root .ltm-css-match-info {
+    flex-shrink: 0;
+    font-size: 0.76em;
+    opacity: 0.72;
+    min-width: 34px;
+    text-align: center;
+}
+
+#ltm-css-root .ltm-css-nav-btn {
+    flex: 0 0 auto;
+    width: 28px !important;
+    min-width: 28px !important;
+    height: 30px;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 0.8em;
+    border-radius: 8px;
+}
+
+#ltm-css-root .ltm-css-toolbar {
+    display: grid;
+    grid-template-columns: 1.5fr repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    margin-bottom: 6px;
+}
+
+#ltm-css-root .ltm-css-tool-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px;
+    height: 30px;
+    min-width: 0 !important;
+    width: 100% !important;
+    padding: 0 6px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    font-size: 0.82em;
+    border-radius: 8px;
+    white-space: nowrap;
+}
+
+#ltm-css-root .ltm-css-textarea {
+    width: 100% !important;
+    min-height: 260px;
+    max-height: 56vh;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    padding: 8px 10px !important;
+    border-radius: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+    font-size: 12px !important;
+    line-height: 1.5 !important;
+    resize: vertical;
+    white-space: pre;
+    overflow: auto;
+    tab-size: 2;
 }
