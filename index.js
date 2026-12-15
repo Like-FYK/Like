@@ -121,53 +121,95 @@
     ];
 
     const LMMW_ZOD = (() => {
-        const cloneS = (s) => Object.assign(Object.create(Object.getPrototypeOf(s)), s);
-        const wrap = (fn) => {
+        const makeSchema = (validator, options = {}) => {
             const schema = {
-                _def: null, _hasDef: false, _opt: false, _null: false, _tf: null,
-                default(v) { const c = cloneS(schema); c._def = v; c._hasDef = true; return c; },
-                prefault(v) { return schema.default(v); },
-                optional() { const c = cloneS(schema); c._opt = true; return c; },
-                nullable() { const c = cloneS(schema); c._null = true; return c; },
-                min() { return schema; }, max() { return schema; }, int() { return schema; }, nonnegative() { return schema; },
-                transform(tf) { const c = cloneS(schema); c._tf = tf; return c; },
-                parse(val) {
-                    let v = val;
-                    if (v === undefined) {
-                        if (schema._hasDef) v = typeof schema._def === 'function' ? schema._def() : structuredClone(schema._def);
-                        else if (schema._opt) return undefined;
+                _def: options.defaultValue,
+                _hasDef: Boolean(options.hasDefault),
+                _opt: Boolean(options.optional),
+                _null: Boolean(options.nullable),
+                _tf: options.transform || null,
+                _checks: options.checks || [],
+                _validator: validator,
+                _options: options,
+                _next(patch) { return makeSchema(validator, { ...schema._options, ...patch }); },
+                default(value) { return schema._next({ defaultValue: value, hasDefault: true, optional: false }); },
+                prefault(value) { return schema.default(value); },
+                optional() { return schema._next({ optional: true }); },
+                nullable() { return schema._next({ nullable: true }); },
+                min(limit) { return schema._next({ checks: [...schema._checks, (value) => {
+                    const actual = typeof value === 'string' || Array.isArray(value) ? value.length : value;
+                    if (actual < limit) throw new Error(`Value must be at least ${limit}`);
+                }] }); },
+                max(limit) { return schema._next({ checks: [...schema._checks, (value) => {
+                    const actual = typeof value === 'string' || Array.isArray(value) ? value.length : value;
+                    if (actual > limit) throw new Error(`Value must be at most ${limit}`);
+                }] }); },
+                int() { return schema._next({ checks: [...schema._checks, (value) => {
+                    if (typeof value === 'number' && !Number.isInteger(value)) throw new Error('Expected integer');
+                }] }); },
+                nonnegative() { return schema._next({ checks: [...schema._checks, (value) => {
+                    if (typeof value === 'number' && value < 0) throw new Error('Expected nonnegative number');
+                }] }); },
+                transform(transformer) { return schema._next({ transform: transformer }); },
+                parse(value) {
+                    let current = value;
+                    if (current === undefined) {
+                        if (schema._hasDef) {
+                            current = typeof schema._def === 'function'
+                                ? schema._def()
+                                : (typeof structuredClone === 'function' ? structuredClone(schema._def) : schema._def);
+                        } else if (schema._opt) {
+                            return undefined;
+                        }
                     }
-                    if (v === null && schema._null) return null;
-                    let out = fn(v);
-                    if (schema._tf) out = schema._tf(out);
-                    return out;
+                    if (current === null && schema._null) return null;
+                    const parsed = validator(current);
+                    for (const check of schema._checks) check(parsed);
+                    return schema._tf ? schema._tf(parsed) : parsed;
                 },
-                safeParse(val) {
-                    try { return { success: true, data: schema.parse(val) }; }
+                safeParse(value) {
+                    try { return { success: true, data: schema.parse(value) }; }
                     catch (error) { return { success: false, error }; }
                 },
             };
             return schema;
         };
         return {
-            string: () => wrap((v) => (v == null ? '' : String(v))),
-            number: () => wrap((v) => { const n = Number(v); if (!Number.isFinite(n)) throw new Error('NaN'); return n; }),
-            boolean: () => wrap((v) => Boolean(v)),
-            literal: (lit) => wrap((v) => (v === undefined ? lit : v)),
-            enum: (vals) => wrap((v) => (vals.includes(v) ? v : vals[0])),
-            array: (item) => wrap((v) => (Array.isArray(v) ? v.map((x) => item.parse(x)) : [])),
-            record: (_k, valS) => wrap((v) => {
-                const out = {};
-                if (v && typeof v === 'object' && !Array.isArray(v)) {
-                    for (const [k, val] of Object.entries(v)) out[k] = valS.parse(val);
-                }
-                return out;
+            string: () => makeSchema((value) => (value == null ? '' : String(value))),
+            number: () => makeSchema((value) => {
+                const number = Number(value);
+                if (!Number.isFinite(number)) throw new Error('Invalid number');
+                return number;
             }),
-            object: (shape) => wrap((v) => {
-                const src = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-                const out = {};
-                for (const [k, s] of Object.entries(shape)) out[k] = s.parse(src[k]);
-                return out;
+            boolean: () => makeSchema((value) => Boolean(value)),
+            literal: (literal) => makeSchema((value) => {
+                if (value === undefined) return literal;
+                if (value !== literal) throw new Error('Invalid literal');
+                return value;
+            }),
+            enum: (values) => makeSchema((value) => {
+                if (values.includes(value)) return value;
+                if (value === undefined && values.length) return values[0];
+                throw new Error('Invalid enum value');
+            }),
+            array: (item) => makeSchema((value) => {
+                if (!Array.isArray(value)) throw new Error('Expected array');
+                return value.map((entry) => item.parse(entry));
+            }),
+            record: (_key, valueSchema) => makeSchema((value) => {
+                if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected object record');
+                const output = {};
+                for (const [key, entry] of Object.entries(value)) output[key] = valueSchema.parse(entry);
+                return output;
+            }),
+            object: (shape) => makeSchema((value) => {
+                const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+                const output = {};
+                for (const [key, fieldSchema] of Object.entries(shape)) {
+                    const parsed = fieldSchema.parse(source[key]);
+                    if (parsed !== undefined) output[key] = parsed;
+                }
+                return output;
             }),
         };
     })();
@@ -7553,12 +7595,6 @@ walk(es?.tavern_helper?.script?.scripts||es?.['JS-Slash-Runner']?.script?.script
 }
 debugLog.push(`✓ ${label}: 有效脚本 ${results.length-before} 个`);
 }catch(e){debugLog.push(`✗ ${label}: ${e.message||e}`);}
-};
-if(source==='global'||source==='all')pull({type:'global'},'全局');
-if(source==='preset'||source==='all')pull({type:'preset',name:'in_use'},'预设');
-if(source==='character'||source==='all')pull({type:'character',name:'current'},'角色');
-return results;
-}catch(e){debugLog.push(`✗ ${label}: ${e.message || e}`);}
 };
 if(source==='global'||source==='all')pull({type:'global'},'全局');
 if(source==='preset'||source==='all')pull({type:'preset',name:'in_use'},'预设');
@@ -35841,18 +35877,25 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
     async function mountAll() {
         if (isMounting) return;
         isMounting = true;
+        const runIsolated = async (name, task) => {
+            try {
+                await task();
+            } catch (error) {
+                console.error(`[${MODULE_NAME}] ${name} 初始化失败，其他功能将继续启动：`, error);
+            }
+        };
         try {
             hydratePersistentState();
-            applyHideScrollbars(pluginSettings.hideScrollbars);
-            mountExtensionSettingsPanel();
-            await mountThemeManager();
-            mountCssEditor();
-            mountImgSwap();
-            mountImgFix();
-            mountPersonaTweaker();
-            mountRepoRedaction();
-            mountAvatarFocus();
-            mountCharManager();
+            await runIsolated('设置面板', () => mountExtensionSettingsPanel());
+            await runIsolated('滚动条设置', () => applyHideScrollbars(pluginSettings.hideScrollbars));
+            await runIsolated('美化管理', () => mountThemeManager());
+            await runIsolated('CSS 编辑器', () => mountCssEditor());
+            await runIsolated('一键换图', () => mountImgSwap());
+            await runIsolated('图床修复', () => mountImgFix());
+            await runIsolated('人设微调', () => mountPersonaTweaker());
+            await runIsolated('repo 打码', () => mountRepoRedaction());
+            await runIsolated('头像取景与头像库', () => mountAvatarFocus());
+            await runIsolated('角色卡管理', () => mountCharManager());
         } finally {
             isMounting = false;
         }
