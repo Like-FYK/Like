@@ -157,11 +157,91 @@
 
 #ltm-root .ltm-toolbar {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
     margin-bottom: 8px;
     width: 100%;
     box-sizing: border-box;
+}
+
+#ltm-root .ltm-batch-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 8px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 10%, rgba(128, 128, 128, 0.12));
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.32));
+}
+
+#ltm-root .ltm-batch-bar[hidden] {
+    display: none !important;
+}
+
+#ltm-root .ltm-batch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+}
+
+#ltm-root .ltm-batch-count {
+    font-size: 0.8em;
+    font-weight: 600;
+    color: var(--SmartThemeQuoteColor, inherit);
+    white-space: nowrap;
+}
+
+#ltm-root .ltm-batch-btns {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+#ltm-root .ltm-batch-mini {
+    height: 25px;
+    padding: 0 8px !important;
+    margin: 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+    font-size: 0.76em;
+    border-radius: 6px;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+#ltm-root .ltm-batch-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+}
+
+#ltm-root .ltm-batch-actions .ltm-batch-mini {
+    width: 100% !important;
+    height: 28px;
+}
+
+#ltm-root .ltm-batch-danger {
+    color: #e05d5d !important;
+}
+
+#ltm-root .ltm-item-chk {
+    margin: 0 2px 0 0 !important;
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    accent-color: var(--SmartThemeQuoteColor, currentColor);
+    cursor: pointer;
+}
+
+#ltm-root .ltm-item.ltm-selected {
+    border-color: var(--SmartThemeQuoteColor, currentColor);
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 16%, transparent);
 }
 
 #ltm-root .ltm-action-btn {
@@ -838,28 +918,6 @@ html.lmmw-hide-scrollbars *::-webkit-scrollbar {
     opacity: 0.8;
 }
 
-#ltm-css-root .ltm-css-search-step {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-}
-
-#ltm-css-root .ltm-css-step-btn {
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    margin: 0;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
-    border-radius: 6px;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.8em;
-}
-
 #ltm-css-root .ltm-css-search-list {
     display: flex;
     flex-direction: column;
@@ -936,25 +994,78 @@ html.lmmw-hide-scrollbars *::-webkit-scrollbar {
     opacity: 0.65;
 }
 
-#ltm-css-root .ltm-css-textarea {
-    display: block;
-    width: 100% !important;
-    min-height: 280px;
+#ltm-css-root .ltm-css-editor-wrap {
+    position: relative;
+    width: 100%;
+    height: 280px;
+    min-height: 180px;
     max-height: 60vh;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+    border-radius: 8px;
+    background-color: color-mix(in srgb, var(--SmartThemeBlurTintColor, #1e1e1e) 92%, rgba(128, 128, 128, 0.06));
+    overflow: hidden;
+    box-sizing: border-box;
+    resize: vertical;
+}
+
+#ltm-css-root .ltm-css-highlight,
+#ltm-css-root .ltm-css-textarea {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
     margin: 0 !important;
     padding: 9px 10px !important;
+    border: none !important;
+    border-radius: 0 !important;
     box-sizing: border-box !important;
-    border-radius: 8px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
     font-size: 12px !important;
     line-height: 1.55 !important;
+    letter-spacing: 0 !important;
     tab-size: 2;
     white-space: pre-wrap !important;
     word-break: break-word !important;
     overflow-wrap: anywhere !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
-    resize: vertical;
-    contain: layout style;
     -webkit-overflow-scrolling: touch;
 }
+
+#ltm-css-root .ltm-css-highlight {
+    pointer-events: none;
+    color: var(--SmartThemeBodyColor, #ddd);
+    background: transparent !important;
+    z-index: 1;
+}
+
+#ltm-css-root .ltm-hl-chunk {
+    display: block;
+    margin: 0;
+    padding: 0;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1480px;
+}
+
+#ltm-css-root .ltm-css-textarea {
+    z-index: 2;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: none !important;
+    resize: none !important;
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+    caret-color: var(--SmartThemeQuoteColor, var(--SmartThemeBodyColor, #fff)) !important;
+}
+
+#ltm-css-root .ltm-hl-comment { color: #7f9a82; font-style: italic; }
+#ltm-css-root .ltm-hl-at { color: #a970d6; font-weight: 600; }
+#ltm-css-root .ltm-hl-var { color: #2b9aa0; }
+#ltm-css-root .ltm-hl-prop { color: #4c82d4; }
+#ltm-css-root .ltm-hl-str { color: #b57c38; }
+#ltm-css-root .ltm-hl-color { color: #c75b7a; }
+#ltm-css-root .ltm-hl-num { color: #c97236; }
+#ltm-css-root .ltm-hl-imp { color: #d64545; font-weight: 700; }
+
+/* ==================== 精简版角色卡管理样式 ==================== */
+
