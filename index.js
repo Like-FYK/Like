@@ -13043,7 +13043,7 @@ pruneUrls(new Set());dropThumbUrls();
             return typeof v === 'function' ? v.bind(st) : v;
         },
     });
-function thCreateOwnedSelection({ enabled, resolveRoot, getIndex, rectangles, getPending, onPreview, onDone, onCancel }) {
+function thCreateOwnedSelection({ enabled, resolveRoot, extendRoot, getIndex, rectangles, getPending, onPreview, onDone, onCancel }) {
   const bindings = new Map();
   let gesture = null;
   let scrollFrame = null;
@@ -13197,7 +13197,20 @@ function thCreateOwnedSelection({ enabled, resolveRoot, getIndex, rectangles, ge
       current.moved = Math.hypot(point.clientX - current.initialPoint.x, point.clientY - current.initialPoint.y) > 3;
       if (!current.moved) return;
     }
-    const cluster = pick(current.index, current.root, point.clientX - current.dx, point.clientY - current.dy);
+    const x = point.clientX - current.dx, y = point.clientY - current.dy;
+    const expanded = extendRoot?.(current.root, x, y);
+    if (expanded && expanded !== current.root) {
+      const index = getIndex(expanded);
+      const first = index.nodes.find(item => item.node === current.index.nodes[0]?.node);
+      // Retain the gesture anchor when the user crosses into another text block.
+      // A rerender or an unrelated text change must not shift it onto other text.
+      if (first && index.text.slice(first.start, first.start + current.index.text.length) === current.index.text) {
+        current.anchorStart += first.start; current.anchorEnd += first.start;
+        if (current.fixed !== null) current.fixed += first.start;
+        current.root = expanded; current.index = index;
+      }
+    }
+    const cluster = pick(current.index, current.root, x, y);
     if (!cluster) return;
     let start, end;
     if (current.handle) {
@@ -13332,7 +13345,7 @@ function thCreateOwnedSelection({ enabled, resolveRoot, getIndex, rectangles, ge
   }
 
   return {
-    bind, cancel,
+    bind, cancel, isDragging: () => gesture !== null,
     syncMode() { for (const entry of bindings.values()) entry.sync(); },
     unbind(doc) { bindings.get(doc)?.stop(); bindings.delete(doc); },
     destroy() { cancel(); for (const entry of bindings.values()) entry.stop(); bindings.clear(); },
@@ -14240,7 +14253,7 @@ const TH_FA_GLYPHS = {
   'angles-left': 'f100', 'angles-right': 'f101', 'file-export': 'f56e', 'file-import': 'f56f',
   'ellipsis-vertical': 'f142', 'power-off': 'f011', sliders: 'f1de', 'grip-vertical': 'f58e', 'rotate-left': 'f2ea',
   eraser: 'f12d', 'eye-slash': 'f070', 'angle-down': 'f107', 'angle-up': 'f106', 'arrow-rotate-left': 'f0e2',
-  hand: 'f256', 'i-cursor': 'f246',
+  hand: 'f256', 'i-cursor': 'f246', slash: 'f715', 'vector-square': 'f5cb', 'grip-lines': 'f7a4', 'arrows-up-down-left-right': 'f047',
 };
 function thSetFaIcon(icon, name) {
   if (icon.dataset.thFa === name) return;
@@ -14602,7 +14615,7 @@ function thUiStyles(doc) {
 .th-repo .th-redaction-meter{padding:1px 5px;border:1px solid var(--th-border);border-radius:4px;background:transparent;color:var(--th-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .th-repo .th-redaction-meter[data-selected=true]{color:var(--th-accent);border-color:var(--th-accent);background:transparent}
 .th-repo .th-redaction-meter[hidden]{display:none}
-.th-repo .th-redaction-actions{display:grid;grid-template-columns:100px repeat(2,32px) minmax(68px,1fr);gap:4px;min-width:0;align-items:center}
+.th-repo .th-redaction-actions{display:grid;grid-template-columns:32px minmax(76px,1fr) 28px 28px 28px 54px;gap:4px;min-width:0;align-items:center}
 .th-repo[data-th-redaction-ui=toolbar] button{min-height:32px;padding:5px 9px;gap:5px;white-space:nowrap;font-size:12px}
 .th-repo[data-th-redaction-ui=toolbar] .th-icon-button{width:32px;min-width:32px;padding:5px;border-color:transparent}
 .th-repo[data-th-redaction-ui=toolbar] .th-redaction-header button{min-height:26px;padding:3px 6px;border:0;background:var(--th-soft);font-size:11px}
@@ -14611,15 +14624,22 @@ function thUiStyles(doc) {
 .th-repo .th-touch-modes[hidden]{display:none!important}
 .th-repo[data-th-redaction-ui=toolbar] .th-touch-modes button{min-height:24px;padding:2px 6px;border:1px solid transparent;border-radius:4px;background:transparent}
 .th-repo[data-th-redaction-ui=toolbar] .th-touch-modes button[aria-pressed=true]{background:var(--th-bg);color:var(--th-fg);border-color:var(--th-border);box-shadow:0 1px 2px var(--th-shadow);font-weight:650}
-.th-repo[data-th-redaction-ui=toolbar] .th-primary{min-width:68px;width:100%;margin-left:0}
-.th-repo .th-effect-select{position:relative;display:block;width:100px;min-width:0}
+.th-repo[data-th-redaction-ui=toolbar] .th-redaction-actions>.th-icon-button:not([data-redaction-tool]){width:28px;min-width:28px}
+.th-repo[data-th-redaction-ui=toolbar] [data-redaction-tool]{background:var(--th-soft);color:var(--th-accent);border-radius:8px}
+.th-repo[data-th-redaction-ui=toolbar] .th-primary{min-width:54px;width:100%;margin-left:0;padding:5px 6px}
+.th-repo[data-th-redaction-ui=toolbar] .th-primary>.fa-solid{display:none}
+.th-repo .th-effect-select{position:relative;display:block;width:auto;min-width:0}
 .th-repo .th-effect-select>.fa-solid{--th-fa-color:var(--th-muted);position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:9px;color:var(--th-muted);pointer-events:none}
 .th-repo .th-effect-select>.th-effect-icon{left:9px;right:auto;font-size:11px}
-.th-repo[data-th-redaction-ui=toolbar] select{appearance:none;-webkit-appearance:none;width:100%;min-width:0;min-height:32px;padding:5px 21px 5px 27px;border:0;background:var(--th-soft);border-radius:8px;font-size:12px}
+.th-repo[data-th-redaction-ui=toolbar] select{appearance:none;-webkit-appearance:none;width:100%;min-width:0;min-height:32px;padding:5px 5px 5px 25px;border:0;background:var(--th-soft);border-radius:8px;font-size:12px}
+.th-repo .th-redaction-width{display:flex;align-items:center;gap:6px;font-size:11px;padding-top:1px}
+.th-repo .th-redaction-width[hidden]{display:none!important}
+.th-repo .th-redaction-width input[type=range]{flex:1;min-width:0;min-height:18px;margin:0;accent-color:var(--th-accent)}
+.th-repo .th-redaction-width output{min-width:32px;text-align:right;color:var(--th-muted);font-variant-numeric:tabular-nums}
 .th-repo select option{background:var(--th-bg);color:var(--th-fg)}
 .th-repo .th-redaction-hint{font-size:11px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .th-repo[data-th-redaction-ui=toolbar][data-collapsed=true]{width:max-content;padding:5px 7px;border-radius:10px}
-.th-repo[data-th-redaction-ui=toolbar][data-collapsed=true] :where(.th-redaction-actions,.th-redaction-hint,.th-touch-modes){display:none}
+.th-repo[data-th-redaction-ui=toolbar][data-collapsed=true] :where(.th-redaction-actions,.th-redaction-width,.th-redaction-hint,.th-touch-modes){display:none}
 .th-repo[data-th-redaction-ui=toolbar][data-collapsed=true] .th-redaction-status{gap:5px}
 @media(max-width:640px){.th-repo-overlay{align-items:center;padding:max(12px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}.th-repo .th-dialog{width:min(480px,100%);max-height:min(680px,100%);border-radius:14px}.th-repo .th-dialog-header{padding:10px 12px}.th-repo .th-dialog-body{padding:12px}.th-repo-overlay button{min-height:36px}.th-repo-overlay .th-icon-button{width:36px;min-width:36px}.th-repo .th-shortcuts>.th-nav-row{padding:8px;gap:7px}.th-repo .th-shortcuts .th-nav-copy>.th-muted{font-size:10px}.th-repo .th-shortcuts .th-nav-copy>span:first-child{font-size:12px}.th-repo .th-dialog-footer>.th-muted{font-size:10px}}
 @media(prefers-reduced-motion:reduce){.th-repo :where(*,*:before,*:after){transition:none!important}}
@@ -14636,8 +14656,8 @@ function thCreateSettingsUI(getSettings, saveSettings, onApply) {
   let stopImageAdjustment = null;
   let saving = false, exporting = false, saveError = '', saved = false, draftBaseline = null;
   const liveSettingKeys = new Set([
-    'enabled', 'replace_message_content', 'replace_message_header_names', 'replace_echo_theater', 'replace_qianye_theater',
-    'rule_redaction_strength', 'selection_redaction_enabled', 'selection_redaction_style', 'selection_redaction_strength',
+    'enabled', 'replace_message_content', 'replace_message_header_names', 'replace_echo_theater', 'replace_qianye_theater', 'replace_page_text',
+    'rule_redaction_strength', 'selection_redaction_enabled', 'selection_redaction_tool', 'selection_redaction_line_width', 'selection_redaction_style', 'selection_redaction_strength',
     'selection_toolbar_x', 'selection_toolbar_y', 'selection_toolbar_collapsed',
     'fab_enabled', 'fab_auto_show', 'fab_pos_x', 'fab_pos_y', 'fab_show_content_sync_button',
   ]);
@@ -14839,13 +14859,13 @@ function thCreateSettingsUI(getSettings, saveSettings, onApply) {
     input.addEventListener('input', () => onInput(input.value));
     if (hint) make('span', 'th-muted', hint, wrap); return input;
   };
-  const slider = (parent, label, key, setting) => {
+  const slider = (parent, label, key, setting, { min = 1, max = 20, step = 1, onChange = null } = {}) => {
     const wrap = make('label', 'th-range-row', '', parent); make('span', 'th-label', label, wrap);
-    const input = make('input', '', '', wrap); input.type = 'range'; input.min = '1'; input.max = '20'; input.step = '1'; input.value = String(draft[key]);
+    const input = make('input', '', '', wrap); input.type = 'range'; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(draft[key]);
     const output = make('output', '', '', wrap);
     input.setAttribute('data-redaction-setting', setting);
     const sync = () => { if (input.isConnected) { input.value = String(draft[key]); output.textContent = input.value + 'px'; } };
-    input.addEventListener('input', () => { output.textContent = input.value + 'px'; liveSettings({ [key]: Number(input.value) }, { defer: true }); });
+    input.addEventListener('input', () => { const value = Number(input.value); output.textContent = input.value + 'px'; onChange?.(value); liveSettings({ [key]: value }, { defer: true }); });
     liveControls.add(sync); sync(); return input;
   };
   const nav = (parent, icon, label, detail, action, chip = '') => {
@@ -15304,9 +15324,18 @@ function thCreateSettingsUI(getSettings, saveSettings, onApply) {
   }
 
   function renderRedaction(container) {
-    notice(container, '拖选文字后用两端手柄微调，再确认打码。手机选“选字”拖选，选“滚动”滑动页面；高亮项就是当前模式。');
+    notice(container, '工具条左侧图标依次切换划词、直线与矩形。选字或拖动绘制后点“打码”固定遮盖；移动模式下可拖动遮盖、缩放矩形边角或单条恢复。桌面端支持 Enter 确认、Ctrl+Z 撤销、Delete 删除选中与 Esc 退出。');
     const enter = button('highlighter', '进入划词打码', async () => { if (!hasChanges() || await commit()) { close(); thSelectionRedactor?.enterMode(); } }, container, false, true);
     enter.setAttribute('data-image-ready', ''); enter.setAttribute('data-redaction-entry', '');
+    make('span', 'th-label', '默认打码工具', container);
+    const toolItems = [
+      { value: 'text', icon: 'highlighter', label: '划词打码' },
+      { value: 'line', icon: 'slash', label: '直线打码' },
+      { value: 'rect', icon: 'vector-square', label: '矩形打码' },
+    ];
+    const toolChoice = choice(container, toolItems, draft.selection_redaction_tool ?? 'text', value => { liveSettings({ selection_redaction_tool: value }); thSelectionRedactor?.setTool?.(value); });
+    liveControls.add(() => { if (toolChoice.isConnected) toolChoice.__thSelect(draft.selection_redaction_tool ?? 'text'); });
+    const lineWidthSlider = slider(container, '直线打码粗细', 'selection_redaction_line_width', 'line-width', { min: 4, max: 100, step: 2, onChange: value => thSelectionRedactor?.setLineWidth?.(value) });
     const preview = make('div', 'th-preview', '', container);
     const usesBlur = effect => effect === 'blur' || effect === 'frosted';
     const update = () => {
@@ -15321,11 +15350,13 @@ function thCreateSettingsUI(getSettings, saveSettings, onApply) {
     const strength = slider(container, '划词模糊强度', 'selection_redaction_strength', 'selection-strength'); strength.addEventListener('input', update);
     const ruleStrength = slider(container, '规则模糊强度', 'rule_redaction_strength', 'rule-strength');
     const ruleNote = make('span', 'th-muted', '使用默认强度的模糊与磨砂规则', container); update();
-    notice(container, '效果与强度自动应用。退出打码模式会恢复全部划词遮盖，关闭工具条会保留遮盖。');
+    notice(container, '划词、直线与矩形共用效果选择，切换工具保留当前效果；模糊与磨砂使用同一强度。退出打码模式会清除全部临时遮盖，关闭工具条会保留遮盖。');
   }
 
   function renderDisplay(container) {
+    notice(container, '开启“全页面普通文字”后，当前规则也会应用到首页、普通弹窗及可访问网页中的普通文字，输入框、编辑区与插件界面自动跳过。');
     const section = make('div', 'th-section', '', container);
+    switchRow(section, '全页面普通文字', '首页、普通弹窗及可访问网页中的普通文字', 'replace_page_text');
     switchRow(section, '遮盖消息标题名字', '处理楼层顶部的用户名和角色名', 'replace_message_header_names');
     switchRow(section, '回声小剧场', '应用当前配置的显示规则', 'replace_echo_theater');
     switchRow(section, '千夜浮梦', '应用当前配置的显示规则', 'replace_qianye_theater');
@@ -15806,6 +15837,684 @@ function thWrapInlineRedaction(index, offsets, record, decorate) {
   return masks;
 }
 
+// Temporary geometric masks. Coordinates belong to the starting element, never chat data.
+function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemove, locateAnchor, resolveAnchor, contentSelector = '#chat,.mes_text,.mes_reasoning,.t-shadow-content' }) {
+  const entries = new Map(), records = [];
+  const excluded = 'script,style,input,textarea,select,label:has(input,select,textarea),[contenteditable=true],[contenteditable=""],[role=textbox],.code-copy,.th-repo,[data-th-redaction-ui],[data-th-redaction-exclude]';
+  const controls = 'button,summary,a[href],[role=button],[role=tab]';
+  const topWin = topDoc.defaultView;
+  const dragThreshold = 5;
+  let mode = 'text', enabled = false, browsing = false, moving = false, selected = null, outline = null, width = 24, effect = 'block', strength = 8, press = null, gesture = null, draft = null, lineImage = null, paintLayer = null, nextId = 0, destroyed = false;
+  const active = () => enabled && !browsing && mode !== 'text' && !destroyed;
+  const parent = node => node.parentElement ?? node.getRootNode()?.host ?? null;
+  const set = (node, values) => { for (const [key, value] of Object.entries(values)) if (node.getAttribute(key) !== String(value)) node.setAttribute(key, String(value)); };
+  const styleValues = new WeakMap();
+  const styles = (node, values) => {
+    let saved = styleValues.get(node);
+    if (!saved) { saved = new Map(); styleValues.set(node, saved); }
+    for (const [key, value] of Object.entries(values)) {
+      const text = String(value), previous = saved.get(key);
+      if (previous?.text === text && node.style.getPropertyValue(key) === previous.actual && node.style.getPropertyPriority(key) === previous.priority) continue;
+      node.style.setProperty(key, text, 'important');
+      // Browsers normalize colors and fractional dimensions when serializing CSS.
+      saved.set(key, { text, actual: node.style.getPropertyValue(key), priority: node.style.getPropertyPriority(key) });
+    }
+  };
+  const consume = event => { if (event.cancelable) event.preventDefault(); event.stopImmediatePropagation(); };
+  const notify = () => { if (!destroyed) onChange?.(); };
+  const signature = anchor => anchor.tagName + ':' + (anchor.getAttribute('src') ?? '') + ':' + anchor.textContent;
+  function liveDocument(doc) {
+    if (doc === topDoc) return true;
+    try { const frame = doc.defaultView?.frameElement; return !!frame?.isConnected && frame.contentDocument === doc && liveDocument(frame.ownerDocument); }
+    catch { return false; }
+  }
+  function recover(record) {
+    if (record.anchor.isConnected && entries.has(record.doc) && liveDocument(record.doc)) return true;
+    const anchor = record.locator && resolveAnchor?.(record.locator);
+    if (!anchor || !entries.has(anchor.ownerDocument) || signature(anchor) !== record.signature) return false;
+    entries.get(record.doc)?.records.delete(record);
+    record.group?.remove(); record.group = null;
+    record.anchor = anchor; record.doc = anchor.ownerDocument;
+    entries.get(record.doc).records.add(record);
+    return true;
+  }
+  function isExcluded(node) {
+    let control = false, content = node.ownerDocument !== topDoc;
+    for (let element = node; element?.nodeType === 1; element = element.getRootNode()?.host) {
+      if (element.closest(excluded)) return true;
+      control ||= !!element.closest(controls);
+      content ||= !!element.closest(contentSelector);
+    }
+    // Rendered cards often use buttons/links for their pictures and text.
+    // They keep normal taps; a real drag may still start a geometric mask.
+    return control && !content;
+  }
+  function anchorAt(path) {
+    let element = path.find(node => node?.nodeType === 1);
+    if (!element || isExcluded(element) || element.tagName === 'IFRAME') return null;
+    const win = element.ownerDocument.defaultView;
+    while (element && ['inline', 'contents'].includes(win.getComputedStyle(element).display) && !element.matches('img,video,canvas,svg')) element = parent(element);
+    return element && !isExcluded(element) ? element : null;
+  }
+  function geometry(anchor, frame) {
+    if (frame?.geometry.has(anchor)) return frame.geometry.get(anchor);
+    const rect = anchor.getBoundingClientRect();
+    const sx = anchor.offsetWidth > 0 ? rect.width / anchor.offsetWidth : 1;
+    const sy = anchor.offsetHeight > 0 ? rect.height / anchor.offsetHeight : 1;
+    const value = { rect, sx: sx || 1, sy: sy || 1 };
+    frame?.geometry.set(anchor, value);
+    return value;
+  }
+  function local(anchor, x, y, frame) {
+    const { rect, sx, sy } = geometry(anchor, frame);
+    // The body/root scroll offset is already reflected in its bounding box.
+    const root = anchor === anchor.ownerDocument.body || anchor === anchor.ownerDocument.documentElement;
+    return { x: (x - rect.left) / sx + (root ? 0 : anchor.scrollLeft || 0), y: (y - rect.top) / sy + (root ? 0 : anchor.scrollTop || 0) };
+  }
+  function screen(record, frame) {
+    const { rect, sx, sy } = geometry(record.anchor, frame);
+    const root = record.anchor === record.doc.body || record.anchor === record.doc.documentElement;
+    const left = rect.left - (root ? 0 : record.anchor.scrollLeft || 0) * sx;
+    const top = rect.top - (root ? 0 : record.anchor.scrollTop || 0) * sy;
+    return { x1: left + record.start.x * sx, y1: top + record.start.y * sy, x2: left + record.end.x * sx, y2: top + record.end.y * sy, width: record.width * Math.min(sx, sy) };
+  }
+  function intersect(a, b) {
+    if (!a || !b) return null;
+    const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top), right = Math.min(a.right, b.right), bottom = Math.min(a.bottom, b.bottom);
+    return right > left && bottom > top ? { left, top, right, bottom } : null;
+  }
+  function layout(doc) {
+    return { doc, root: { clip: thViewportRect(doc.defaultView), edge: null, depth: 0 }, geometry: new Map(), clips: new Map(), visible: new Map() };
+  }
+  function clipping(node, frame) {
+    if (!node || node === frame.doc.documentElement) return frame.root;
+    if (frame.clips.has(node)) return frame.clips.get(node);
+    const style = frame.doc.defaultView.getComputedStyle(node);
+    const container = parent(node);
+    const closedDetails = container?.tagName === 'DETAILS' && !container.open && node !== Array.from(container.children).find(child => child.tagName === 'SUMMARY');
+    let region = null;
+    if (!closedDetails && style.visibility !== 'hidden' && style.display !== 'none' && style.contentVisibility !== 'hidden' && Number(style.opacity) !== 0) {
+      const inherited = clipping(container, frame);
+      if (inherited) {
+        region = { clip: inherited.clip, edge: inherited.edge, depth: inherited.depth + 1 };
+        const x = node !== frame.doc.body && /auto|scroll|hidden|clip/.test(style.overflowX);
+        const y = node !== frame.doc.body && /auto|scroll|hidden|clip/.test(style.overflowY);
+        if (x || y) {
+          const { rect, sx, sy } = geometry(node, frame);
+          const left = rect.left + node.clientLeft * sx, top = rect.top + node.clientTop * sy;
+          const bounds = { left: x ? left : -Infinity, right: x ? left + node.clientWidth * sx : Infinity,
+            top: y ? top : -Infinity, bottom: y ? top + node.clientHeight * sy : Infinity };
+          region.edge = { bounds, depth: region.depth, outer: inherited.edge, outside: inherited.clip };
+          region.clip = intersect(inherited.clip, bounds);
+        }
+      }
+    }
+    frame.clips.set(node, region);
+    return region;
+  }
+  function clipEscape(region, x, y) {
+    // An endpoint outside a container explicitly spans that container. Keep
+    // outer clipping (the chat scroller, for example), not the start card's.
+    let escape = -1;
+    for (let edge = region?.edge; edge; edge = edge.outer) {
+      const { left, top, right, bottom } = edge.bounds;
+      if (x < left || x > right || y < top || y > bottom) escape = region.depth - edge.depth;
+    }
+    return escape;
+  }
+  function shapeClip(record, frame, point) {
+    const region = clipping(record.anchor, frame);
+    if (!region?.clip) return null;
+    const escape = typeof point === 'number' ? point : point ? clipEscape(region, point.x, point.y) : record.clipEscape;
+    if (escape < 0) return region.clip;
+    if (!intersect(region.clip, geometry(record.anchor, frame).rect)) return null;
+    let clip = region.clip;
+    for (let edge = region.edge; edge && region.depth - edge.depth <= escape; edge = edge.outer) clip = edge.outside;
+    return clip;
+  }
+  function project(entry, frame) {
+    // A mask in the host document paints over the entire iframe, even when
+    // the rendered page opens its own dialog or popover above its contents.
+    let left = 0, top = 0, sx = 1, sy = 1, clip = frame.root.clip;
+    for (let doc = entry.doc; doc !== topDoc;) {
+      const iframe = doc.defaultView?.frameElement;
+      if (!iframe?.isConnected || iframe.contentDocument !== doc || !iframe.getClientRects().length) return null;
+      doc = iframe.ownerDocument;
+      trackRoots(entry, iframe);
+      const outer = layout(doc), visible = clipping(iframe, outer)?.clip;
+      if (!visible) return null;
+      const { rect, sx: scaleX, sy: scaleY } = geometry(iframe, outer);
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const style = doc.defaultView.getComputedStyle(iframe);
+      const x = rect.left + (iframe.clientLeft + (parseFloat(style.paddingLeft) || 0)) * scaleX;
+      const y = rect.top + (iframe.clientTop + (parseFloat(style.paddingTop) || 0)) * scaleY;
+      clip = intersect(visible, { left: x + clip.left * scaleX, top: y + clip.top * scaleY,
+        right: x + clip.right * scaleX, bottom: y + clip.bottom * scaleY });
+      if (!clip) return null;
+      left = x + left * scaleX; top = y + top * scaleY; sx *= scaleX; sy *= scaleY;
+    }
+    return { left, top, sx, sy, clip: { left: (clip.left - left) / sx, top: (clip.top - top) / sy,
+      right: (clip.right - left) / sx, bottom: (clip.bottom - top) / sy } };
+  }
+  function remove(record) {
+    if (selected === record) select(null);
+    const index = records.indexOf(record); if (index !== -1) records.splice(index, 1);
+    entries.get(record.doc)?.records.delete(record);
+    record.group?.remove();
+    onRemove?.(record.id);
+  }
+  // Clip the shape itself so backdrop blur samples the page, without an
+  // intervening clipped/transparent parent becoming a separate backdrop root.
+  function polygon(box, mode, clip) {
+    let points;
+    if (mode === 'line') {
+      const angle = Math.atan2(box.y2 - box.y1, box.x2 - box.x1), radius = box.width / 2;
+      const dx = Math.cos(angle) * radius, dy = Math.sin(angle) * radius;
+      points = [
+        { x: box.x1 - dx - dy, y: box.y1 - dy + dx },
+        { x: box.x2 + dx - dy, y: box.y2 + dy + dx },
+        { x: box.x2 + dx + dy, y: box.y2 + dy - dx },
+        { x: box.x1 - dx + dy, y: box.y1 - dy - dx },
+      ];
+    } else {
+      points = [{ x: box.x1, y: box.y1 }, { x: box.x2, y: box.y1 }, { x: box.x2, y: box.y2 }, { x: box.x1, y: box.y2 }];
+    }
+    for (const [axis, edge, direction] of [['x', clip.left, 1], ['x', clip.right, -1], ['y', clip.top, 1], ['y', clip.bottom, -1]]) {
+      const result = [];
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i], b = points[(i + 1) % points.length];
+        const insideA = (a[axis] - edge) * direction >= 0, insideB = (b[axis] - edge) * direction >= 0;
+        if (insideA) result.push(a);
+        if (insideA !== insideB) {
+          const ratio = (edge - a[axis]) / (b[axis] - a[axis]);
+          result.push({ x: a.x + (b.x - a.x) * ratio, y: a.y + (b.y - a.y) * ratio });
+        }
+      }
+      points = result;
+    }
+    return points;
+  }
+  function paint(record, entry, preview = false) {
+    const measured = entry.measurements.get(record);
+    if (!measured) { if (record.group) styles(record.group, { display: 'none' }); if (selected === record && outline) styles(outline, { display: 'none' }); return; }
+    const { clip, box, origin, placement } = measured;
+    if (!record.group) {
+      record.group = topDoc.createElement('th-redaction-shape');
+      styles(record.group, { all: 'initial', position: 'absolute', margin: '0', padding: '0', border: '0', 'pointer-events': 'none', 'box-sizing': 'border-box', 'border-radius': '0', 'box-shadow': 'none', transform: 'none', filter: 'none', transition: 'none', animation: 'none', isolation: 'auto', contain: 'none', 'mix-blend-mode': 'normal', visibility: 'visible' });
+      paintLayer.append(record.group);
+    }
+    const dx = Math.abs(box.x2 - box.x1), dy = Math.abs(box.y2 - box.y1);
+    const radius = record.mode === 'line' ? box.width / 2 * ((dx + dy) / (Math.hypot(dx, dy) || 1) || 1) : 0;
+    const left = Math.min(box.x1, box.x2) - radius, top = Math.min(box.y1, box.y2) - radius;
+    const w = Math.max(.01, dx + radius * 2), h = Math.max(.01, dy + radius * 2);
+    const localClip = { left: Math.max(0, clip.left - left), right: Math.min(w, clip.right - left), top: Math.max(0, clip.top - top), bottom: Math.min(h, clip.bottom - top) };
+    const localBox = { x1: box.x1 - left, y1: box.y1 - top, x2: box.x2 - left, y2: box.y2 - top, width: box.width };
+    // Scrolling usually changes only placement. Reuse the local shape until
+    // its geometry or visible intersection changes (ignore subpixel noise).
+    const pathKey = [...Object.values(localBox), ...Object.values(localClip)].map(value => Math.round(value * 1000)).join(':');
+    if (record.pathKey !== pathKey) {
+      const points = polygon(localBox, record.mode, localClip);
+      record.path = points.length ? 'polygon(' + points.map(p => (p.x / w * 100) + '% ' + (p.y / h * 100) + '%').join(',') + ')' : 'inset(100%)';
+      record.pathVisible = points.length > 0; record.pathKey = pathKey;
+    }
+    const blur = record.effect === 'blur' || record.effect === 'frosted' ? 'blur(' + record.strength + 'px)' : 'none';
+    set(record.group, { 'data-th-drawing-id': preview ? 'preview' : record.id, 'data-drawing-mode': record.mode, 'data-redaction-effect': record.effect });
+    styles(record.group, {
+      display: record.pathVisible ? 'block' : 'none',
+      left: (placement.left + left * placement.sx - origin.left) / origin.width * 100 + '%',
+      top: (placement.top + top * placement.sy - origin.top) / origin.height * 100 + '%',
+      width: w * placement.sx / origin.width * 100 + '%', height: h * placement.sy / origin.height * 100 + '%',
+      'clip-path': record.path, '-webkit-clip-path': record.path,
+      'background-color': record.effect === 'block' ? '#111111' : record.effect === 'frosted' ? 'rgba(17,17,17,.18)' : 'transparent',
+      'background-image': record.effect === 'lines' ? (lineImage ??= thMaskLineImage('#111111')) : 'none',
+      'background-size': record.effect === 'lines' ? TH_MASK_LINE_SIZE : 'auto', 'background-repeat': 'repeat',
+      'backdrop-filter': blur, '-webkit-backdrop-filter': blur,
+      // Opacity below 1 creates a backdrop root in some engines; keep blur previews opaque.
+      opacity: preview && blur === 'none' ? '.65' : '1',
+    });
+    if (moving && selected === record) {
+      if (!outline) {
+        outline = topDoc.createElement('th-redaction-outline');
+        outline.setAttribute('data-th-drawing-selection', '');
+        styles(outline, { all: 'initial', position: 'absolute', 'z-index': '1', 'pointer-events': 'none', 'box-sizing': 'border-box', border: '1px dashed #5d9ae6', background: 'transparent', margin: '0', padding: '0' });
+        paintLayer.append(outline);
+        for (const edge of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+          const handle = topDoc.createElement('span');
+          handle.setAttribute('data-th-drawing-resize', edge);
+          styles(handle, { all: 'initial', position: 'absolute', 'pointer-events': 'none', 'box-sizing': 'border-box', width: '8px', height: '8px', border: '1px solid #5d9ae6', background: '#fff', 'border-radius': '2px',
+            left: edge.includes('w') ? '0' : edge.includes('e') ? 'calc(100% - 8px)' : 'calc(50% - 4px)',
+            top: edge.includes('n') ? '0' : edge.includes('s') ? 'calc(100% - 8px)' : 'calc(50% - 4px)' });
+          outline.append(handle);
+        }
+      }
+      for (const handle of outline.children) styles(handle, { display: record.mode === 'rect' ? 'block' : 'none' });
+      styles(outline, { display: record.pathVisible ? 'block' : 'none', left: record.group.style.left, top: record.group.style.top, width: record.group.style.width, height: record.group.style.height,
+        'clip-path': 'inset(' + Math.max(0, localClip.top) / h * 100 + '% ' + Math.max(0, w - localClip.right) / w * 100 + '% ' + Math.max(0, h - localClip.bottom) / h * 100 + '% ' + Math.max(0, localClip.left) / w * 100 + '%)' });
+    }
+  }
+  function select(record) {
+    if (selected === record) return;
+    if (outline) styles(outline, { display: 'none' });
+    selected = record;
+    if (record) schedule(entries.get(record.doc), false, record);
+  }
+  function translate(current, frame) {
+    const point = local(current.anchor, current.x, current.y, frame);
+    const dx = point.x - current.origin.x, dy = point.y - current.origin.y;
+    if (current.edges) {
+      const { originalStart: start, originalEnd: end, edges } = current;
+      let left = Math.min(start.x, end.x), right = Math.max(start.x, end.x);
+      let top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
+      const { sx, sy } = geometry(current.anchor, frame);
+      const minWidth = Math.min(right - left, 8 / sx), minHeight = Math.min(bottom - top, 8 / sy);
+      if (edges.includes('w')) left = Math.min(right - minWidth, left + dx);
+      if (edges.includes('e')) right = Math.max(left + minWidth, right + dx);
+      if (edges.includes('n')) top = Math.min(bottom - minHeight, top + dy);
+      if (edges.includes('s')) bottom = Math.max(top + minHeight, bottom + dy);
+      current.record.start = { x: left, y: top };
+      current.record.end = { x: right, y: bottom };
+      return;
+    }
+    current.record.start = { x: current.originalStart.x + dx, y: current.originalStart.y + dy };
+    current.record.end = { x: current.originalEnd.x + dx, y: current.originalEnd.y + dy };
+  }
+  function resizeEdges(box, x, y, tolerance) {
+    const left = Math.min(box.x1, box.x2), right = Math.max(box.x1, box.x2);
+    const top = Math.min(box.y1, box.y2), bottom = Math.max(box.y1, box.y2);
+    if (x < left - tolerance || x > right + tolerance || y < top - tolerance || y > bottom + tolerance) return '';
+    // Limit the inner edge band so small masks retain a movable center.
+    const tx = Math.min(tolerance, (right - left) / 3), ty = Math.min(tolerance, (bottom - top) / 3);
+    const horizontal = x <= left + tx ? 'w' : x >= right - tx ? 'e' : '';
+    const vertical = y <= top + ty ? 'n' : y >= bottom - ty ? 's' : '';
+    return vertical + horizontal;
+  }
+  function boxEscape(record, box, frame) {
+    const region = clipping(record.anchor, frame);
+    return Math.max(clipEscape(region, box.x1, box.y1), clipEscape(region, box.x2, box.y2));
+  }
+  function hit(entry, x, y, tolerance = 7) {
+    const frame = layout(entry.doc), placement = project(entry, frame);
+    if (!placement) return null;
+    const candidates = draft?.doc === entry.doc ? [...entry.records, draft] : [...entry.records];
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const record = candidates[i];
+      if (!record.anchor.isConnected) continue;
+      const box = screen(record, frame);
+      let inside, edges = '';
+      if (record.mode === 'rect') {
+        edges = resizeEdges(box, x, y, tolerance);
+        inside = x >= Math.min(box.x1, box.x2) && x <= Math.max(box.x1, box.x2) && y >= Math.min(box.y1, box.y2) && y <= Math.max(box.y1, box.y2);
+      } else {
+        const dx = box.x2 - box.x1, dy = box.y2 - box.y1, length = Math.hypot(dx, dy) || 1;
+        const along = ((x - box.x1) * dx + (y - box.y1) * dy) / length;
+        const across = Math.abs((x - box.x1) * dy - (y - box.y1) * dx) / length;
+        inside = along >= -box.width / 2 && along <= length + box.width / 2 && across <= box.width / 2;
+      }
+      if (!inside && !edges) continue;
+      if (!frame.visible.has(record.anchor)) frame.visible.set(record.anchor, !!record.anchor.getClientRects().length);
+      if (!frame.visible.get(record.anchor)) continue;
+      const clip = intersect(placement.clip, shapeClip(record, frame));
+      if (clip && x >= clip.left && x <= clip.right && y >= clip.top && y <= clip.bottom) return { record, edges };
+    }
+    return null;
+  }
+  function render(entry) {
+    entry.frame = null;
+    if (destroyed) return;
+    const dragging = gesture?.doc === entry.doc ? gesture : null;
+    const preview = dragging?.record ?? (draft?.doc === entry.doc ? draft : null);
+    if (!entry.doc.defaultView) {
+      if (selected?.doc === entry.doc && outline) styles(outline, { display: 'none' });
+      for (const record of entry.records) if (record.group) styles(record.group, { display: 'none' });
+      if (preview?.group) styles(preview.group, { display: 'none' });
+      if (preview?.visible) { preview.visible = false; notify(); }
+      return;
+    }
+    styles(paintLayer, { width: topWin.innerWidth + 'px', height: topWin.innerHeight + 'px' });
+    const bounds = paintLayer.getBoundingClientRect(), frame = layout(entry.doc), placement = project(entry, frame);
+    // Local selection and movement invalidate only their own mask. Page changes
+    // still request a full refresh, including other masks during an active drag.
+    const completed = [...(entry.needsFull ? entry.records : entry.dirtyRecords)].filter(record => record !== preview && entry.records.has(record));
+    entry.needsFull = false;
+    entry.dirtyRecords.clear();
+    if (dragging) {
+      if (dragging.action === 'move') translate(dragging, frame);
+      else preview.end = local(preview.anchor, dragging.x, dragging.y, frame);
+    }
+    entry.measurements = new Map();
+    let changed = false;
+    // Read all layout before updating masks, sharing measurements across masks.
+    for (const record of preview ? [...completed, preview] : completed) {
+      if (!record.anchor.isConnected && !recover(record)) {
+        if (record.group) styles(record.group, { display: 'none' });
+        if (selected === record && outline) styles(outline, { display: 'none' });
+        if (record === preview && record.visible) { record.visible = false; changed = true; }
+      }
+      else {
+        if (!frame.visible.has(record.anchor)) {
+          trackRoots(entry, record.anchor);
+          frame.visible.set(record.anchor, !!record.anchor.getClientRects().length);
+        }
+        const box = placement && frame.visible.get(record.anchor) ? screen(record, frame) : null;
+        const endpoint = box && record === preview && dragging ? dragging.action === 'move' ? boxEscape(record, box, frame) : dragging : null;
+        const clip = box ? intersect(placement.clip, shapeClip(record, frame, endpoint)) : null;
+        if (clip && bounds.width && bounds.height) entry.measurements.set(record, { clip, box, origin: bounds, placement });
+        if (record === preview && record.visible !== !!clip) { record.visible = !!clip; changed = true; }
+      }
+    }
+    for (const record of completed) if (record.anchor.isConnected && record.doc === entry.doc) paint(record, entry);
+    if (preview) paint(preview, entry, !preview.id);
+    entry.measurements = null;
+    for (const [root, stop] of entry.roots) if (!root.host.isConnected) { stop(); entry.roots.delete(root); }
+    if (changed) notify();
+  }
+  function schedule(entry, full = true, record = null) {
+    if (full) entry.needsFull = true;
+    if (record) entry.dirtyRecords.add(record);
+    if (destroyed || entry.frame !== null || (!entry.records.size && gesture?.doc !== entry.doc && draft?.doc !== entry.doc)) return;
+    entry.frame = topWin.requestAnimationFrame(() => render(entry));
+  }
+  function trackRoots(entry, anchor) {
+    for (let root = anchor.getRootNode(); root?.host; root = root.host.getRootNode()) {
+      if (entry.roots.has(root)) continue;
+      const redraw = () => schedule(entry);
+      root.addEventListener('scroll', redraw, { capture: true, passive: true });
+      entry.roots.set(root, () => root.removeEventListener('scroll', redraw, true));
+    }
+  }
+  function cancelPending() {
+    press = null;
+    if (!gesture && !draft) return false;
+    const current = gesture; gesture = null;
+    if (current) {
+      releaseInput(current);
+      if (current.action === 'move') {
+        current.record.start = current.originalStart; current.record.end = current.originalEnd;
+        schedule(current.entry, false, current.record);
+      } else current.record.group?.remove();
+    }
+    if (selected === draft) select(null);
+    draft?.group?.remove(); draft = null;
+    return true;
+  }
+  function releaseInput(current) {
+    current.entry.suppressedClick = { until: Date.now() + 700, x: current.x, y: current.y, pointerId: current.kind === 'pointer' ? current.id : null };
+    try { current.captor?.releasePointerCapture(current.id); } catch {}
+    styles(current.entry.shield, { display: 'none' });
+  }
+  function begin(entry, event, point, kind, id) {
+    if (!active()) return;
+    let path = event.composedPath?.() ?? [event.target];
+    if (gesture) {
+      // A new press from the same input means the previous release was lost.
+      // Other pointers must not take over an ongoing gesture.
+      if (gesture.kind !== kind || (kind === 'pointer' && gesture.id !== id)) return;
+      const previous = gesture;
+      cancelInput(previous);
+      previous.entry.suppressedClick = null;
+      // After a missed release the old shield may receive this new press.
+      // It is now hidden, so resolve the actual page element underneath it.
+      if (path.includes(previous.entry.shield)) {
+        const target = entry.doc.elementFromPoint(point.clientX, point.clientY);
+        path = target ? [target] : [];
+      }
+    }
+    press = null;
+    if (moving) {
+      if (path.some(node => node?.hasAttribute?.('data-th-redaction-ui'))) return;
+      const found = hit(entry, point.clientX, point.clientY, kind === 'touch' ? 14 : 7);
+      const record = found?.record;
+      select(record); notify();
+      if (!record) return;
+      consume(event);
+      press = { doc: entry.doc, entry, anchor: record.anchor, target: path[0], kind, id, action: 'move', edges: found.edges, record,
+        startX: point.clientX, startY: point.clientY, originalStart: { ...record.start }, originalEnd: { ...record.end }, origin: local(record.anchor, point.clientX, point.clientY) };
+      return;
+    }
+    const anchor = anchorAt(path); if (!anchor) return;
+    // Until the pointer moves, the page owns the press and any resulting click.
+    press = { doc: entry.doc, entry, anchor, target: path[0], kind, id, startX: point.clientX, startY: point.clientY };
+  }
+  function startDrag(current) {
+    const { entry, anchor, target, kind, id, startX, startY } = current;
+    if (current.action !== 'move') cancelPending();
+    else press = null;
+    trackRoots(entry, anchor);
+    if (current.action !== 'move') {
+      const scale = geometry(anchor);
+      const start = local(anchor, startX, startY, { geometry: new Map([[anchor, scale]]) });
+      current.record = { doc: entry.doc, anchor, start, end: start, mode, effect, strength, clipEscape: -1, width: width / Math.min(scale.sx, scale.sy) };
+    }
+    gesture = current;
+    const cursor = current.edges ? ({ n: 'ns', s: 'ns', e: 'ew', w: 'ew', ne: 'nesw', sw: 'nesw', nw: 'nwse', se: 'nwse' }[current.edges] + '-resize') : current.action === 'move' ? 'move' : 'crosshair';
+    styles(entry.shield, { display: 'block', cursor });
+    if (kind === 'pointer' && entry.doc.defaultView.PointerEvent) {
+      // Capture on the down target, including inside a modal. The shield may
+      // be inert or below a page dialog but controls must not steal the drag.
+      const captor = target?.isConnected && target.setPointerCapture ? target : anchor;
+      try { captor.setPointerCapture(id); gesture.captor = captor; } catch {}
+    }
+    entry.doc.getSelection()?.removeAllRanges();
+  }
+  function move(event, point, current) {
+    const starting = current === press;
+    if (starting) {
+      if (Math.hypot(point.clientX - current.startX, point.clientY - current.startY) < dragThreshold) return;
+      if (!current.anchor.isConnected) { press = null; return; }
+      startDrag(current);
+    }
+    consume(event);
+    current.x = point.clientX; current.y = point.clientY;
+    schedule(current.entry, false);
+    if (starting) notify();
+  }
+  function finish(event, point, current) {
+    if (current === press) {
+      // The release may carry a new endpoint even without a move event.
+      move(event, point, current);
+      if (gesture !== current) {
+        if (press === current) {
+          press = null;
+          if (current.action === 'move') {
+            consume(event); current.x = point.clientX; current.y = point.clientY; releaseInput(current);
+          }
+        }
+        return;
+      }
+    } else move(event, point, current);
+    gesture = null;
+    releaseInput(current);
+    const record = current.record;
+    if (current.action === 'move') {
+      translate(current);
+      const box = screen(record);
+      record.clipEscape = boxEscape(record, box, layout(record.doc));
+      schedule(current.entry, false, record); notify(); return;
+    }
+    record.end = local(record.anchor, current.x, current.y);
+    const dx = Math.abs(current.x - current.startX), dy = Math.abs(current.y - current.startY);
+    // Apply the same distance threshold as activation. Narrow rectangles
+    // must not disappear on release just because one side is below 5px.
+    const valid = Math.hypot(dx, dy) >= dragThreshold && (record.mode === 'line' || (dx >= 1 && dy >= 1));
+    if (valid && record.anchor.isConnected) {
+      record.clipEscape = clipEscape(clipping(record.anchor, layout(record.doc)), current.x, current.y);
+      draft = record; draft.visible = true; schedule(current.entry, false);
+    } else { record.group?.remove(); }
+    notify();
+  }
+  function inputIn(entry, kind, id) {
+    const current = gesture ?? press;
+    return current?.entry === entry && (!kind || current.kind === kind) && (id === undefined || current.id === id) ? current : null;
+  }
+  function cancelInput(current) {
+    if (!current) return;
+    if (current === press) { press = null; return; }
+    if (current.action === 'move') {
+      gesture = null; releaseInput(current);
+      current.record.start = current.originalStart; current.record.end = current.originalEnd;
+      schedule(current.entry, false, current.record); notify(); return;
+    }
+    cancelPending(); notify();
+  }
+  function commitPending() {
+    if (!draft || gesture || !draft.visible || !draft.anchor.isConnected) return false;
+    const record = draft; draft = null;
+    record.locator = locateAnchor?.(record.anchor); record.signature = signature(record.anchor);
+    record.id = 'drawing-' + (++nextId); records.push(record); entries.get(record.doc).records.add(record);
+    setMoving(false);
+    onCommit?.(record.id); schedule(entries.get(record.doc)); notify();
+    return true;
+  }
+  function sync(entry) {
+    const drawing = active();
+    if (drawing === entry.active) return;
+    entry.active = drawing;
+    for (const stop of entry.gestureStops) stop(); entry.gestureStops = [];
+    if (inputIn(entry) || (!drawing && draft?.doc === entry.doc)) cancelPending();
+    if (!drawing) return;
+    const listen = (type, handler, options = { capture: true, passive: false }) => {
+      const win = entry.doc.defaultView; win.addEventListener(type, handler, options);
+      entry.gestureStops.push(() => win.removeEventListener(type, handler, options));
+    };
+    const win = entry.doc.defaultView, pointer = !!win.PointerEvent;
+    listen(pointer ? 'pointerdown' : 'mousedown', event => { if (event.pointerType !== 'touch' && event.button === 0) begin(entry, event, event, 'pointer', event.pointerId ?? 0); });
+    listen(pointer ? 'pointermove' : 'mousemove', event => {
+      const current = inputIn(entry, 'pointer', event.pointerId ?? 0);
+      if (!current) return;
+      if (!(event.buttons & 1)) { cancelInput(current); return; }
+      move(event, event, current);
+    });
+    listen(pointer ? 'pointerup' : 'mouseup', event => {
+      const current = inputIn(entry, 'pointer', event.pointerId ?? 0);
+      if (current) finish(event, event, current);
+    });
+    if (pointer) {
+      const cancel = event => cancelInput(inputIn(entry, 'pointer', event.pointerId));
+      listen('pointercancel', cancel);
+      listen('lostpointercapture', cancel);
+    }
+    listen('touchstart', event => {
+      if (event.touches.length !== 1) {
+        const current = inputIn(entry, 'touch');
+        if (current && current === gesture) consume(event);
+        cancelInput(current); return;
+      }
+      const point = event.changedTouches[0]; if (point) begin(entry, event, point, 'touch', point.identifier);
+    });
+    listen('touchmove', event => {
+      const current = inputIn(entry, 'touch'); if (!current) return;
+      const point = Array.from(event.touches).find(point => point.identifier === current.id); if (point) move(event, point, current);
+    });
+    listen('touchend', event => {
+      const current = inputIn(entry, 'touch'); if (!current) return;
+      const point = Array.from(event.changedTouches).find(point => point.identifier === current.id); if (point) finish(event, point, current);
+    });
+    listen('touchcancel', () => cancelInput(inputIn(entry, 'touch')));
+    listen('blur', () => cancelInput(inputIn(entry)), false);
+    listen('dragstart', event => { if (inputIn(entry)) consume(event); });
+    listen('contextmenu', event => { if (gesture?.entry === entry) consume(event); else cancelInput(inputIn(entry)); });
+  }
+  function redrawTree(entry) {
+    schedule(entry);
+    for (const child of entry.children) redrawTree(child);
+  }
+  function attach(doc) {
+    if (destroyed || entries.has(doc) || !doc.documentElement) return;
+    if (!paintLayer) {
+      paintLayer = topDoc.createElement('th-redaction-drawing'); paintLayer.setAttribute('data-th-redaction-ui', 'drawing-layer'); paintLayer.setAttribute('aria-hidden', 'true');
+      thSetStyles(paintLayer, { all: 'initial', position: 'fixed', inset: 'auto', left: '0', top: '0', display: 'block', width: topWin.innerWidth + 'px', height: topWin.innerHeight + 'px', 'pointer-events': 'none', 'z-index': '2147483579', margin: '0', padding: '0', border: '0', overflow: 'visible', transform: 'none', filter: 'none', opacity: '1', background: 'transparent', transition: 'none', animation: 'none', 'box-sizing': 'border-box', visibility: 'visible' });
+      topDoc.documentElement.append(paintLayer);
+    }
+    const shield = doc.createElement('th-redaction-input'); shield.setAttribute('data-th-redaction-ui', 'drawing-input');
+    thSetStyles(shield, { all: 'initial', position: doc === topDoc ? 'absolute' : 'fixed', inset: '0', display: 'none', 'pointer-events': 'auto', 'touch-action': 'none', 'user-select': 'none', '-webkit-user-select': 'none', background: 'transparent', cursor: 'crosshair', 'z-index': '2147483647' });
+    (doc === topDoc ? paintLayer : doc.documentElement).append(shield);
+    const parentEntry = doc === topDoc ? null : entries.get(doc.defaultView.frameElement?.ownerDocument);
+    const entry = { doc, shield, parentEntry, children: new Set(), frame: null, records: new Set(records.filter(record => record.doc === doc)), needsFull: false, dirtyRecords: new Set(), measurements: null, stops: [], gestureStops: [], roots: new Map(), active: false, suppressedClick: null };
+    entries.set(doc, entry);
+    parentEntry?.children.add(entry);
+    for (const record of records) if (!entries.has(record.doc) || !record.anchor.isConnected || !liveDocument(record.doc)) recover(record);
+    const listen = (target, name, handler, options = { capture: true, passive: true }) => {
+      target.addEventListener(name, handler, options); entry.stops.push(() => target.removeEventListener(name, handler, options));
+    };
+    const redraw = () => redrawTree(entry);
+    listen(doc, 'scroll', redraw); listen(doc.defaultView, 'resize', redraw);
+    // Radio tabs, details and CSS fades may change visibility without a DOM
+    // mutation. A finite event-driven refresh restores their saved masks.
+    for (const name of ['input', 'change', 'toggle', 'animationend', 'animationcancel', 'transitionend', 'transitioncancel']) listen(doc, name, redraw);
+    if (doc.defaultView.visualViewport) { listen(doc.defaultView.visualViewport, 'resize', redraw); listen(doc.defaultView.visualViewport, 'scroll', redraw); }
+    const clearSuppression = () => { entry.suppressedClick = null; };
+    listen(doc.defaultView, doc.defaultView.PointerEvent ? 'pointerdown' : 'mousedown', clearSuppression);
+    listen(doc.defaultView, 'touchstart', clearSuppression);
+    listen(doc.defaultView, 'click', event => {
+      const last = entry.suppressedClick;
+      const isDrawing = event.composedPath?.().includes(shield);
+      const ownUI = event.composedPath?.().some(node => node?.hasAttribute?.('data-th-redaction-ui'));
+      if (isDrawing || (last && event.detail > 0 && Date.now() <= last.until && !ownUI &&
+        ((last.pointerId !== null && event.pointerId === last.pointerId) || Math.hypot(event.clientX - last.x, event.clientY - last.y) < 6))) {
+        entry.suppressedClick = null; consume(event);
+      }
+    }, { capture: true, passive: false });
+    sync(entry); schedule(entry);
+  }
+  function detach(doc, preserve = false) {
+    const entry = entries.get(doc); if (!entry) return;
+    if (selected?.doc === doc) select(null);
+    if (inputIn(entry) || draft?.doc === doc) cancelPending();
+    for (const stop of [...entry.stops, ...entry.gestureStops]) stop();
+    for (const stop of entry.roots.values()) stop();
+    if (entry.frame !== null) topWin.cancelAnimationFrame(entry.frame);
+    for (const record of [...entry.records]) {
+      if (preserve) { record.group?.remove(); record.group = null; }
+      else remove(record);
+    }
+    entry.shield.remove(); entry.parentEntry?.children.delete(entry); entries.delete(doc);
+  }
+  function syncAll() { for (const entry of entries.values()) sync(entry); }
+  function setMoving(value) {
+    value = !!value && active();
+    if (value === moving) return;
+    if (gesture) cancelInput(gesture);
+    press = null; moving = value; select(value ? draft : null);
+  }
+  function clear() { setMoving(false); cancelPending(); for (const record of [...records]) remove(record); notify(); }
+  return {
+    attach, detach,
+    setMode(value) { if (value === mode) return; setMoving(false); cancelPending(); mode = value; syncAll(); },
+    setEnabled(value) { if (value === enabled) return; if (!value) setMoving(false); enabled = value; syncAll(); },
+    setBrowsing(value) { if (value === browsing) return; if (value) setMoving(false); browsing = value; syncAll(); },
+    setMoving, isMoving: () => moving, selectedId: () => selected?.id ?? null,
+    setWidth(value) {
+      width = Math.max(4, Math.min(100, Number(value) || 24));
+      const target = (moving && selected && selected.mode === 'line') ? selected : (draft && draft.mode === 'line' ? draft : null);
+      if (target && target.anchor?.isConnected) {
+        const scale = geometry(target.anchor);
+        target.width = width / Math.min(scale.sx, scale.sy);
+        const entry = entries.get(target.doc);
+        if (entry) schedule(entry, false, target === draft ? null : target);
+      }
+    },
+    setEffect(value, amount = 8) {
+      if (!['frosted', 'block', 'blur', 'lines'].includes(value)) return;
+      effect = value; strength = Math.max(1, Math.min(30, Number(amount) || 8));
+      const pending = gesture?.action === 'move' ? draft : gesture?.record ?? draft;
+      if (pending && (pending.effect !== effect || pending.strength !== strength)) {
+        pending.effect = effect; pending.strength = strength; schedule(entries.get(pending.doc), false);
+      }
+    },
+    updateEffect(id, value, amount = 8) {
+      const record = records.find(record => record.id === id);
+      if (!record || !['frosted', 'block', 'blur', 'lines'].includes(value)) return;
+      record.effect = value; record.strength = Math.max(1, Math.min(30, Number(amount) || 8));
+      const entry = entries.get(record.doc); if (entry) schedule(entry);
+    },
+    count: () => records.length, hasPending: () => !!(gesture || draft), canCommit: () => !!draft && draft.visible && draft.anchor.isConnected, cancelPending, commitPending,
+    undo(id) { const record = id === undefined ? records[records.length - 1] : records.find(record => record.id === id); if (!record) return false; remove(record); notify(); return true; },
+    clear,
+    refresh() { for (const record of records) if (!entries.has(record.doc) || !record.anchor.isConnected || !liveDocument(record.doc)) recover(record); for (const entry of entries.values()) schedule(entry); },
+    destroy() { if (destroyed) return; destroyed = true; cancelPending(); for (const doc of [...entries.keys()]) detach(doc); for (const record of [...records]) remove(record); paintLayer?.remove(); },
+  };
+}
+
 const TH_REDACTION_EFFECTS = [
   { value: 'frosted', label: '矩形磨砂' },
   { value: 'block', label: '方块遮盖' },
@@ -15818,13 +16527,7 @@ const TH_REDACTION_SCOPES = [
   '#theater-reader-text-fallback', '#theater-dream-review-fallback',
   '#theater-dream-progress-candidate-fallback', '#theater-dream-generation-text',
 ];
-const TH_REDACTION_SCOPES_SELECTOR = TH_REDACTION_SCOPES.join(',');
-const TH_REDACTION_FRAMES = [
-  '.mes_text iframe', '.mes_reasoning iframe', '#theater-output-frame',
-  '.theater-popup iframe[data-reader-frame]', '#theater-reader-frame',
-  '#theater-dream-review-frame', '#theater-dream-progress-candidate-frame',
-].join(',');
-const TH_REDACTION_EXCLUDED = 'script,style,textarea,input,select,button,.code-copy,[contenteditable="true"],[contenteditable=""]';
+const TH_REDACTION_EXCLUDED = 'script,style,textarea,input,select,button,.code-copy,[contenteditable="true"],[contenteditable=""],[role="textbox"],.th-repo,[data-th-redaction-exclude]';
 let thSelectionRedactor = null;
 
 function thSetStyles(element, styles) {
@@ -15875,13 +16578,26 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   thUiStyles(topDoc);
   const documents = new Map();
   const records = [];
+  const history = [];
   const cleanup = [];
   let nextId = 0, pending = null, activeId = null, lastAppliedId = null, destroyed = false;
   let modeActive = false, browsing = false, toolbarHidden = false;
+  let tool = getSettings().selection_redaction_tool ?? 'text', lineWidth = Math.max(4, Math.min(100, Number(getSettings().selection_redaction_line_width) || 24));
+  const tools = [
+    { value: 'text', label: '划词打码', icon: 'highlighter' },
+    { value: 'line', label: '直线打码', icon: 'slash' },
+    { value: 'rect', label: '矩形打码', icon: 'vector-square' },
+  ];
   const touchMedia = topWin.matchMedia?.('(pointer: coarse)');
   let touchSeen = !!touchMedia?.matches;
   let updateFrame = null, previewFrame = null, scrollIdleTimer = null;
   let scrolling = false, updateAfterScroll = false;
+  let documentDiscoveryDirty = true;
+  function invalidateDocumentDiscovery() {
+    documentDiscoveryDirty = true;
+    for (const [doc, entry] of documents) entry.discoveryPending.add(doc);
+  }
+  let refreshLocatorCache = null;
   const stateListeners = new Set();
   let stateSignature = '';
   const listen = (target, name, handler, options, list = cleanup) => {
@@ -15891,6 +16607,13 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   const own = node => {
     const element = node?.nodeType === 1 ? node : node?.parentElement;
     return !!element?.closest('[data-th-redaction-ui]');
+  };
+  const excluded = element => {
+    while (element) {
+      if (element.closest(TH_REDACTION_EXCLUDED)) return true;
+      element = element.getRootNode()?.host;
+    }
+    return false;
   };
   const createUI = (doc, tag, kind) => {
     const element = doc.createElement(tag);
@@ -15928,7 +16651,25 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   const copy = topDoc.createElement('div'); copy.className = 'th-redaction-copy';
   const title = topDoc.createElement('div'); title.className = 'th-redaction-title'; title.append(modeLabel, meter);
   copy.append(title, hint); status.append(symbol, copy); header.append(status);
-  toolbar.append(header, actionsRow);
+  const widthRow = topDoc.createElement('label');
+  widthRow.className = 'th-redaction-width';
+  widthRow.hidden = true;
+  const widthText = topDoc.createElement('span'); widthText.className = 'th-muted'; widthText.textContent = '线宽';
+  const widthInput = topDoc.createElement('input');
+  widthInput.type = 'range'; widthInput.min = '4'; widthInput.max = '100'; widthInput.step = '2'; widthInput.value = String(lineWidth);
+  widthInput.setAttribute('aria-label', '直线打码粗细');
+  const widthOutput = topDoc.createElement('output'); widthOutput.textContent = lineWidth + 'px';
+  widthRow.append(widthText, widthInput, widthOutput);
+  listen(widthInput, 'pointerdown', event => { event.stopPropagation(); });
+  listen(widthInput, 'input', () => {
+    lineWidth = Math.max(4, Math.min(100, Number(widthInput.value) || 24));
+    widthOutput.textContent = lineWidth + 'px';
+    drawing.setWidth(lineWidth);
+  });
+  listen(widthInput, 'change', () => {
+    saveSettings?.({ ...getSettings(), selection_redaction_line_width: lineWidth });
+  });
+  toolbar.append(header, actionsRow, widthRow);
   const effectSelect = topDoc.createElement('select');
   effectSelect.setAttribute('aria-label', '打码效果');
   for (const item of TH_REDACTION_EFFECTS) {
@@ -15948,20 +16689,26 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     parent.append(button);
     return button;
   };
-  const undoButton = makeButton('撤销', () => { if (pending || activeId !== null) clearPending(); else undo(); }, actionsRow, 'rotate-left', true);
+  const undoButton = makeButton('撤销', () => { if (pending || activeId !== null || drawing.hasPending()) clearPending(); else undo(); }, actionsRow, 'rotate-left', true);
+  const moveButton = makeButton('移动遮盖', () => { drawing.setMoving(!drawing.isMoving()); syncToolbar(); }, actionsRow, 'arrows-up-down-left-right', true);
+  moveButton.setAttribute('data-redaction-move', '');
   const clearButton = makeButton('清除全部', clear, actionsRow, 'trash', true);
   const applyButton = makeButton('打码', applyPending, actionsRow, 'eye-slash'); applyButton.classList.add('th-primary');
+  const toolButton = makeButton('切换打码工具', () => setTool(tools[(tools.findIndex(item => item.value === tool) + 1) % tools.length].value), actionsRow, 'highlighter', true);
+  toolButton.setAttribute('data-redaction-tool', '');
+  actionsRow.prepend(toolButton);
   const touchModes = topDoc.createElement('div'); touchModes.className = 'th-touch-modes';
   touchModes.setAttribute('role', 'group'); touchModes.setAttribute('aria-label', '触摸操作'); header.append(touchModes);
   const selectButton = makeButton('选字', () => setBrowsing(false), touchModes, null);
   const scrollButton = makeButton('滚动', () => setBrowsing(true), touchModes, null);
   const collapseButton = makeButton('折叠工具条', () => { saveSettings?.({ ...getSettings(), selection_toolbar_collapsed: !getSettings().selection_toolbar_collapsed }); syncToolbar(); }, header, 'angle-down', true);
+  makeButton('中止打码并清除', exitMode, header, 'power-off', true);
   makeButton('关闭工具条', closeToolbar, header, 'xmark', true).classList.add('th-close-button');
   topDoc.documentElement.append(toolbar);
   const toolbarTheme = thRegisterThemeSurface(toolbar, { sampleControls: () => modeActive && !toolbarHidden });
   const owned = thCreateOwnedSelection({
-    enabled: kind => modeActive && !toolbarHidden && getSettings().selection_redaction_enabled && (kind === 'pointer' || !browsing),
-    resolveRoot: scopeAtEvent, getIndex: textIndex, rectangles: textRects, getPending: () => pending,
+    enabled: kind => tool === 'text' && modeActive && !toolbarHidden && getSettings().selection_redaction_enabled && (kind === 'pointer' || !browsing),
+    resolveRoot: scopeAtEvent, extendRoot: extendPageScope, getIndex: textIndex, rectangles: textRects, getPending: () => pending,
     onPreview: selection => {
       if (browsing) { browsing = false; for (const [doc, entry] of documents) updateModeStyles(doc, entry); owned.syncMode(); }
       pending = selection; activeId = null; lastAppliedId = null; schedulePreview();
@@ -15970,7 +16717,19 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     onCancel: () => { pending = null; flushPreview(); },
   });
   const toolbarFloat = thCreateToolbarFloat(toolbar, header, getSettings, saveSettings);
+  const drawing = thCreateDrawingRedactor({
+    document: topDoc, onChange: () => syncToolbar(),
+    contentSelector: ['#chat', ...TH_REDACTION_SCOPES].join(','),
+    locateAnchor: scopeLocator, resolveAnchor: resolveScope,
+    onCommit: id => { history.push(id); lastAppliedId = id; },
+    onRemove: id => { const index = history.indexOf(id); if (index !== -1) history.splice(index, 1); if (lastAppliedId === id) lastAppliedId = null; },
+  });
   const notePointer = event => {
+    if (modeActive && tool !== 'text') {
+      const node = (event.composedPath?.() ?? [event.target]).find(item => item?.nodeType === 1);
+      const root = node?.getRootNode();
+      if (root?.host && !documents.get(node.ownerDocument)?.roots.has(root)) { invalidateDocumentDiscovery(); scheduleUpdate(); }
+    }
     if (event.pointerType === 'touch') markTouch();
     else if (event.pointerType && touchSeen) {
       touchSeen = false; browsing = toolbarHidden;
@@ -15985,12 +16744,45 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       if (node?.nodeType !== 1) continue;
       const mask = node.closest('[data-th-redaction-ui="mask"]');
       if (modeActive && mask) return mask.__redactionRoot;
-      if (own(node) || node.closest(TH_REDACTION_EXCLUDED)) return null;
-      const root = node.closest(TH_REDACTION_SCOPES_SELECTOR);
+      if (own(node) || excluded(node)) return null;
+      const context = node.getRootNode();
+      if (context.host && !documents.get(node.ownerDocument)?.roots.has(context)) {
+        invalidateDocumentDiscovery();
+        scheduleUpdate();
+      }
+      const root = node.closest(TH_REDACTION_SCOPES.join(','));
       if (root) return root;
+      // Keep arbitrary page selections local: indexing the entire body makes
+      // unrelated widgets affect offsets and makes each drag unnecessarily costly.
+      for (let block = node; block; block = block.parentElement) {
+        const display = block.ownerDocument.defaultView.getComputedStyle(block).display;
+        if (!['inline', 'contents', 'none'].includes(display)) return block;
+      }
+      return node;
     }
     const doc = event.target?.ownerDocument;
     return doc && doc !== topDoc && documents.has(doc) ? doc.body : null;
+  }
+
+  function extendPageScope(root, x, y) {
+    // Chat and theater scopes already define their intended selection boundary.
+    // Ordinary pages begin locally and expand only as the user drags into text.
+    const specialized = TH_REDACTION_SCOPES.join(',');
+    if (root.matches(specialized)) return root;
+    const context = root.getRootNode();
+    let target = root.ownerDocument.elementFromPoint(x, y);
+    for (let shadow = target?.shadowRoot; shadow; shadow = target?.shadowRoot) {
+      const inner = shadow.elementFromPoint?.(x, y);
+      if (!inner || inner === target) break;
+      target = inner;
+    }
+    if (!target || target === root.ownerDocument.body || target === root.ownerDocument.documentElement ||
+      target.tagName === 'IFRAME' || root.contains(target) || excluded(target)) return root;
+    const next = scopeAtEvent({ target, composedPath: () => [target] });
+    if (!next || next.matches(specialized) || next.getRootNode() !== context || !textIndex(next).text.trim()) return root;
+    let ancestor = root;
+    while (ancestor && !ancestor.contains(next)) ancestor = ancestor.parentElement;
+    return ancestor && !excluded(ancestor) ? ancestor : root;
   }
 
   function isActiveDocument(doc) {
@@ -16010,12 +16802,29 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     const message = element.closest('#chat > .mes');
     const anchor = message ?? (context.host ? context : element.ownerDocument.body);
     if (element === anchor) return { host, messageId: message?.getAttribute('mesid') ?? null, self: true };
+    if (element.id && elementsWithId(anchor, element.id).length === 1)
+      return { host, messageId: message?.getAttribute('mesid') ?? null, id: element.id };
+    if (!message && !element.matches(TH_REDACTION_SCOPES.join(','))) {
+      const path = [];
+      for (let node = element; node && node !== anchor; node = node.parentElement) {
+        const parent = node.parentElement ?? node.getRootNode();
+        path.unshift({ tag: node.tagName, index: Array.from(parent.children).indexOf(node), id: node.id || null, className: node.classList[0] || null });
+        if (parent === anchor) break;
+      }
+      return { host, messageId: null, path };
+    }
     const selector = element.tagName === 'IFRAME' ? 'iframe'
-      : TH_REDACTION_SCOPES.find(scope => element.matches(scope)) ?? (context.host ? '.t-shadow-host' : element.tagName.toLowerCase());
+      : TH_REDACTION_SCOPES.find(scope => element.matches(scope)) ?? element.tagName.toLowerCase();
     return {
       host, messageId: message?.getAttribute('mesid') ?? null,
       selector, index: Array.from(anchor.querySelectorAll(selector)).indexOf(element),
     };
+  }
+
+  function elementsWithId(anchor, id) {
+    const escape = anchor.ownerDocument?.defaultView?.CSS?.escape ?? topWin.CSS?.escape;
+    return escape ? Array.from(anchor.querySelectorAll('#' + escape(id)))
+      : Array.from(anchor.querySelectorAll('[id]')).filter(node => node.id === id);
   }
 
   function resolveElement(locator, doc) {
@@ -16024,10 +16833,20 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       anchor = Array.from(doc.querySelectorAll('#chat > .mes')).find(message => message.getAttribute('mesid') === locator.messageId);
     }
     if (!anchor) return null;
+    if (locator.id) return elementsWithId(anchor, locator.id)[0] ?? null;
+    if (locator.path) {
+      for (const step of locator.path) {
+        anchor = anchor.children[step.index];
+        if (anchor?.tagName !== step.tag || (step.id && anchor.id !== step.id) || (step.className && !anchor.classList.contains(step.className))) return null;
+      }
+      return anchor;
+    }
     return locator.self ? anchor : anchor.querySelectorAll(locator.selector)[locator.index] ?? null;
   }
 
   function scopeLocator(root) {
+    const cached = refreshLocatorCache?.get(root);
+    if (cached) return cached;
     const frames = [];
     let doc = root.ownerDocument;
     while (doc !== topDoc) {
@@ -16036,7 +16855,9 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       frames.unshift(elementLocator(frame));
       doc = frame.ownerDocument;
     }
-    return { frames, element: elementLocator(root) };
+    const locator = { frames, element: elementLocator(root) };
+    refreshLocatorCache?.set(root, locator);
+    return locator;
   }
 
   function resolveScope(locator) {
@@ -16048,6 +16869,16 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       }
       return resolveElement(locator.element, doc);
     } catch { return null; }
+  }
+
+  function recordScope(record) {
+    if (record.root?.isConnected && isActiveDocument(record.root.ownerDocument)) {
+      record.locator = scopeLocator(record.root);
+      return record.root;
+    }
+    const root = resolveScope(record.locator);
+    if (root) record.root = root;
+    return root;
   }
 
   function messageIdFor(root) {
@@ -16067,7 +16898,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     while (walker.nextNode()) {
       const node = walker.currentNode;
       const ui = node.parentElement?.closest('[data-th-redaction-ui]');
-      if (!node.nodeValue || node.parentElement?.closest(TH_REDACTION_EXCLUDED) || (ui && ui.getAttribute('data-th-redaction-ui') !== 'mask')) continue;
+      if (!node.nodeValue || excluded(node.parentElement) || (ui && ui.getAttribute('data-th-redaction-ui') !== 'mask')) continue;
       const start = text.length;
       text += node.nodeValue;
       nodes.push({ node, start, end: text.length });
@@ -16221,7 +17052,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       if (activeRep && !activeRep.rep.contains(node)) finishRep();
       const parent = node.parentElement;
       const ui = parent?.closest('[data-th-redaction-ui]');
-      if (!node.nodeValue || parent?.closest(TH_REDACTION_EXCLUDED) || (ui && ui.getAttribute('data-th-redaction-ui') !== 'mask')) continue;
+      if (!node.nodeValue || excluded(parent) || (ui && ui.getAttribute('data-th-redaction-ui') !== 'mask')) continue;
       const len = node.nodeValue.length;
       const d0 = dispPos, d1 = dispPos + len;
       if (!activeRep) {
@@ -16273,7 +17104,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   }
 
   function paintRecord(record, indexCache) {
-    const root = resolveScope(record.locator);
+    const root = recordScope(record);
     if (!root) return;
     const doc = root.ownerDocument;
     const entry = documents.get(doc);
@@ -16286,7 +17117,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     if (!index) { index = textIndex(root); indexCache.set(root, index); }
     const offsets = offsetsFor(record, index);
     if (!offsets) { removeRecord(records.indexOf(record)); indexCache.delete(root); return; }
-    const width = root.getBoundingClientRect().width;
+    const width = index.layoutWidth ??= root.getBoundingClientRect().width;
     if (!record.boxes.length || record.boxes.some(box => !box.isConnected || !root.contains(box))) {
       const parsed = liveMasks(root, record);
       if (parsed.length && parsed.map(box => box.textContent).join('') === record.text) {
@@ -16301,7 +17132,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       const rects = Array.from(box.firstElementChild.getClientRects()).filter(rect => rect.width > .1);
       return rects.some(rect => Math.abs(rect.top - rects[0]?.top) > 4);
     });
-    if (intact && (!rootVisible(root) || (record.layoutWidth === width && !multiline))) {
+    if (intact && (!(index.visible ??= rootVisible(root)) || (record.layoutWidth === width && !multiline))) {
       for (const box of record.boxes) thStyleInlineMask(box, record.effect, record.strength, thInlineInk(box.parentElement));
       return;
     }
@@ -16361,11 +17192,14 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
         style = createUI(doc, 'style', 'mode-style');
         (context.host ? context : doc.head).append(style); entry.modeStyles.set(context, style);
       }
-      const scopes = context === doc && doc !== topDoc ? ['body'] : TH_REDACTION_SCOPES;
-      const editable = scopes.flatMap(scope => ['input', 'textarea', 'select', '[contenteditable="true"]', '[contenteditable="true"] *', '[contenteditable=""]', '[contenteditable=""] *'].map(tag => scope + ' ' + tag)).join(',');
+      const scopes = context === doc ? ['body'] : [':host'];
+      const editable = scopes.flatMap(scope => TH_REDACTION_EXCLUDED.split(',').flatMap(tag => [scope + ' ' + tag, scope + ' ' + tag + ' *'])).join(',');
       const readonly = scopes.flatMap(scope => [scope, scope + ' *']).join(',');
+      // Do not disable gestures on body: descendants cannot undo an ancestor's
+      // touch-action restriction. Arbitrary text drags are consumed by owned.bind.
+      const touchScopes = context === doc ? TH_REDACTION_SCOPES : ['.t-shadow-content'];
       const css = readonly + '{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}'
-        + scopes.join(',') + '{touch-action:' + (hasTouchInput() && !browsing && !toolbarHidden ? 'none' : 'auto') + '!important;}'
+        + touchScopes.join(',') + '{touch-action:' + (hasTouchInput() && !browsing && !toolbarHidden ? 'none' : 'auto') + '!important;}'
         + editable + '{user-select:text!important;-webkit-user-select:text!important;-webkit-touch-callout:default!important;touch-action:auto!important;}';
       if (style.textContent !== css) style.textContent = css;
     }
@@ -16387,27 +17221,41 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     doc.documentElement.append(layer);
     const entry = {
       layer, stops, roots: new Map(), resizedRoots: new Set(), modeStyles: new Map(), previews: [], handles: [],
-      resizeObserver: win.ResizeObserver ? new win.ResizeObserver(scheduleUpdate) : null,
+      observedFrames: new Set(), frameVisibility: new WeakMap(), discoveryPending: new Set([doc]),
+      resizeObserver: win.ResizeObserver ? new win.ResizeObserver(changes => {
+        let update = false;
+        for (const change of changes) {
+          const target = change.target;
+          if (!entry.observedFrames.has(target)) { update = true; continue; }
+          const visible = !!target.getClientRects().length;
+          if (entry.frameVisibility.get(target) !== visible) {
+            entry.frameVisibility.set(target, visible);
+            invalidateDocumentDiscovery(); update = true;
+          }
+        }
+        if (update) scheduleUpdate();
+      }) : null,
       supportsBlur: win.CSS?.supports('backdrop-filter', 'blur(4px)') || win.CSS?.supports('-webkit-backdrop-filter', 'blur(4px)'),
     };
     documents.set(doc, entry);
+    drawing.attach(doc);
     if (doc !== topDoc) stops.push(() => thDestroyUi(doc));
     listen(win, 'touchstart', markTouch, { capture: true, passive: true }, stops);
     listen(win, 'pointerdown', notePointer, { capture: true, passive: true }, stops);
     owned.bind(doc);
     const suppressMenu = event => {
-      if (!modeActive || !scopeAtEvent(event)) return;
+      if (!modeActive || tool !== 'text' || !scopeAtEvent(event)) return;
       if (event.cancelable) event.preventDefault(); event.stopImmediatePropagation();
     };
     listen(win, 'contextmenu', suppressMenu, { capture: true, passive: false }, stops);
     listen(win, 'dragstart', suppressMenu, { capture: true, passive: false }, stops);
     listen(doc, 'selectionchange', () => {
-      if (!modeActive || doc.activeElement?.matches(TH_REDACTION_EXCLUDED)) return;
+      if (!modeActive || tool !== 'text' || doc.activeElement?.matches(TH_REDACTION_EXCLUDED)) return;
       const selection = doc.getSelection(), node = selection?.anchorNode;
       const element = node?.nodeType === 1 ? node : node?.parentElement;
-      if (selection?.rangeCount && (element?.closest(TH_REDACTION_SCOPES_SELECTOR) || (doc !== topDoc && element && !own(element)))) selection.removeAllRanges();
+      if (selection?.rangeCount && element && !own(element) && !excluded(element)) selection.removeAllRanges();
     }, false, stops);
-    listen(doc, 'load', scheduleUpdate, true, stops);
+    listen(doc, 'load', () => { invalidateDocumentDiscovery(); scheduleUpdate(); }, true, stops);
     listen(doc, 'scroll', noteScroll, { capture: true, passive: true }, stops);
     listen(win, 'resize', scheduleUpdate, false, stops);
     if (win.visualViewport) {
@@ -16416,21 +17264,47 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     }
     if (doc.fonts) listen(doc.fonts, 'loadingdone', scheduleUpdate, false, stops);
     const changed = mutations => {
-      const scopes = TH_REDACTION_SCOPES_SELECTOR;
       const affectsContent = mutation => {
         if (thRedactionOnlyMutation(mutation)) return false;
-        const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
-        if (target === doc.body || target?.closest(scopes) || target?.closest('#chat')) return true;
-        if (doc !== topDoc || mutation.target.getRootNode()?.host) return true;
-        if (mutation.type === 'attributes') return !!target?.querySelector(scopes);
-        return [...mutation.addedNodes, ...mutation.removedNodes].some(node => node.nodeType === 1 && (node.matches(scopes + ',iframe') || node.querySelector(scopes + ',iframe')));
+        const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement ?? mutation.target.host;
+        if (!target) return false;
+        if (own(target)) return mutation.type === 'characterData' && !!target.closest('[data-th-redaction-ui="mask"]');
+        return mutation.type === 'attributes' || !excluded(target);
       };
-      if (mutations.some(affectsContent)) scheduleUpdate();
+      const relevant = mutations.filter(affectsContent);
+      if (relevant.length) {
+        const hasElements = mutation => mutation.type === 'childList' && [...mutation.addedNodes, ...mutation.removedNodes].some(node => node.nodeType === 1);
+        const targetOf = mutation => mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement ?? mutation.target.host;
+        const needsDiscovery = relevant.some(mutation => {
+          if (hasElements(mutation)) return true;
+          if (mutation.type !== 'attributes') return false;
+          const target = targetOf(mutation);
+          if (target.matches('iframe') || target.shadowRoot || target.querySelector('iframe')) return true;
+          for (const root of entry.roots.keys()) if (root.host && target.contains(root.host)) return true;
+          return false;
+        });
+        if (needsDiscovery) {
+          documentDiscoveryDirty = true;
+          if (!modeActive && !records.length) {
+            entry.discoveryPending.clear(); entry.discoveryPending.add(doc);
+          } else if (!entry.discoveryPending.has(doc)) {
+            for (const mutation of relevant) {
+              if (mutation.type === 'attributes') entry.discoveryPending.add(targetOf(mutation));
+              else for (const node of mutation.addedNodes) if (node.nodeType === 1) entry.discoveryPending.add(node);
+            }
+          }
+        }
+        const touchesSelection = target => {
+          const touches = root => root && (!root.isConnected || root === target || root.contains(target) || target.contains(root));
+          return touches(pending?.root) || records.some(record => touches(record.root));
+        };
+        if (needsDiscovery || relevant.some(mutation => mutation.type === 'attributes' || hasElements(mutation) || touchesSelection(targetOf(mutation)))) scheduleUpdate();
+      }
     };
     const observe = root => {
       if (entry.roots.has(root)) return;
       const observer = new win.MutationObserver(changed);
-      observer.observe(root, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+      observer.observe(root, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'data-th-redaction-exclude', 'sandbox', 'src', 'srcdoc'] });
       entry.roots.set(root, observer);
     };
     entry.observe = observe;
@@ -16438,29 +17312,64 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   }
 
   function scanDocuments() {
+    if (!documentDiscoveryDirty) {
+      for (const [doc, entry] of documents) updateModeStyles(doc, entry);
+      owned.syncMode();
+      return;
+    }
+    documentDiscoveryDirty = false;
     const seen = new Set();
     const visit = doc => {
       if (!doc?.body || seen.has(doc)) return;
       seen.add(doc); registerDocument(doc);
       const entry = documents.get(doc);
       for (const [root, observer] of entry.roots) {
-        if (root.host && !root.host.isConnected) { observer.disconnect(); entry.roots.delete(root); }
+        if (root.host && (!root.host.isConnected || excluded(root.host))) { observer.disconnect(); entry.roots.delete(root); }
       }
       const visitShadow = context => {
-        for (const host of context.querySelectorAll('.t-shadow-host')) {
+        if (context.shadowRoot) { entry.observe(context.shadowRoot); visitShadow(context.shadowRoot); }
+        for (const host of context.querySelectorAll('*')) {
+          if (own(host) || excluded(host)) continue;
           if (host.shadowRoot) { entry.observe(host.shadowRoot); visitShadow(host.shadowRoot); }
         }
       };
-      visitShadow(doc);
+      const discoveryPending = new Set(entry.discoveryPending); entry.discoveryPending.clear();
+      for (const context of discoveryPending) {
+        if (!context.isConnected || (context.nodeType === 1 && (own(context) || excluded(context)))) continue;
+        let ancestor = context.parentNode;
+        while (ancestor && !discoveryPending.has(ancestor)) ancestor = ancestor.parentNode;
+        if (!ancestor) visitShadow(context);
+      }
       updateModeStyles(doc, entry);
-      for (const frame of doc.querySelectorAll(doc === topDoc ? TH_REDACTION_FRAMES : 'iframe')) {
+      const frames = [doc, ...Array.from(entry.roots.keys()).filter(root => root.host)].flatMap(context => Array.from(context.querySelectorAll('iframe')));
+      const trackedFrames = new Set();
+      for (const frame of frames) {
+        if (own(frame) || excluded(frame)) continue;
+        if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-same-origin')) continue;
+        if (!frame.hasAttribute('srcdoc')) {
+          try {
+            const url = new URL(frame.getAttribute('src') || 'about:blank', doc.baseURI);
+            if (url.href !== 'about:blank' && url.origin !== doc.defaultView.location.origin) continue;
+          } catch { continue; }
+        }
+        trackedFrames.add(frame);
+        const visible = !!frame.getClientRects().length;
+        entry.frameVisibility.set(frame, visible);
+        if (!entry.observedFrames.has(frame)) {
+          entry.observedFrames.add(frame); entry.resizeObserver?.observe(frame);
+        }
+        if (!visible) continue;
         try { visit(frame.contentDocument); } catch {  }
+      }
+      for (const frame of entry.observedFrames) {
+        if (!trackedFrames.has(frame)) { entry.resizeObserver?.unobserve(frame); entry.observedFrames.delete(frame); }
       }
     };
     visit(topDoc);
     for (const [doc, entry] of documents) {
       if (seen.has(doc)) continue;
       owned.unbind(doc);
+      drawing.detach(doc, true);
       for (const stop of entry.stops) stop();
       for (const observer of entry.roots.values()) observer.disconnect();
       for (const style of entry.modeStyles.values()) style.remove();
@@ -16497,7 +17406,9 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       position: 'absolute', display: 'block', left: ((Math.max(entry.clip.left, Math.min(entry.clip.right - 44 * entry.scaleX, x - 22 * entry.scaleX)) - entry.origin.left) / entry.scaleX) + 'px',
       top: ((rect.bottom - 1 - entry.origin.top) / entry.scaleY) + 'px', width: '44px', height: '40px', 'min-width': '0', 'min-height': '0',
       background: 'transparent', border: '0', margin: '0', padding: '0', 'border-radius': '0', 'box-shadow': 'none',
-      'pointer-events': 'auto', 'touch-action': 'none', 'user-select': 'none', '-webkit-user-select': 'none',
+      // Handles sit over the next line. Let hit testing reach its text while
+      // dragging, then restore handle interaction when the gesture finishes.
+      'pointer-events': owned.isDragging() ? 'none' : 'auto', 'touch-action': 'none', 'user-select': 'none', '-webkit-user-select': 'none',
       '-webkit-touch-callout': 'none', 'z-index': '2', cursor: 'grab',
     });
   }
@@ -16552,53 +17463,103 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     const visible = available && modeActive && !toolbarHidden, showing = visible && toolbar.style.display !== 'flex';
     if (showing) { thHideThemeSurface(toolbar); toolbarTheme.prepare(); }
     toolbar.style.setProperty('display', visible ? 'flex' : 'none', 'important');
+    drawing.setEnabled(!!visible);
+    drawing.setBrowsing(browsing);
+    drawing.setMode(tool);
+    drawing.setWidth(lineWidth);
+    drawing.setEffect(effectSelect.value, getSettings().selection_redaction_strength ?? 8);
+    widthRow.hidden = tool !== 'line';
+    if (Number(widthInput.value) !== lineWidth) widthInput.value = String(lineWidth);
+    widthOutput.textContent = lineWidth + 'px';
+    const moving = drawing.isMoving();
+    moveButton.disabled = tool === 'text' || browsing || (!moving && !drawing.count() && !drawing.hasPending());
+    moveButton.setAttribute('aria-pressed', String(moving));
+    moveButton.title = moving ? '固定位置和大小并退出移动' : '移动遮盖或调整矩形大小';
     const touch = hasTouchInput();
-    toolbar.dataset.touchMode = browsing ? 'scroll' : 'select';
+    toolbar.dataset.touchMode = browsing ? 'scroll' : tool === 'text' ? 'select' : 'draw';
+    toolbar.dataset.tool = tool;
     touchModes.hidden = !touch;
-    modeLabel.textContent = touch ? browsing ? '滚动中' : '选字中' : activeId !== null ? '已选遮盖' : '划词打码';
-    thSetFaIcon(symbolIcon, browsing ? 'hand' : touch ? 'i-cursor' : 'highlighter');
+    const toolIndex = tools.findIndex(item => item.value === tool), currentTool = tools[toolIndex];
+    const nextTool = tools[(toolIndex + 1) % tools.length];
+    toolButton.dataset.tool = tool;
+    thButtonContent(toolButton, currentTool.icon, '当前：' + currentTool.label + '，点击切换' + nextTool.label, true);
+    modeLabel.textContent = tool === 'text' ? touch ? browsing ? '滚动中' : '选字中' : activeId !== null ? '已选遮盖' : '划词打码' : currentTool.label;
+    thSetFaIcon(symbolIcon, browsing ? 'hand' : currentTool.icon);
     const selected = pending ? Array.from(pending.index.text.slice(pending.start, pending.end)).length : 0;
-    meter.textContent = selected ? selected + ' 字' : records.length + ' 处';
-    meter.hidden = !selected && !records.length; meter.dataset.selected = String(!!selected || activeId !== null);
+    const total = records.length + drawing.count();
+    meter.textContent = selected ? selected + ' 字' : total + ' 处';
+    meter.hidden = !selected && !total; meter.dataset.selected = String(!!selected || activeId !== null || !!(moving && drawing.selectedId()));
     thSetFaIcon(effectIcon, { frosted: 'cloud', block: 'square', blur: 'water', lines: 'strikethrough' }[effectSelect.value] || 'cloud');
+    selectButton.textContent = tool === 'text' ? '选字' : '绘制';
+    selectButton.setAttribute('aria-label', selectButton.textContent);
     selectButton.setAttribute('aria-pressed', String(!browsing));
     scrollButton.setAttribute('aria-pressed', String(browsing));
-    selectButton.title = browsing ? '切换到选字' : '当前模式：选字';
+    selectButton.title = (browsing ? '切换到' : '当前模式：') + selectButton.textContent;
     scrollButton.title = browsing ? '当前模式：滚动' : '切换到滚动';
     const collapsed = !!getSettings().selection_toolbar_collapsed;
     thButtonContent(collapseButton, collapsed ? 'angle-up' : 'angle-down', collapsed ? '展开工具条' : '折叠工具条', true);
     collapseButton.setAttribute('aria-expanded', String(!collapsed));
-    thButtonContent(applyButton, activeId === null ? 'eye-slash' : 'arrow-rotate-left', activeId === null ? '打码' : '恢复');
-    applyButton.disabled = browsing || (activeId === null ? !pending || !pending.index.text.slice(pending.start, pending.end).trim() : !records.some(record => record.id === activeId));
-    const hasSelection = !!pending || activeId !== null;
+    const selectedDrawingId = tool !== 'text' && moving && !drawing.canCommit() ? drawing.selectedId() : null;
+    const restoring = activeId !== null || selectedDrawingId !== null;
+    thButtonContent(applyButton, restoring ? 'arrow-rotate-left' : 'eye-slash', restoring ? '恢复' : '打码');
+    applyButton.disabled = browsing || (tool !== 'text' ? !drawing.canCommit() && !selectedDrawingId : activeId === null ? !pending || !pending.index.text.slice(pending.start, pending.end).trim() : !records.some(record => record.id === activeId));
+    applyButton.title = restoring ? '恢复这处打码' : tool === 'text' ? '确认打码' : '固定此处打码';
+    const hasSelection = !!pending || activeId !== null || drawing.hasPending();
     thButtonContent(undoButton, hasSelection ? 'eraser' : 'rotate-left', hasSelection ? '取消选区' : '撤销', true);
-    undoButton.disabled = !hasSelection && !records.length; clearButton.disabled = !records.length;
-    if (activeId !== null) hint.textContent = '可恢复这一处遮盖';
+    undoButton.disabled = !hasSelection && !total; clearButton.disabled = !total;
+    if (tool !== 'text') hint.textContent = browsing ? '滑动页面，切回绘制可继续' : selectedDrawingId ? '已选中遮盖，可拖动或点恢复' : moving ? '拖内部移动，拖矩形边角缩放' : drawing.hasPending() ? '预览中，点打码固定' : '拖动预览，点打码固定';
+    else if (activeId !== null) hint.textContent = '可恢复这一处遮盖';
     else if (browsing) hint.textContent = pending ? '滑动页面，切回选字可继续' : '原生滑动，点按恢复';
     else if (pending) hint.textContent = '拖动两端圆点微调';
     else if (lastAppliedId !== null) hint.textContent = '切换效果可改此处';
     else hint.textContent = '拖选文字，点按恢复';
     if (showing) toolbarTheme.reveal(); else if (!visible) toolbarTheme.hide();
     toolbarFloat.refresh();
-    const signature = modeActive + ':' + browsing + ':' + records.length + ':' + toolbarHidden + ':' + getSettings().selection_redaction_style;
+    const signature = modeActive + ':' + browsing + ':' + total + ':' + toolbarHidden + ':' + tool + ':' + lineWidth + ':' + getSettings().selection_redaction_style;
     if (signature !== stateSignature) { stateSignature = signature; for (const listener of stateListeners) listener(); }
   }
 
-  function clearPending() {
-    owned.cancel(); pending = null; activeId = null; lastAppliedId = null; flushPreview();
+  function clearPending(updatePreview = true) {
+    drawing.cancelPending();
+    owned.cancel(); pending = null; activeId = null; lastAppliedId = null;
+    if (updatePreview) flushPreview();
+  }
+
+  function switchTool(value) {
+    if (tool === value || !tools.some(item => item.value === value)) return false;
+    clearPending(false); tool = value;
+    return true;
+  }
+
+  function setTool(value) {
+    if (destroyed || !switchTool(value)) return;
+    saveSettings?.({ ...getSettings(), selection_redaction_tool: value });
+    refresh();
+  }
+
+  function setLineWidth(value) {
+    if (destroyed) return;
+    const next = Math.max(4, Math.min(100, Number(value) || 24));
+    if (next === lineWidth) return;
+    lineWidth = next;
+    drawing.setWidth(lineWidth);
+    syncToolbar();
   }
 
   function setBrowsing(value) {
     if (browsing === value) return;
     topWin.clearTimeout(scrollIdleTimer); scrollIdleTimer = null; scrolling = false; updateAfterScroll = false;
-    owned.cancel(); browsing = value; refresh();
+    owned.cancel(); drawing.cancelPending(); browsing = value; refresh();
   }
 
   function enterMode() {
     if (destroyed) return;
     if (!getSettings().selection_redaction_enabled) saveSettings?.({ ...getSettings(), selection_redaction_enabled: true });
     modeActive = true; browsing = false; toolbarHidden = false; pending = null; activeId = null; lastAppliedId = null;
+    switchTool(getSettings().selection_redaction_tool ?? 'text');
     effectSelect.value = getSettings().selection_redaction_style ?? 'frosted';
+    lineWidth = Math.max(4, Math.min(100, Number(getSettings().selection_redaction_line_width) || 24));
+    invalidateDocumentDiscovery();
     scanDocuments();
     for (const doc of documents.keys()) doc.getSelection()?.removeAllRanges();
     refresh();
@@ -16621,6 +17582,11 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   function showToolbar() {
     if (destroyed) return;
     if (!modeActive) { enterMode(); return; }
+    if (toolbarHidden) {
+      switchTool(getSettings().selection_redaction_tool);
+      effectSelect.value = getSettings().selection_redaction_style ?? 'frosted';
+      lineWidth = Math.max(4, Math.min(100, Number(getSettings().selection_redaction_line_width) || 24));
+    }
     toolbarHidden = false; browsing = false;
     for (const [doc, entry] of documents) updateModeStyles(doc, entry);
     owned.syncMode(); flushPreview();
@@ -16628,7 +17594,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
 
   function closeToolbar() {
     if (!modeActive) return;
-    owned.cancel(); pending = null; activeId = null; lastAppliedId = null;
+    owned.cancel(); drawing.cancelPending(); pending = null; activeId = null; lastAppliedId = null;
     toolbarHidden = true; browsing = true;
     for (const [doc, entry] of documents) updateModeStyles(doc, entry);
     owned.syncMode(); flushPreview();
@@ -16642,14 +17608,23 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     if (index < 0 || index >= records.length) return;
     const [record] = records.splice(index, 1);
     if (record?.id === lastAppliedId) lastAppliedId = null;
+    const historyIndex = history.indexOf(record.id);
+    if (historyIndex !== -1) history.splice(historyIndex, 1);
     if (record) {
-      const root = resolveScope(record.locator);
+      const root = recordScope(record);
       for (const box of new Set([...record.boxes, ...liveMasks(root, record)])) thUnwrapInlineMask(box);
       if (root) onUnmask?.(root);
     }
   }
 
   function applyPending() {
+    if (tool !== 'text') {
+      if (getSettings().selection_redaction_enabled) {
+        if (drawing.canCommit()) drawing.commitPending();
+        else if (drawing.isMoving() && drawing.selectedId()) drawing.undo(drawing.selectedId());
+      }
+      return;
+    }
     if (activeId !== null) {
       removeRecord(records.findIndex(record => record.id === activeId));
       hideToolbar(); scheduleUpdate(); return;
@@ -16664,7 +17639,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     const duplicate = records.find(record => JSON.stringify(record.locator) === JSON.stringify(locator) && record.start === offsets.start && record.end === offsets.end && record.snapshot === index.text);
     const original = originalSelectionFromDom(root, offsets.start, offsets.end);
     const record = duplicate ?? {
-      id: ++nextId, locator, messageId, stamp, effect,
+      id: ++nextId, locator, root, messageId, stamp, effect,
       strength: getSettings().selection_redaction_strength ?? 8,
       snapshot: index.text, text: index.text.slice(offsets.start, offsets.end),
       before: index.text.slice(Math.max(0, offsets.start - 32), offsets.start),
@@ -16674,16 +17649,24 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     };
     if (original) record.original = original;
     record.effect = effect; record.strength = getSettings().selection_redaction_strength ?? 8;
-    if (!duplicate) records.push(record);
+    if (!duplicate) { records.push(record); history.push(record.id); }
     clearPending(); lastAppliedId = record.id; refresh();
   }
 
   function undo() {
-    if (records.length) removeRecord(records.length - 1);
+    while (history.length) {
+      const id = history.pop();
+      if (typeof id === 'string') { if (drawing.undo(id)) break; }
+      else {
+        const index = records.findIndex(record => record.id === id);
+        if (index !== -1) { removeRecord(index); break; }
+      }
+    }
     clearPending(); scheduleUpdate();
   }
 
   function clear() {
+    drawing.clear(); history.length = 0;
     while (records.length) removeRecord(records.length - 1);
     for (const [doc, entry] of documents) {
       for (const context of [doc, ...Array.from(entry.roots.keys()).filter(root => root.host)]) {
@@ -16697,24 +17680,33 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
 
   function refresh() {
     if (destroyed) return;
+    switchTool(getSettings().selection_redaction_tool);
+    lineWidth = Math.max(4, Math.min(100, Number(getSettings().selection_redaction_line_width) || 24));
+    drawing.refresh();
     if (!modeActive && !records.length) { flushPreview(); return; }
     scanDocuments();
     if (!getSettings().selection_redaction_enabled) { exitMode(); clear(); return; }
     if (pending && (!rootVisible(pending.root) || pending.index.nodes.some(item => !item.node.isConnected))) clearPending();
-    const indexCache = new Map(), stamps = new Map();
-    for (let i = records.length - 1; i >= 0; i--) {
-      const record = records[i];
-      if (record.messageId !== null) {
-        if (!stamps.has(record.messageId)) stamps.set(record.messageId, getMessageStamp?.(record.messageId));
-        if (stamps.get(record.messageId) !== record.stamp) { removeRecord(i); continue; }
+    const previousLocatorCache = refreshLocatorCache;
+    refreshLocatorCache = new WeakMap();
+    try {
+      const indexCache = new Map(), stamps = new Map();
+      for (let i = records.length - 1; i >= 0; i--) {
+        const record = records[i];
+        if (record.messageId !== null) {
+          if (!stamps.has(record.messageId)) stamps.set(record.messageId, getMessageStamp?.(record.messageId));
+          if (stamps.get(record.messageId) !== record.stamp) { removeRecord(i); continue; }
+        }
+        paintRecord(record, indexCache);
       }
-      paintRecord(record, indexCache);
-    }
-    const activeRoots = new Set(records.map(record => resolveScope(record.locator)).filter(Boolean));
-    for (const entry of documents.values()) {
-      for (const root of entry.resizedRoots) {
-        if (!activeRoots.has(root)) { entry.resizeObserver?.unobserve(root); entry.resizedRoots.delete(root); }
+      const activeRoots = new Set(records.map(recordScope).filter(Boolean));
+      for (const entry of documents.values()) {
+        for (const root of entry.resizedRoots) {
+          if (!activeRoots.has(root)) { entry.resizeObserver?.unobserve(root); entry.resizedRoots.delete(root); }
+        }
       }
+    } finally {
+      refreshLocatorCache = previousLocatorCache;
     }
     flushPreview();
   }
@@ -16722,9 +17714,10 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   function setEffect(effect) {
     if (destroyed || !TH_REDACTION_EFFECTS.some(item => item.value === effect)) return;
     effectSelect.value = effect;
-    const target = activeId ?? lastAppliedId;
-    const record = modeActive && !pending && target !== null ? records.find(record => record.id === target) : null;
+    const target = drawing.selectedId() ?? activeId ?? lastAppliedId;
+    const record = tool === 'text' && modeActive && !pending && target !== null ? records.find(record => record.id === target) : null;
     if (record) { record.effect = effect; record.strength = getSettings().selection_redaction_strength ?? 8; scheduleUpdate(); }
+    if (modeActive && !drawing.hasPending() && typeof target === 'string') drawing.updateEffect(target, effect, getSettings().selection_redaction_strength ?? 8);
     syncToolbar();
   }
   listen(effectSelect, 'change', () => {
@@ -16734,14 +17727,42 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     syncToolbar();
   });
   listen(topDoc, 'keydown', event => {
-    if (event.key !== 'Escape' || !modeActive || thHasOpenSelect(topDoc)) return;
-    closeToolbar();
+    if (!modeActive || thHasOpenSelect(topDoc)) return;
+    if (topDoc.querySelector('[data-th-redaction-ui="settings"]:not([hidden])')) return;
+    const activeEl = topDoc.activeElement;
+    const editing = activeEl && (activeEl.matches?.('input,textarea,select,[contenteditable="true"],[contenteditable=""],[role="textbox"]') || activeEl.isContentEditable);
+    if (event.key === 'Escape') {
+      if (toolbarHidden) return;
+      if (pending || activeId !== null || drawing.hasPending()) { event.preventDefault(); clearPending(); return; }
+      if (drawing.isMoving()) { event.preventDefault(); drawing.setMoving(false); syncToolbar(); return; }
+      event.preventDefault(); closeToolbar();
+      return;
+    }
+    if (toolbarHidden || editing) return;
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && activeEl?.tagName !== 'BUTTON') {
+      if (!applyButton.disabled) { event.preventDefault(); applyPending(); }
+    } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
+      if (!undoButton.disabled) {
+        event.preventDefault();
+        if (pending || activeId !== null || drawing.hasPending()) clearPending();
+        else undo();
+      }
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (activeId !== null) {
+        event.preventDefault();
+        removeRecord(records.findIndex(record => record.id === activeId));
+        hideToolbar(); scheduleUpdate();
+      } else if (tool !== 'text' && drawing.isMoving() && drawing.selectedId()) {
+        event.preventDefault();
+        drawing.undo(drawing.selectedId());
+      }
+    }
   });
   refresh();
   return {
     refresh, undo, clear, enterMode, exitMode, isModeActive: () => modeActive,
-    showToolbar, closeToolbar, setEffect, isToolbarVisible: () => modeActive && !toolbarHidden && getSettings().selection_redaction_enabled,
-    getRedactionCount: () => records.length,
+    showToolbar, closeToolbar, setEffect, setTool, getTool: () => tool, setLineWidth, isToolbarVisible: () => modeActive && !toolbarHidden && getSettings().selection_redaction_enabled,
+    getRedactionCount: () => records.length + drawing.count(),
     onStateChange(listener) { stateListeners.add(listener); return () => stateListeners.delete(listener); },
     toggleMode() { if (modeActive) exitMode(); else enterMode(); },
     forgetMessage(messageId) {
@@ -16751,6 +17772,7 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     destroy() {
       if (destroyed) return;
       exitMode(); clear(); destroyed = true;
+      drawing.destroy();
       owned.destroy();
       toolbarTheme.destroy();
       toolbarFloat.destroy();
@@ -16765,6 +17787,230 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
       }
       documents.clear(); toolbar.remove(); stateListeners.clear();
     },
+  };
+}
+
+// Incremental display-only rules for ordinary pages. Legacy chat/theater scopes
+// keep their own controllers and opt-outs. No chat data is written here.
+function thCreatePageReplacement({ document: doc, getSettings }) {
+  const win = doc.defaultView;
+  const excludedSelector = [
+    TH_REDACTION_EXCLUDED, 'code,pre,option,noscript,template,svg,math',
+    '[contenteditable]:not([contenteditable="false"]),[role="button"],[role="combobox"]',
+    '.TH-user-name-replace,[data-th-redaction-ui],#ltm-root,#ltm-css-root,#lmmw-ext-settings,#lmmw-bg-mgr,#stafe_all_dialog,#stafe_tools_menu',
+  ].join(',');
+  const legacySelector = ['#chat > .mes', n, r, a, '.t-shadow-content'].join(',');
+  const contexts = new Map(), frames = new Map(), wrappers = new Map(), flows = new Set();
+  let settings = null, matcher = null, timer = null, destroyed = false;
+  const options = { subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: ['contenteditable', 'data-th-redaction-exclude', 'sandbox'] };
+
+  function excluded(node) {
+    let element = node?.nodeType === 1 ? node : node?.parentElement;
+    while (element) {
+      if (element.closest(excludedSelector) || element.closest(legacySelector)) return true;
+      element = element.getRootNode()?.host;
+    }
+    return false;
+  }
+  function alive(context, documentAlive) {
+    return documentAlive(context.document) && (!context.root.host ||
+      (context.root.host.isConnected && !excluded(context.root.host)));
+  }
+  function restoreWrapper(wrapper, rendered) {
+    if (!wrapper.parentNode) return null;
+    // Another script may have changed the text inside our wrapper. Keep its update.
+    const text = !rendered || wrapper.innerHTML === rendered.html || wrapper.textContent === rendered.text
+      ? wrapper.getAttribute(b) ?? '' : wrapper.textContent ?? '';
+    const node = wrapper.ownerDocument.createTextNode(text);
+    wrapper.replaceWith(node);
+    return node;
+  }
+  function restore() {
+    // Rerendering via innerHTML can clone our markup before its observer runs.
+    for (const context of contexts.values()) {
+      for (const wrapper of context.root.querySelectorAll('[data-th-page-rule-owner]')) {
+        if (wrapper.getAttribute('data-th-page-rule-owner') === getScriptId() && !wrappers.has(wrapper)) wrappers.set(wrapper, null);
+      }
+      for (const flow of context.root.querySelectorAll('[data-th-page-rule-flow]')) {
+        if (flow.getAttribute('data-th-page-rule-flow') === getScriptId()) flows.add(flow);
+      }
+    }
+    for (const [wrapper, rendered] of wrappers) restoreWrapper(wrapper, rendered);
+    wrappers.clear();
+    for (const flow of flows) if (flow.parentNode) flow.replaceWith(...flow.childNodes);
+    flows.clear();
+  }
+  function disconnect() { for (const context of contexts.values()) context.observer.disconnect(); }
+  function observe() { for (const context of contexts.values()) context.observer.observe(context.root, options); }
+  function schedule() {
+    if (!destroyed && timer === null) timer = win.setTimeout(flush, 40);
+  }
+  function collect(context, mutations) {
+    for (const mutation of mutations) {
+      if (thRedactionOnlyMutation(mutation)) continue;
+      const element = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
+      const wrapper = element?.closest('[data-th-page-rule-owner]');
+      if (wrapper && wrappers.has(wrapper)) { context.pending.add(wrapper); continue; }
+      if (mutation.type === 'attributes') { context.pending.add(mutation.target); context.prune = true; }
+      else if (!excluded(mutation.target)) {
+        if (mutation.type === 'characterData') context.pending.add(mutation.target);
+        else for (const node of mutation.addedNodes) context.pending.add(node);
+      }
+      if (mutation.removedNodes.length) context.prune = true;
+    }
+    if (context.pending.size || context.prune) schedule();
+  }
+  function addContext(root, frame = null) {
+    if (contexts.has(root)) return contexts.get(root);
+    const context = { root, document: root.ownerDocument, frame, pending: new Set([root]), prune: true };
+    context.observer = new win.MutationObserver(mutations => collect(context, mutations));
+    contexts.set(root, context);
+    context.document.addEventListener('pointerdown', discoverOnInteraction, true);
+    context.document.addEventListener('focusin', discoverOnInteraction, true);
+    return context;
+  }
+  function frameDocument(frame) {
+    try {
+      if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-same-origin')) return null;
+      return frame.contentDocument?.body ? frame.contentDocument : null;
+    } catch { return null; }
+  }
+  function discoverFrame(frame) {
+    if (!frames.has(frame)) {
+      const load = () => {
+        if (destroyed || !matcher || excluded(frame)) return;
+        const document = frameDocument(frame);
+        if (document) addContext(document.body, frame).pending.add(document.body);
+        schedule();
+      };
+      frames.set(frame, load); frame.addEventListener('load', load);
+    }
+    const document = frameDocument(frame);
+    if (document) addContext(document.body, frame);
+  }
+  function discoverOnInteraction(event) {
+    if (!matcher) return;
+    for (const node of event.composedPath()) {
+      if (node?.shadowRoot && !excluded(node)) addContext(node.shadowRoot);
+    }
+    if (Array.from(contexts.values()).some(context => context.pending.size)) schedule();
+  }
+  function replaceText(node, parents) {
+    const text = node.nodeValue;
+    if (!text || !node.parentNode) return;
+    matcher.regex.lastIndex = 0;
+    if (!matcher.regex.test(text)) return;
+    const document = node.ownerDocument, fragment = document.createDocumentFragment();
+    let offset = 0, match;
+    while ((match = te(text, matcher, offset))) {
+      if (match.start > offset) fragment.append(document.createTextNode(text.slice(offset, match.start)));
+      const wrapper = $e(match.token, match.rule, settings, document);
+      wrapper.setAttribute('data-th-page-rule-owner', getScriptId());
+      wrappers.set(wrapper, { html: wrapper.innerHTML, text: wrapper.textContent }); fragment.append(wrapper);
+      offset = match.end;
+    }
+    if (!offset) return;
+    if (offset < text.length) fragment.append(document.createTextNode(text.slice(offset)));
+    if (node.parentElement) parents.add(node.parentElement);
+    node.replaceWith(fragment);
+  }
+  function scan(node, parents) {
+    if (!node.isConnected) return;
+    if (node.nodeType === 1 && node.getAttribute('data-th-page-rule-owner') === getScriptId()) {
+      if (!excluded(node.parentNode) && node.innerHTML === wrappers.get(node)?.html) return;
+      const restored = restoreWrapper(node, wrappers.get(node)); wrappers.delete(node);
+      if (restored) scan(restored, parents);
+      return;
+    }
+    if (excluded(node)) {
+      // Changing an area into an editor/excluded region restores only our text.
+      if (node.nodeType === 1) for (const wrapper of node.querySelectorAll('[data-th-page-rule-owner]')) {
+        if (wrapper.getAttribute('data-th-page-rule-owner') === getScriptId()) { restoreWrapper(wrapper, wrappers.get(wrapper)); wrappers.delete(wrapper); }
+      }
+      if (node.nodeType === 1) for (const flow of node.querySelectorAll('[data-th-page-rule-flow]')) {
+        if (flow.getAttribute('data-th-page-rule-flow') === getScriptId()) { flow.replaceWith(...flow.childNodes); flows.delete(flow); }
+      }
+      return;
+    }
+    if (node.nodeType === 3) { replaceText(node, parents); return; }
+    if (node.nodeType !== 1 && node.nodeType !== 11) return;
+    if (node.nodeType === 1 && node.getAttribute('data-th-page-rule-flow') === getScriptId()) flows.add(node);
+    if (node.shadowRoot) addContext(node.shadowRoot);
+    if (node.tagName === 'IFRAME') discoverFrame(node);
+    for (const child of Array.from(node.childNodes)) scan(child, parents);
+  }
+  function prune() {
+    const documentFrames = new Map(), activeDocuments = new Map([[doc, true]]);
+    for (const context of contexts.values()) if (context.frame) documentFrames.set(context.document, context.frame);
+    const documentAlive = document => {
+      if (activeDocuments.has(document)) return activeDocuments.get(document);
+      activeDocuments.set(document, false);
+      const frame = documentFrames.get(document);
+      const active = Boolean(frame?.isConnected && frame.contentDocument === document &&
+        !excluded(frame) && documentAlive(frame.ownerDocument));
+      activeDocuments.set(document, active); return active;
+    };
+    for (const [root, context] of contexts) if (!alive(context, documentAlive)) {
+      context.observer.disconnect(); contexts.delete(root);
+      for (const [wrapper, rendered] of wrappers) if (root.contains(wrapper)) {
+        restoreWrapper(wrapper, rendered); wrappers.delete(wrapper);
+      }
+      for (const flow of flows) if (root.contains(flow)) { flow.replaceWith(...flow.childNodes); flows.delete(flow); }
+      if (![...contexts.values()].some(other => other.document === context.document)) {
+        context.document.removeEventListener('pointerdown', discoverOnInteraction, true);
+        context.document.removeEventListener('focusin', discoverOnInteraction, true);
+      }
+    }
+    for (const [frame, load] of frames) if (!frame.isConnected || excluded(frame) || !documentAlive(frame.ownerDocument)) {
+      frame.removeEventListener('load', load); frames.delete(frame);
+    }
+    for (const [wrapper, rendered] of wrappers) if (!wrapper.isConnected) { restoreWrapper(wrapper, rendered); wrappers.delete(wrapper); }
+    for (const flow of flows) if (!flow.isConnected) { if (flow.parentNode) flow.replaceWith(...flow.childNodes); flows.delete(flow); }
+  }
+  function flush() {
+    if (timer !== null) win.clearTimeout(timer); timer = null;
+    if (destroyed || !matcher) return;
+    for (const context of contexts.values()) collect(context, context.observer.takeRecords());
+    // Mutations caused by this synchronous batch must not start another pass.
+    disconnect();
+    try {
+      if ([...contexts.values()].some(context => context.prune)) prune();
+      const parents = new Set();
+      for (const context of contexts.values()) {
+        const pending = Array.from(context.pending); context.pending.clear(); context.prune = false;
+        const queued = new Set(pending);
+        for (const node of pending) {
+          let ancestor = node.parentNode, covered = false;
+          while (ancestor) { if (queued.has(ancestor)) { covered = true; break; } ancestor = ancestor.parentNode; }
+          if (!covered) scan(node, parents);
+        }
+      }
+      thRepairReplacementFlow(parents);
+      for (const parent of parents) for (const child of parent.children) {
+        if (child.classList.contains(h)) { child.setAttribute('data-th-page-rule-flow', getScriptId()); flows.add(child); }
+      }
+    } finally { observe(); }
+    if (timer !== null) win.clearTimeout(timer); timer = null;
+  }
+  function stop() {
+    if (timer !== null) win.clearTimeout(timer); timer = null;
+    disconnect();
+    for (const context of contexts.values()) {
+      context.document.removeEventListener('pointerdown', discoverOnInteraction, true);
+      context.document.removeEventListener('focusin', discoverOnInteraction, true);
+    }
+    for (const [frame, load] of frames) frame.removeEventListener('load', load);
+    restore(); contexts.clear(); frames.clear();
+  }
+  return {
+    reapply(nextSettings = getSettings(), nextMatcher) {
+      if (destroyed) return;
+      stop(); settings = nextSettings;
+      matcher = settings.enabled && settings.replace_page_text !== false ? (nextMatcher === undefined ? be(ge(settings)) : nextMatcher) : null;
+      if (matcher && doc.body) { addContext(doc.body); flush(); }
+    },
+    destroy() { destroyed = true; matcher = null; stop(); },
   };
 }
 
@@ -16989,8 +18235,11 @@ const s = /[A-Za-z0-9_]/,
       replace_message_header_names: e.z.boolean().default(!1),
       replace_echo_theater: e.z.boolean().default(!1),
       replace_qianye_theater: e.z.boolean().default(!1),
+      replace_page_text: e.z.boolean().default(!0),
       rule_redaction_strength: e.z.number().min(1).max(20).default(4),
       selection_redaction_enabled: e.z.boolean().default(!0),
+      selection_redaction_tool: e.z.enum(['text', 'line', 'rect']).default('text'),
+      selection_redaction_line_width: e.z.number().min(4).max(100).default(24),
       selection_redaction_style: e.z.enum(['frosted', 'block', 'blur', 'lines']).default('frosted'),
       selection_redaction_strength: e.z.number().min(1).max(20).default(8),
       selection_toolbar_collapsed: e.z.boolean().default(!1),
@@ -17167,7 +18416,10 @@ function te(e, t, n) {
   let match;
   while ((match = t.regex.exec(e))) {
     const o = match.index;
+    const token = match[0], rule = t.map.get(token);
+    if (rule && ee(e, token, o, o + token.length)) return { token, rule, start: o, end: o + token.length };
     for (const n of t.tokens) {
+      if (n.length >= token.length) continue;
       if (!e.startsWith(n, o)) continue;
       const a = o + n.length;
       if (!ee(e, n, o, a)) continue;
@@ -18210,6 +19462,7 @@ async function it() {
     onUnmask: root => {
       const settings = t();
       if (!settings.enabled || !root?.isConnected) return;
+      if (!root.closest('#chat > .mes') && !root.matches?.(TH_REDACTION_SCOPES.join(','))) return;
       const matcher = be(ge(settings));
       if (!matcher) return;
       root.__thRepSig = '';
@@ -18221,6 +19474,7 @@ async function it() {
       thRepairReplacementFlow(parents);
     },
   });
+  const pageReplacement = thCreatePageReplacement({ document: d, getSettings: t });
   let u = t(),
     f = null;
   const h = o(
@@ -18420,7 +19674,7 @@ async function it() {
   let U = 0;
   let appliedDisplaySignature = null, selectionSignature = null;
   const syncSelection = (settings, force = false) => {
-    const signature = JSON.stringify([settings.selection_redaction_enabled, settings.selection_redaction_style,
+    const signature = JSON.stringify([settings.selection_redaction_enabled, settings.selection_redaction_tool, settings.selection_redaction_line_width, settings.selection_redaction_style,
       settings.selection_redaction_strength, settings.selection_toolbar_x, settings.selection_toolbar_y, settings.selection_toolbar_collapsed]);
     if (force || signature !== selectionSignature) { selectionSignature = signature; thSelectionRedactor?.refresh(); }
   };
@@ -18430,9 +19684,9 @@ async function it() {
         o = t();
       const rules = ge(o);
       const signature = JSON.stringify([e, n, o.enabled, o.replace_message_content, o.replace_message_header_names,
-        o.replace_echo_theater, o.replace_qianye_theater, o.rule_redaction_strength, F(o), rules]);
+        o.replace_echo_theater, o.replace_qianye_theater, o.replace_page_text, o.rule_redaction_strength, F(o), rules]);
       if (!force && signature === appliedDisplaySignature) { syncSelection(o); return; }
-      let a;
+      let a, matcher;
       ((a =
         o.enabled && o.replace_message_content
           ? await (async function (e) {
@@ -18447,9 +19701,10 @@ async function it() {
           n !== U ||
           (q(a),
           thBatchDisplayReplacements(() => {
-            const matcher = be(rules);
+            matcher = be(rules);
             $('#chat > .mes').each((_, message) => We($(message), matcher, o));
             h.reapply(); T.reapply();
+            pageReplacement.reapply(o, matcher);
           }),
           (appliedDisplaySignature = signature),
           syncSelection(o, true)));
@@ -18769,6 +20024,7 @@ async function it() {
         })(!0),
         h.destroy(!0),
         T.destroy(!0),
+        pageReplacement.destroy(),
         $('#chat > .mes')
           .find(`${y}, .name_text`)
           .each((e, t) => {
