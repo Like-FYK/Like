@@ -90,8 +90,14 @@
         imgSwap: { wand: true, qr: false },
         charManager: { wand: true, qr: false },
         avatarFocus: { wand: true, qr: false },
-        personaTweaker: { wand: false, qr: false },
-        repoRedaction: { wand: true, qr: false },
+        repoRedaction: { wand: true, qr: true },
+    };
+
+    const DEFAULT_REPO_QR_BUTTONS = {
+        settings: true,
+        rules: true,
+        selection: true,
+        fab: false,
     };
 
     function normalizeEntries(rawEntries) {
@@ -106,6 +112,16 @@
         return out;
     }
 
+    function normalizeRepoQrButtons(rawBtns) {
+        const src = rawBtns && typeof rawBtns === 'object' ? rawBtns : {};
+        return {
+            settings: typeof src.settings === 'boolean' ? src.settings : DEFAULT_REPO_QR_BUTTONS.settings,
+            rules: typeof src.rules === 'boolean' ? src.rules : DEFAULT_REPO_QR_BUTTONS.rules,
+            selection: typeof src.selection === 'boolean' ? src.selection : DEFAULT_REPO_QR_BUTTONS.selection,
+            fab: typeof src.fab === 'boolean' ? src.fab : DEFAULT_REPO_QR_BUTTONS.fab,
+        };
+    }
+
     const DEFAULT_SETTINGS = {
         themeManagerEnabled: true,
         cssEditorEnabled: true,
@@ -118,6 +134,7 @@
         autoSwitchBoundScripts: true,
         hideScrollbars: false,
         entries: normalizeEntries(null),
+        repoQrButtons: normalizeRepoQrButtons(null),
     };
 
     const lmmwRegistry = {
@@ -132,6 +149,9 @@
         setAvatarWandPref: null,
         openPersonaTweaker: null,
         openRepoRedaction: null,
+        toggleRepoRules: null,
+        toggleRepoSelection: null,
+        toggleRepoFab: null,
         syncRepoMenu: null,
         refreshSettingsUI: null,
         syncEntries: () => {},
@@ -148,14 +168,26 @@
         return pluginSettings.entries[id];
     }
 
+    function getRepoQrButtonPrefs() {
+        pluginSettings.repoQrButtons = normalizeRepoQrButtons(pluginSettings.repoQrButtons);
+        return pluginSettings.repoQrButtons;
+    }
+
     function applyHideScrollbars(enabled) {
         const on = Boolean(enabled);
         document.documentElement.classList.toggle('lmmw-hide-scrollbars', on);
         const btn = document.querySelector(`#${ROOT_ID} .ltm-scrollbar-btn`);
         if (btn) {
             btn.classList.toggle('ltm-btn-active', on);
-            btn.title = on ? '已隐藏页面滚动条（点击恢复）' : '一键隐藏页面滚动条';
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            btn.dataset.state = on ? 'on' : 'off';
+            btn.title = on ? '滚动条已隐藏（点击恢复显示）' : '一键隐藏页面滚动条（当前：显示中）';
+            btn.innerHTML = on
+                ? '<i class="fa-solid fa-eye-slash"></i><span class="ltm-state-dot" aria-hidden="true"></span>'
+                : '<i class="fa-solid fa-arrows-up-down"></i>';
         }
+        const optChk = document.querySelector(`#${EXT_PANEL_ID} [data-extra-opt="hideScrollbars"]`);
+        if (optChk && optChk.checked !== on) optChk.checked = on;
     }
     // ==================== 公共色板 & 轻量 Zod 垫片 ====================
     const LMMW_PALETTES = [
@@ -454,6 +486,7 @@
 
     let pluginSettings = { ...DEFAULT_SETTINGS, ...readJsonLS(STORAGE_KEYS.settings, {}) };
     pluginSettings.entries = normalizeEntries(pluginSettings.entries);
+    pluginSettings.repoQrButtons = normalizeRepoQrButtons(pluginSettings.repoQrButtons);
     let sortMode = (() => {
         const saved = localStorage.getItem(STORAGE_KEYS.sort);
         return SORT_OPTIONS.some((o) => o.id === saved) ? saved : 'name_asc';
@@ -481,9 +514,20 @@
                 ...(pluginSettings.entries || {}),
                 ...(store.settings.entries || {}),
             });
-            pluginSettings = { ...DEFAULT_SETTINGS, ...pluginSettings, ...store.settings, entries: mergedEntries };
+            const mergedRepoBtns = normalizeRepoQrButtons({
+                ...(pluginSettings.repoQrButtons || {}),
+                ...(store.settings.repoQrButtons || {}),
+            });
+            pluginSettings = {
+                ...DEFAULT_SETTINGS,
+                ...pluginSettings,
+                ...store.settings,
+                entries: mergedEntries,
+                repoQrButtons: mergedRepoBtns,
+            };
         } else {
             pluginSettings.entries = normalizeEntries(pluginSettings.entries);
+            pluginSettings.repoQrButtons = normalizeRepoQrButtons(pluginSettings.repoQrButtons);
         }
         if (store.scriptBindings && typeof store.scriptBindings === 'object') {
             scriptBindings = { ...scriptBindings, ...store.scriptBindings };
@@ -2203,8 +2247,8 @@
                         <button type="button" class="menu_button ltm-action-btn ltm-add-group-btn" title="新建分组" aria-label="新建分组">
                             <i class="fa-solid fa-folder-plus"></i>
                         </button>
-                        <button type="button" class="menu_button ltm-action-btn ltm-scrollbar-btn${pluginSettings.hideScrollbars ? ' ltm-btn-active' : ''}" title="${pluginSettings.hideScrollbars ? '已隐藏页面滚动条（点击恢复）' : '一键隐藏页面滚动条'}" aria-label="隐藏滚动条">
-                            <i class="fa-solid fa-arrows-up-down"></i>
+                        <button type="button" class="menu_button ltm-action-btn ltm-scrollbar-btn${pluginSettings.hideScrollbars ? ' ltm-btn-active' : ''}" aria-pressed="${pluginSettings.hideScrollbars ? 'true' : 'false'}" data-state="${pluginSettings.hideScrollbars ? 'on' : 'off'}" title="${pluginSettings.hideScrollbars ? '滚动条已隐藏（点击恢复显示）' : '一键隐藏页面滚动条（当前：显示中）'}" aria-label="隐藏滚动条">
+                            ${pluginSettings.hideScrollbars ? '<i class="fa-solid fa-eye-slash"></i><span class="ltm-state-dot" aria-hidden="true"></span>' : '<i class="fa-solid fa-arrows-up-down"></i>'}
                         </button>
                         <button type="button" class="menu_button ltm-action-btn ltm-batch-toggle-btn${isBatchMode ? ' ltm-btn-active' : ''}" title="批量管理" aria-label="批量管理">
                             <i class="fa-solid fa-list-check"></i>
@@ -2288,6 +2332,7 @@
             pluginSettings.hideScrollbars = !pluginSettings.hideScrollbars;
             savePluginSettings();
             applyHideScrollbars(pluginSettings.hideScrollbars);
+            notify('info', pluginSettings.hideScrollbars ? '已隐藏页面滚动条' : '已恢复页面滚动条');
         });
 
         $root.on('click.lmmw', '.ltm-fav-filter-btn', function () {
@@ -17458,7 +17503,16 @@ async function it() {
     btn.addEventListener('click', (ev) => { ev.stopPropagation(); ee().openSettings(); });
     menu.appendChild(btn);
   };
+  const toggleFabDock = () => {
+    const enabled = !G(t());
+    n(M.parse({ ...t(), fab_enabled: enabled, fab_auto_show: enabled }));
+    ee().refresh();
+    toastr.info(enabled ? '悬浮控件：已显示' : '悬浮控件：已隐藏');
+  };
   lmmwRegistry.openRepoRedaction = () => ee().openSettings();
+  lmmwRegistry.toggleRepoRules = () => toggleRules();
+  lmmwRegistry.toggleRepoSelection = () => toggleSelection();
+  lmmwRegistry.toggleRepoFab = () => toggleFabDock();
   lmmwRegistry.syncRepoMenu = injectRepoMenu;
   injectRepoMenu();
   const repoMenuTimer = c.setInterval(injectRepoMenu, 2000);
@@ -17466,6 +17520,9 @@ async function it() {
     c.clearInterval(repoMenuTimer);
     d.getElementById(REPO_MENU_ID)?.remove();
     lmmwRegistry.openRepoRedaction = null;
+    lmmwRegistry.toggleRepoRules = null;
+    lmmwRegistry.toggleRepoSelection = null;
+    lmmwRegistry.toggleRepoFab = null;
     lmmwRegistry.syncRepoMenu = null;
   });
   $(window).on(`pagehide${Z}`, () => {
@@ -36125,147 +36182,344 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
         })();
     })();
 
-    // ==================== 统一入口管理（魔棒菜单 / 快捷回复栏） ====================
-    const QR_CONTAINER_ID = 'lmmw-qr-buttons';
-    const PERSONA_WAND_ID = 'lmmw-wand-persona-btn';
+    // ==================== 统一入口管理（原生 SlashCommand + quickReplyApi 兼容 QR助手） ====================
+    const QR_SET_REPO = 'repo打码';
+    const QR_SET_TOOLS = 'Likeの妙妙屋';
+    const FALLBACK_REPO_QR_ID = 'script_container_lmmw_repo';
+    const FALLBACK_TOOLS_QR_ID = 'script_container_lmmw_tools';
+
+    let slashCommandsRegistered = false;
     let entrySyncTimer = null;
-    let lastQrSignature = '';
+    let qrApiInitRetries = 0;
+    let qrApiRetryTimer = null;
+    let qrApiSyncInFlight = false;
+    let qrApiSyncQueued = false;
+    let lastQrApiSig = '';
+    let lastFallbackQrSig = '';
 
-    const ENTRY_PLUGIN_DEFS = [
-        { id: 'imgSwap', enabledKey: 'imgSwapEnabled', label: '一键换图', qrLabel: '一键换图', icon: 'fa-images', open: () => lmmwRegistry.openImgSwap?.() },
-        { id: 'charManager', enabledKey: 'charManagerEnabled', label: '角色卡管理', qrLabel: '角色卡', icon: 'fa-address-book', open: () => lmmwRegistry.openCharManager?.() },
-        { id: 'avatarFocus', enabledKey: 'avatarFocusEnabled', label: '头像工具', qrLabel: '头像工具', icon: 'fa-crop-simple', open: () => lmmwRegistry.openAvatarTools?.() },
-        { id: 'personaTweaker', enabledKey: 'personaTweakerEnabled', label: 'user人设微调', qrLabel: '人设微调', icon: 'fa-user-pen', open: () => lmmwRegistry.openPersonaTweaker?.() },
-        { id: 'repoRedaction', enabledKey: 'repoRedactionEnabled', label: 'repo打码', qrLabel: 'repo打码', icon: 'fa-highlighter', open: () => lmmwRegistry.openRepoRedaction?.() },
-    ];
+    function registerLmmwSlashCommands() {
+        if (slashCommandsRegistered) return true;
+        const ctx = getStContext();
+        const cmds = [
+            { name: 'lmmw-repo-settings', help: '打开 repo打码 设置面板', run: () => lmmwRegistry.openRepoRedaction?.() },
+            { name: 'lmmw-repo-rules', help: '切换 repo打码 替换名称开关', run: () => lmmwRegistry.toggleRepoRules?.() },
+            { name: 'lmmw-repo-select', help: '切换 repo打码 划词打码开关', run: () => lmmwRegistry.toggleRepoSelection?.() },
+            { name: 'lmmw-repo-fab', help: '切换 repo打码 悬浮控件显示', run: () => lmmwRegistry.toggleRepoFab?.() },
+            { name: 'lmmw-imgswap', help: '打开 Likeの妙妙屋 一键换图', run: () => lmmwRegistry.openImgSwap?.() },
+            { name: 'lmmw-char', help: '打开 Likeの妙妙屋 角色卡管理', run: () => lmmwRegistry.openCharManager?.() },
+            { name: 'lmmw-avatar', help: '打开 Likeの妙妙屋 头像工具', run: () => lmmwRegistry.openAvatarTools?.() },
+        ];
 
-    function syncPersonaWandMenu() {
-        const enabled = Boolean(pluginSettings.personaTweakerEnabled) && Boolean(getEntryPref('personaTweaker').wand);
-        if (!enabled) {
-            document.getElementById(PERSONA_WAND_ID)?.remove();
-            return;
+        const parser = ctx?.SlashCommandParser;
+        const SlashCmd = ctx?.SlashCommand;
+        if (parser && typeof parser.addCommandObject === 'function' && SlashCmd && typeof SlashCmd.fromProps === 'function') {
+            for (const c of cmds) {
+                if (parser.commands && parser.commands[c.name]) continue;
+                try {
+                    parser.addCommandObject(SlashCmd.fromProps({
+                        name: c.name,
+                        callback: () => {
+                            try { c.run(); } catch (err) { console.error(`[${MODULE_NAME}] /${c.name} failed:`, err); }
+                            return '';
+                        },
+                        helpString: c.help,
+                    }));
+                } catch (err) {
+                    console.warn(`[${MODULE_NAME}] SlashCommand register failed (${c.name}):`, err);
+                }
+            }
+            slashCommandsRegistered = true;
+            return true;
         }
-        const menu = document.getElementById('extensionsMenu') || document.getElementById('extensions_menu');
-        if (!menu || document.getElementById(PERSONA_WAND_ID)) return;
-        const btn = document.createElement('div');
-        btn.id = PERSONA_WAND_ID;
-        btn.className = 'list-group-item flex-container flexGap5 interactable';
-        btn.title = 'user人设微调';
-        btn.innerHTML = '<i class="fa-solid fa-user-pen fa-fw"></i><span>user人设微调</span>';
-        btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            lmmwRegistry.openPersonaTweaker?.();
-        });
-        menu.appendChild(btn);
+
+        const legacyReg = ctx?.registerSlashCommand || window.registerSlashCommand;
+        if (typeof legacyReg === 'function') {
+            for (const c of cmds) {
+                try {
+                    legacyReg(c.name, () => {
+                        try { c.run(); } catch (err) { console.error(`[${MODULE_NAME}] /${c.name} failed:`, err); }
+                        return '';
+                    }, [], c.help, true, true);
+                } catch {}
+            }
+            slashCommandsRegistered = true;
+            return true;
+        }
+        return false;
     }
 
-    function syncQuickReplyEntries() {
-        const activeItems = ENTRY_PLUGIN_DEFS.filter(
-            (d) => Boolean(pluginSettings[d.enabledKey]) && Boolean(getEntryPref(d.id).qr)
-        );
-        const existing = document.getElementById(QR_CONTAINER_ID);
-        if (!activeItems.length) {
-            existing?.remove();
-            lastQrSignature = '';
+    function getDesiredRepoQrItems() {
+        if (!pluginSettings.repoRedactionEnabled || !getEntryPref('repoRedaction').qr) return [];
+        const prefs = getRepoQrButtonPrefs();
+        return [
+            { label: 'repo设置', message: '/lmmw-repo-settings', title: '打开 repo打码 设置', isHidden: !prefs.settings, run: () => lmmwRegistry.openRepoRedaction?.() },
+            { label: '悬浮控件开关', message: '/lmmw-repo-fab', title: '显示/隐藏 repo打码 悬浮控件', isHidden: !prefs.fab, run: () => lmmwRegistry.toggleRepoFab?.() },
+            { label: '替换名称开关', message: '/lmmw-repo-rules', title: '开启/关闭名称替换', isHidden: !prefs.rules, run: () => lmmwRegistry.toggleRepoRules?.() },
+            { label: '划词打码开关', message: '/lmmw-repo-select', title: '开启/关闭划词打码模式', isHidden: !prefs.selection, run: () => lmmwRegistry.toggleRepoSelection?.() },
+        ];
+    }
+
+    function getDesiredToolQrItems() {
+        const list = [];
+        if (pluginSettings.imgSwapEnabled && getEntryPref('imgSwap').qr) {
+            list.push({ label: '一键换图', message: '/lmmw-imgswap', title: '一键换图（主题 / 正则 / 脚本）', isHidden: false, run: () => lmmwRegistry.openImgSwap?.() });
+        }
+        if (pluginSettings.charManagerEnabled && getEntryPref('charManager').qr) {
+            list.push({ label: '角色卡管理', message: '/lmmw-char', title: '打开角色卡管理', isHidden: false, run: () => lmmwRegistry.openCharManager?.() });
+        }
+        if (pluginSettings.avatarFocusEnabled && getEntryPref('avatarFocus').qr) {
+            list.push({ label: '头像工具', message: '/lmmw-avatar', title: '打开头像取景与头像库工具', isHidden: false, run: () => lmmwRegistry.openAvatarTools?.() });
+        }
+        return list;
+    }
+
+    function getActiveQuickReplyApi() {
+        const api = window.quickReplyApi;
+        if (!api || typeof api.createSet !== 'function' || typeof api.createQuickReply !== 'function') return null;
+        if (api.isEnabled === false) return null;
+        return api;
+    }
+
+    async function syncSingleQuickReplySet(api, setName, items) {
+        const hasVisible = items.some((it) => !it.isHidden);
+        const existingSet = typeof api.getSetByName === 'function' ? api.getSetByName(setName) : null;
+        const globals = typeof api.listGlobalSets === 'function' ? (api.listGlobalSets() || []) : [];
+
+        if (!items.length || !hasVisible) {
+            if (globals.includes(setName) && typeof api.removeGlobalSet === 'function') {
+                await api.removeGlobalSet(setName);
+            }
+            if (existingSet && typeof api.deleteSet === 'function') {
+                await api.deleteSet(setName);
+            }
             return;
         }
 
+        if (!existingSet) {
+            await api.createSet(setName, { nosend: true });
+        }
+
+        const setObj = typeof api.getSetByName === 'function' ? api.getSetByName(setName) : null;
+        const currentList = Array.isArray(setObj?.qrList) ? [...setObj.qrList] : [];
+        const desiredLabels = new Set(items.map((it) => it.label));
+
+        for (const qr of currentList) {
+            if (qr?.label && !desiredLabels.has(qr.label) && typeof api.deleteQuickReply === 'function') {
+                try { await api.deleteQuickReply(setName, qr.label); } catch {}
+            }
+        }
+
+        for (const it of items) {
+            const existingQr = typeof api.getQrByLabel === 'function'
+                ? api.getQrByLabel(setName, it.label)
+                : currentList.find((q) => q?.label === it.label);
+            if (!existingQr) {
+                await api.createQuickReply(setName, it.label, {
+                    message: it.message,
+                    title: it.title,
+                    showLabel: true,
+                    isHidden: Boolean(it.isHidden),
+                });
+            } else {
+                const needUpdate = existingQr.message !== it.message
+                    || Boolean(existingQr.isHidden) !== Boolean(it.isHidden)
+                    || (existingQr.title || '') !== (it.title || '');
+                if (needUpdate) {
+                    if (typeof api.updateQuickReply === 'function') {
+                        await api.updateQuickReply(setName, it.label, {
+                            message: it.message,
+                            title: it.title,
+                            showLabel: true,
+                            isHidden: Boolean(it.isHidden),
+                        });
+                    } else if (typeof api.deleteQuickReply === 'function') {
+                        await api.deleteQuickReply(setName, it.label);
+                        await api.createQuickReply(setName, it.label, {
+                            message: it.message,
+                            title: it.title,
+                            showLabel: true,
+                            isHidden: Boolean(it.isHidden),
+                        });
+                    }
+                }
+            }
+        }
+
+        const updatedGlobals = typeof api.listGlobalSets === 'function' ? (api.listGlobalSets() || []) : [];
+        if (!updatedGlobals.includes(setName) && typeof api.addGlobalSet === 'function') {
+            await api.addGlobalSet(setName);
+        }
+    }
+
+    function clearFallbackQrDom() {
+        document.getElementById('lmmw-qr-buttons')?.remove();
+        document.getElementById(FALLBACK_REPO_QR_ID)?.remove();
+        document.getElementById(FALLBACK_TOOLS_QR_ID)?.remove();
+        lastFallbackQrSig = '';
+    }
+
+    function syncFallbackQrDom(repoItems, toolItems) {
+        document.getElementById('lmmw-qr-buttons')?.remove();
         const qrBar = document.getElementById('qr--bar');
-        const qrBarVisible = Boolean(qrBar && window.getComputedStyle(qrBar).display !== 'none');
-        const sendForm = document.getElementById('send_form');
-        const formSheld = sendForm?.parentElement || document.getElementById('form_sheld');
-        if (!qrBarVisible && !formSheld) return;
+        if (!qrBar) return;
 
-        const targetHost = qrBarVisible ? qrBar : formSheld;
-        const sig = (qrBarVisible ? 'qr:' : 'fb:') + activeItems.map((d) => d.id).join(',');
+        const visRepo = repoItems.filter((it) => !it.isHidden);
+        const visTools = toolItems.filter((it) => !it.isHidden);
+        const sig = JSON.stringify([visRepo.map((x) => x.label), visTools.map((x) => x.label)]);
+        const repoEl = document.getElementById(FALLBACK_REPO_QR_ID);
+        const toolsEl = document.getElementById(FALLBACK_TOOLS_QR_ID);
+        const repoOk = !visRepo.length ? !repoEl : (repoEl && repoEl.parentElement === qrBar);
+        const toolsOk = !visTools.length ? !toolsEl : (toolsEl && toolsEl.parentElement === qrBar);
+        if (sig === lastFallbackQrSig && repoOk && toolsOk) return;
 
-        let box = existing;
-        const needsRebuild = !box || !box.isConnected || box.parentElement !== targetHost || sig !== lastQrSignature;
-        if (!needsRebuild) return;
+        const mountContainer = (id, list) => {
+            let box = document.getElementById(id);
+            if (!list.length) {
+                box?.remove();
+                return;
+            }
+            if (!box) {
+                box = document.createElement('div');
+                box.id = id;
+                box.className = 'qr--buttons';
+            }
+            box.replaceChildren();
+            for (const it of list) {
+                const btn = document.createElement('div');
+                btn.className = 'qr--button menu_button interactable';
+                btn.title = it.title || it.label;
+                btn.textContent = it.label;
+                btn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    it.run();
+                });
+                box.appendChild(btn);
+            }
+            if (box.parentElement !== qrBar) qrBar.appendChild(box);
+        };
 
-        if (!box) {
-            box = document.createElement('div');
-            box.id = QR_CONTAINER_ID;
-        }
-        box.className = qrBarVisible ? 'qr--buttons lmmw-qr-buttons' : 'qr--buttons lmmw-qr-buttons lmmw-qr-fallback';
-        box.replaceChildren();
-
-        for (const item of activeItems) {
-            const btn = document.createElement('div');
-            btn.className = 'qr--button menu_button interactable lmmw-qr-btn';
-            btn.dataset.lmmwQr = item.id;
-            btn.title = item.label;
-            btn.innerHTML = `<i class="fa-solid ${item.icon} fa-fw"></i><span>${escapeHtml(item.qrLabel)}</span>`;
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                item.open();
-            });
-            box.appendChild(btn);
-        }
-
-        if (qrBarVisible) {
-            qrBar.appendChild(box);
-        } else if (sendForm && sendForm.parentElement === formSheld) {
-            formSheld.insertBefore(box, sendForm);
-        } else {
-            formSheld.appendChild(box);
-        }
-        lastQrSignature = sig;
+        mountContainer(FALLBACK_REPO_QR_ID, visRepo);
+        mountContainer(FALLBACK_TOOLS_QR_ID, visTools);
+        lastFallbackQrSig = sig;
     }
 
-    function syncAllEntries() {
+    async function syncQuickReplyIntegration(force = false) {
+        if (qrApiSyncInFlight) {
+            qrApiSyncQueued = true;
+            return;
+        }
+        qrApiSyncInFlight = true;
+        try {
+            const cmdReady = registerLmmwSlashCommands();
+            const repoItems = getDesiredRepoQrItems();
+            const toolItems = getDesiredToolQrItems();
+            const api = cmdReady ? getActiveQuickReplyApi() : null;
+
+            if (api) {
+                clearFallbackQrDom();
+                const sig = JSON.stringify({
+                    repo: repoItems.map((x) => [x.label, x.isHidden]),
+                    tools: toolItems.map((x) => [x.label, x.isHidden]),
+                });
+                if (force || sig !== lastQrApiSig) {
+                    await syncSingleQuickReplySet(api, QR_SET_REPO, repoItems);
+                    await syncSingleQuickReplySet(api, QR_SET_TOOLS, toolItems);
+                    lastQrApiSig = sig;
+                }
+            } else {
+                syncFallbackQrDom(repoItems, toolItems);
+            }
+        } catch (err) {
+            console.warn(`[${MODULE_NAME}] QuickReply sync failed, using DOM fallback:`, err);
+            try { syncFallbackQrDom(getDesiredRepoQrItems(), getDesiredToolQrItems()); } catch {}
+        } finally {
+            qrApiSyncInFlight = false;
+            if (qrApiSyncQueued) {
+                qrApiSyncQueued = false;
+                void syncQuickReplyIntegration(true);
+            }
+        }
+    }
+
+    function syncWandMenus() {
+        document.getElementById('lmmw-wand-persona-btn')?.remove();
         try { lmmwRegistry.syncImgSwapMenu?.(); } catch {}
         try { lmmwRegistry.syncCharManagerMenu?.(); } catch {}
         try { lmmwRegistry.syncAvatarMenu?.(); } catch {}
         try { lmmwRegistry.syncRepoMenu?.(); } catch {}
-        try { syncPersonaWandMenu(); } catch {}
-        try { syncQuickReplyEntries(); } catch {}
+    }
+
+    function syncAllEntries(forceQr = false) {
+        syncWandMenus();
+        void syncQuickReplyIntegration(forceQr);
     }
     lmmwRegistry.syncEntries = syncAllEntries;
 
     function ensureEntrySyncTimer() {
-        syncAllEntries();
+        syncAllEntries(true);
         if (!entrySyncTimer) {
-            entrySyncTimer = setInterval(syncAllEntries, 2000);
+            entrySyncTimer = setInterval(() => {
+                syncWandMenus();
+                if (!getActiveQuickReplyApi()) {
+                    syncFallbackQrDom(getDesiredRepoQrItems(), getDesiredToolQrItems());
+                }
+            }, 2000);
+        }
+        if (!qrApiRetryTimer && !getActiveQuickReplyApi()) {
+            qrApiInitRetries = 0;
+            qrApiRetryTimer = setInterval(() => {
+                qrApiInitRetries++;
+                if (getActiveQuickReplyApi()) {
+                    clearInterval(qrApiRetryTimer);
+                    qrApiRetryTimer = null;
+                    void syncQuickReplyIntegration(true);
+                } else if (qrApiInitRetries >= 20) {
+                    clearInterval(qrApiRetryTimer);
+                    qrApiRetryTimer = null;
+                }
+            }, 500);
         }
     }
 
-    // ==================== 扩展列表页：Likeの妙妙屋 分页管理面板 ====================
-    const PLUGIN_PAGES = [
+    // ==================== 扩展列表页：Likeの妙妙屋 标签页管理面板（参考 Acsus-Paws-Puffs） ====================
+    const TAB_STORAGE_KEY = 'lmmw_active_ext_tab_v1';
+    const PLUGIN_TABS = [
         {
             id: 'themeManager',
+            tabLabel: '美化',
             name: '美化管理',
             icon: 'fa-palette',
             enabledKey: 'themeManagerEnabled',
             hasEntries: false,
-            locationTag: '美化区',
-            desc: '位于外观/美化设置区，支持美化搜索、收藏、分组、复制、批量管理及绑定脚本自动切换。',
+            desc: '嵌入外观/美化设置区，支持搜索、收藏、分组、复制、批量管理及绑定脚本自动切换。',
             toggle: (on) => (on ? mountThemeManager() : unmountThemeManager()),
         },
         {
             id: 'cssEditor',
+            tabLabel: 'CSS',
             name: 'CSS 编辑器',
             icon: 'fa-code',
             enabledKey: 'cssEditorEnabled',
             hasEntries: false,
-            locationTag: '美化区',
-            desc: '位于外观/美化设置区，提供折叠式语法高亮、关键词检索与快速回顶/回底。',
+            desc: '嵌入外观/美化设置区，提供折叠式语法高亮、关键词定位与一键回顶/回底。',
             toggle: (on) => (on ? mountCssEditor() : unmountCssEditor()),
         },
         {
             id: 'imgSwap',
+            tabLabel: '换图',
             name: '一键换图',
             icon: 'fa-images',
             enabledKey: 'imgSwapEnabled',
             hasEntries: true,
-            desc: '集成主题、正则、脚本三分区一键换图，支持本地裁剪压缩、外链替换、绑定头像与预设备份。',
+            desc: '集成主题、正则、脚本三分区一键换图，支持裁剪压缩、外链替换、头像绑定与预设备份。',
             openLabel: '打开一键换图',
             open: () => lmmwRegistry.openImgSwap?.(),
             toggle: (on) => (on ? mountImgSwap() : unmountImgSwap()),
         },
         {
             id: 'charManager',
+            tabLabel: '角色卡',
             name: '角色卡管理',
             icon: 'fa-address-book',
             enabledKey: 'charManagerEnabled',
@@ -36277,158 +36531,161 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
         },
         {
             id: 'avatarFocus',
+            tabLabel: '头像',
             name: '头像取景与头像库',
             icon: 'fa-crop-simple',
             enabledKey: 'avatarFocusEnabled',
             hasEntries: true,
-            desc: '支持长按或三击快捷开启头像移动/取景、缩放、饱和度调节与多图头像库切换。',
+            desc: '支持长按或可选三击调整头像取景位置、缩放、饱和度与多图头像库切换。',
             openLabel: '打开头像工具',
             open: () => lmmwRegistry.openAvatarTools?.(),
             toggle: (on) => (on ? mountAvatarFocus() : unmountAvatarFocus()),
         },
         {
             id: 'personaTweaker',
+            tabLabel: '人设',
             name: 'user人设微调',
             icon: 'fa-user-pen',
             enabledKey: 'personaTweakerEnabled',
-            hasEntries: true,
-            desc: '人设补丁分层管理（全局人设 / 角色卡 / 当前聊天），支持正则微调与实时预览。',
+            hasEntries: false,
+            desc: '自带人设区快捷操作条，支持全局/角色/聊天分层补丁与实时预览。',
             openLabel: '打开人设微调',
             open: () => lmmwRegistry.openPersonaTweaker?.(),
             toggle: (on) => (on ? mountPersonaTweaker() : unmountPersonaTweaker()),
         },
         {
             id: 'repoRedaction',
+            tabLabel: '打码',
             name: 'repo打码',
             icon: 'fa-highlighter',
             enabledKey: 'repoRedactionEnabled',
             hasEntries: true,
-            desc: '提供划词打码、规则替换、头像替换与侧边悬浮控件，适合截图发 repo。',
+            desc: '支持划词打码、名称/正则替换、头像替换与悬浮控件；快捷回复采用原生接口，可直接收进 QR 助手。',
             openLabel: '打开 repo打码设置',
             open: () => lmmwRegistry.openRepoRedaction?.(),
             toggle: (on) => (on ? mountRepoRedaction() : unmountRepoRedaction()),
         },
         {
             id: 'imgFix',
+            tabLabel: '图床',
             name: '图床修复',
             icon: 'fa-wand-magic-sparkles',
             enabledKey: 'imgFixEnabled',
             hasEntries: false,
-            locationTag: '后台',
-            desc: '后台自动检测并修复聊天与样式中的失效图床链接，无需单独入口。',
+            desc: '后台自动检测并修复聊天与样式中的失效图床链接，开启后自动生效。',
             toggle: (on) => (on ? mountImgFix() : unmountImgFix()),
         },
     ];
 
-    let activeSettingsPage = null;
+    let activeSettingsTab = (() => {
+        const saved = localStorage.getItem(TAB_STORAGE_KEY);
+        return PLUGIN_TABS.some((t) => t.id === saved) ? saved : PLUGIN_TABS[0].id;
+    })();
 
-    function getPluginStatusText(meta) {
-        if (!pluginSettings[meta.enabledKey]) return '已关';
-        if (!meta.hasEntries) return meta.locationTag || '已开';
-        const pref = getEntryPref(meta.id);
-        if (pref.wand && pref.qr) return '魔棒+快捷';
-        if (pref.wand) return '魔棒';
-        if (pref.qr) return '快捷回复';
-        return '仅内嵌/手动';
+    function buildTabPanelHtml(meta) {
+        const enabled = Boolean(pluginSettings[meta.enabledKey]);
+        let extraBlocks = '';
+
+        if (meta.id === 'themeManager') {
+            extraBlocks +=
+                `<div class="lmmw-tab-section">` +
+                    `<div class="lmmw-setting-item">` +
+                        `<label class="checkbox_label">` +
+                            `<input type="checkbox" data-extra-opt="hideScrollbars" ${pluginSettings.hideScrollbars ? 'checked' : ''} />` +
+                            `<span>一键隐藏页面滚动条</span>` +
+                        `</label>` +
+                        `<span class="lmmw-setting-hint">与美化管理工具栏的隐藏滚动条按钮双向同步</span>` +
+                    `</div>` +
+                `</div>`;
+        } else if (meta.id === 'avatarFocus') {
+            const tripleMoveOn = Boolean(lmmwRegistry.getAvatarTripleMove?.());
+            extraBlocks +=
+                `<div class="lmmw-tab-section">` +
+                    `<div class="lmmw-setting-item">` +
+                        `<label class="checkbox_label">` +
+                            `<input type="checkbox" data-extra-opt="avatarTripleMove" ${tripleMoveOn ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
+                            `<span>三击头像快捷开启头像移动</span>` +
+                        `</label>` +
+                        `<span class="lmmw-setting-hint">与「头像工具」弹窗同步；开启后三击头像直接打开头像移动/取景窗口</span>` +
+                    `</div>` +
+                `</div>`;
+        }
+
+        if (meta.hasEntries) {
+            const pref = getEntryPref(meta.id);
+            let subQrHtml = '';
+            if (meta.id === 'repoRedaction' && pref.qr) {
+                const rp = getRepoQrButtonPrefs();
+                subQrHtml =
+                    `<div class="lmmw-sub-setting">` +
+                        `<div class="lmmw-sub-title">快捷回复按钮（对照原脚本，可收进 QR 助手）</div>` +
+                        `<div class="lmmw-sub-grid">` +
+                            `<label class="checkbox_label"><input type="checkbox" data-repo-qr-btn="settings" ${rp.settings ? 'checked' : ''} ${enabled ? '' : 'disabled'} /><span>repo设置</span></label>` +
+                            `<label class="checkbox_label"><input type="checkbox" data-repo-qr-btn="rules" ${rp.rules ? 'checked' : ''} ${enabled ? '' : 'disabled'} /><span>替换名称开关</span></label>` +
+                            `<label class="checkbox_label"><input type="checkbox" data-repo-qr-btn="selection" ${rp.selection ? 'checked' : ''} ${enabled ? '' : 'disabled'} /><span>划词打码开关</span></label>` +
+                            `<label class="checkbox_label"><input type="checkbox" data-repo-qr-btn="fab" ${rp.fab ? 'checked' : ''} ${enabled ? '' : 'disabled'} /><span>悬浮控件开关</span></label>` +
+                        `</div>` +
+                    `</div>`;
+            }
+            extraBlocks +=
+                `<div class="lmmw-tab-section">` +
+                    `<div class="lmmw-sec-label">入口位置</div>` +
+                    `<div class="lmmw-setting-item">` +
+                        `<label class="checkbox_label">` +
+                            `<input type="checkbox" data-entry-pos="wand" data-entry-id="${meta.id}" ${pref.wand ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
+                            `<span>显示在魔棒菜单</span>` +
+                        `</label>` +
+                    `</div>` +
+                    `<div class="lmmw-setting-item">` +
+                        `<label class="checkbox_label">` +
+                            `<input type="checkbox" data-entry-pos="qr" data-entry-id="${meta.id}" ${pref.qr ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
+                            `<span>添加到快捷回复（支持 QR 助手收纳）</span>` +
+                        `</label>` +
+                    `</div>` +
+                    subQrHtml +
+                `</div>`;
+        }
+
+        const openBtnHtml = meta.open
+            ? `<div class="lmmw-setting-item lmmw-launch-wrap">` +
+                  `<button type="button" class="menu_button lmmw-tab-open-btn" data-launch-plugin="${meta.id}" ${enabled ? '' : 'disabled'}>` +
+                      `<i class="fa-solid ${meta.icon} fa-fw"></i>` +
+                      `<span>${escapeHtml(meta.openLabel || '打开面板')}</span>` +
+                  `</button>` +
+              `</div>`
+            : '';
+
+        return (
+            `<div class="lmmw-tab-section">` +
+                `<div class="lmmw-setting-item">` +
+                    `<label class="checkbox_label">` +
+                        `<input type="checkbox" data-tab-enable="${meta.id}" ${enabled ? 'checked' : ''} />` +
+                        `<span><strong>启用${escapeHtml(meta.name)}</strong></span>` +
+                    `</label>` +
+                    `<span class="lmmw-setting-hint">${escapeHtml(meta.desc)}</span>` +
+                `</div>` +
+            `</div>` +
+            extraBlocks +
+            openBtnHtml
+        );
     }
 
     function renderExtensionSettingsContent($panel) {
         const body = $panel[0]?.querySelector('.lmmw-ext-content');
         if (!body) return;
+        const curMeta = PLUGIN_TABS.find((t) => t.id === activeSettingsTab) || PLUGIN_TABS[0];
+        activeSettingsTab = curMeta.id;
 
-        if (!activeSettingsPage) {
-            body.innerHTML =
-                `<div class="lmmw-page-home">` +
-                    `<div class="lmmw-home-tip">点击任意插件进入单独管理页，可独立控制开关与魔棒/快捷回复入口</div>` +
-                    PLUGIN_PAGES.map((meta) => {
-                        const enabled = Boolean(pluginSettings[meta.enabledKey]);
-                        const statusText = getPluginStatusText(meta);
-                        return (
-                            `<div class="lmmw-plugin-row${enabled ? '' : ' lmmw-plugin-off'}" data-plugin-id="${meta.id}">` +
-                                `<button type="button" class="lmmw-plugin-open" data-open-page="${meta.id}">` +
-                                    `<i class="fa-solid ${meta.icon} fa-fw lmmw-plugin-ico"></i>` +
-                                    `<span class="lmmw-plugin-name">${escapeHtml(meta.name)}</span>` +
-                                    `<span class="lmmw-plugin-pill${enabled ? ' lmmw-pill-on' : ''}">${escapeHtml(statusText)}</span>` +
-                                    `<i class="fa-solid fa-chevron-right lmmw-plugin-arrow"></i>` +
-                                `</button>` +
-                                `<input type="checkbox" class="lmmw-quick-toggle" data-quick-toggle="${meta.id}" ${enabled ? 'checked' : ''} aria-label="启用 ${escapeHtml(meta.name)}" />` +
-                            `</div>`
-                        );
-                    }).join('') +
-                `</div>`;
-            return;
-        }
-
-        const meta = PLUGIN_PAGES.find((p) => p.id === activeSettingsPage);
-        if (!meta) {
-            activeSettingsPage = null;
-            renderExtensionSettingsContent($panel);
-            return;
-        }
-
-        const enabled = Boolean(pluginSettings[meta.enabledKey]);
-        let entriesHtml = '';
-        if (meta.hasEntries) {
-            const pref = getEntryPref(meta.id);
-            entriesHtml =
-                `<div class="lmmw-detail-section">` +
-                    `<div class="lmmw-detail-sec-title">入口显示位置</div>` +
-                    `<label class="lmmw-setting-row">` +
-                        `<span><i class="fa-solid fa-wand-magic-sparkles fa-fw"></i> 魔棒菜单</span>` +
-                        `<input type="checkbox" data-entry-pos="wand" data-entry-id="${meta.id}" ${pref.wand ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
-                    `</label>` +
-                    `<label class="lmmw-setting-row">` +
-                        `<span><i class="fa-solid fa-bolt fa-fw"></i> 快捷回复栏</span>` +
-                        `<input type="checkbox" data-entry-pos="qr" data-entry-id="${meta.id}" ${pref.qr ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
-                    `</label>` +
-                `</div>`;
-        }
-
-        let extraHtml = '';
-        if (meta.id === 'themeManager') {
-            extraHtml =
-                `<div class="lmmw-detail-section">` +
-                    `<div class="lmmw-detail-sec-title">附加选项</div>` +
-                    `<label class="lmmw-setting-row">` +
-                        `<span>隐藏页面滚动条</span>` +
-                        `<input type="checkbox" data-extra-opt="hideScrollbars" ${pluginSettings.hideScrollbars ? 'checked' : ''} />` +
-                    `</label>` +
-                `</div>`;
-        } else if (meta.id === 'avatarFocus') {
-            const tripleMoveOn = Boolean(lmmwRegistry.getAvatarTripleMove?.());
-            extraHtml =
-                `<div class="lmmw-detail-section">` +
-                    `<div class="lmmw-detail-sec-title">头像快捷操作</div>` +
-                    `<label class="lmmw-setting-row">` +
-                        `<span>三击头像快捷开启头像移动</span>` +
-                        `<input type="checkbox" data-extra-opt="avatarTripleMove" ${tripleMoveOn ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
-                    `</label>` +
-                    `<div class="lmmw-detail-subhint">同步于「头像工具」弹窗内的同名选项；开启后三击头像直接移动取景。</div>` +
-                `</div>`;
-        }
-
-        const openBtnHtml = meta.open
-            ? `<button type="button" class="menu_button lmmw-detail-open-btn" data-launch-plugin="${meta.id}" ${enabled ? '' : 'disabled'}>` +
-                  `<i class="fa-solid ${meta.icon} fa-fw"></i><span>${escapeHtml(meta.openLabel || '打开面板')}</span>` +
-              `</button>`
-            : '';
+        const tabsHtml = PLUGIN_TABS.map((t) => {
+            const on = Boolean(pluginSettings[t.enabledKey]);
+            const isAct = t.id === activeSettingsTab;
+            return `<div class="lmmw-tab${isAct ? ' active' : ''}${on ? '' : ' lmmw-tab-off'}" data-tab="${t.id}" title="${escapeHtml(t.name)}">${escapeHtml(t.tabLabel)}</div>`;
+        }).join('');
 
         body.innerHTML =
-            `<div class="lmmw-page-detail" data-detail-id="${meta.id}">` +
-                `<div class="lmmw-detail-head">` +
-                    `<button type="button" class="menu_button lmmw-back-btn" data-back-home="1"><i class="fa-solid fa-arrow-left"></i><span>返回</span></button>` +
-                    `<span class="lmmw-detail-title"><i class="fa-solid ${meta.icon} fa-fw"></i> ${escapeHtml(meta.name)}</span>` +
-                `</div>` +
-                `<div class="lmmw-detail-desc">${escapeHtml(meta.desc)}</div>` +
-                `<div class="lmmw-detail-section">` +
-                    `<label class="lmmw-setting-row">` +
-                        `<span><strong>启用 ${escapeHtml(meta.name)}</strong></span>` +
-                        `<input type="checkbox" data-detail-enable="${meta.id}" ${enabled ? 'checked' : ''} />` +
-                    `</label>` +
-                `</div>` +
-                entriesHtml +
-                extraHtml +
-                openBtnHtml +
+            `<div class="lmmw-tabs" role="tablist">${tabsHtml}</div>` +
+            `<div class="lmmw-tab-content active" data-panel="${curMeta.id}">` +
+                buildTabPanelHtml(curMeta) +
             `</div>`;
     }
 
@@ -36466,38 +36723,27 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
             if (willOpen) refreshView();
         });
 
-        const applyPluginToggle = (pluginId, checked) => {
-            const meta = PLUGIN_PAGES.find((p) => p.id === pluginId);
+        $panel.on('click.lmmw', '.lmmw-tab', function (e) {
+            e.stopPropagation();
+            const nextTab = this.dataset.tab;
+            if (!nextTab || nextTab === activeSettingsTab) return;
+            activeSettingsTab = nextTab;
+            try { localStorage.setItem(TAB_STORAGE_KEY, activeSettingsTab); } catch {}
+            refreshView();
+        });
+
+        $panel.on('change.lmmw', '[data-tab-enable]', function (e) {
+            e.stopPropagation();
+            const id = this.dataset.tabEnable;
+            const meta = PLUGIN_TABS.find((p) => p.id === id);
             if (!meta) return;
-            pluginSettings[meta.enabledKey] = Boolean(checked);
+            pluginSettings[meta.enabledKey] = Boolean(this.checked);
             savePluginSettings();
             try { meta.toggle(pluginSettings[meta.enabledKey]); } catch (err) { console.error(err); }
             setTimeout(() => {
-                syncAllEntries();
+                syncAllEntries(true);
                 refreshView();
             }, 40);
-        };
-
-        $panel.on('click.lmmw', '[data-open-page]', function (e) {
-            e.stopPropagation();
-            activeSettingsPage = this.dataset.openPage || null;
-            refreshView();
-        });
-
-        $panel.on('click.lmmw', '[data-back-home]', function (e) {
-            e.stopPropagation();
-            activeSettingsPage = null;
-            refreshView();
-        });
-
-        $panel.on('change.lmmw', '[data-quick-toggle]', function (e) {
-            e.stopPropagation();
-            applyPluginToggle(this.dataset.quickToggle, this.checked);
-        });
-
-        $panel.on('change.lmmw', '[data-detail-enable]', function (e) {
-            e.stopPropagation();
-            applyPluginToggle(this.dataset.detailEnable, this.checked);
         });
 
         $panel.on('change.lmmw', '[data-entry-pos]', function (e) {
@@ -36511,8 +36757,17 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
             if (id === 'avatarFocus' && pos === 'wand') {
                 lmmwRegistry.setAvatarWandPref?.(checked);
             }
-            syncAllEntries();
+            syncAllEntries(true);
             refreshView();
+        });
+
+        $panel.on('change.lmmw', '[data-repo-qr-btn]', function (e) {
+            e.stopPropagation();
+            const key = this.dataset.repoQrBtn;
+            if (!key) return;
+            getRepoQrButtonPrefs()[key] = Boolean(this.checked);
+            savePluginSettings();
+            void syncQuickReplyIntegration(true);
         });
 
         $panel.on('change.lmmw', '[data-extra-opt]', function (e) {
@@ -36529,7 +36784,7 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
 
         $panel.on('click.lmmw', '[data-launch-plugin]', function (e) {
             e.stopPropagation();
-            const meta = PLUGIN_PAGES.find((p) => p.id === this.dataset.launchPlugin);
+            const meta = PLUGIN_TABS.find((p) => p.id === this.dataset.launchPlugin);
             if (!meta || !pluginSettings[meta.enabledKey]) return;
             try { meta.open?.(); } catch (err) { console.error(err); }
         });
