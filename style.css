@@ -2106,219 +2106,72 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
     width: 100%;
     box-sizing: border-box;
     margin: 5px 0 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-#lmmw-bg-mgr .lmmw-bg-top {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    width: 100%;
-    padding: 3px;
-    box-sizing: border-box;
-    border-radius: 10px;
-    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 5%, transparent);
-    border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor, #ccc) 10%, transparent);
-}
-
-#lmmw-bg-mgr .lmmw-bg-top[hidden] {
-    display: none !important;
-}
-
-#lmmw-bg-mgr .lmmw-bg-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 27px;
-    min-width: 0;
-    padding: 0 9px;
-    margin: 0;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    background: transparent;
-    color: inherit;
-    opacity: 0.78;
-    font: inherit;
-    font-size: 0.76em;
-    font-weight: 500;
-    white-space: nowrap;
-    overflow: hidden;
-    cursor: pointer;
-    box-sizing: border-box;
-    transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease, color 0.14s ease;
-}
-
-#lmmw-bg-mgr .lmmw-bg-btn[hidden] {
-    display: none !important;
-}
-
-#lmmw-bg-mgr .lmmw-bg-btn:hover {
-    opacity: 1;
-    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 9%, transparent);
-}
-
-#lmmw-bg-mgr .lmmw-bg-bind-cur-btn {
-    flex: 1 1 auto;
-    justify-content: flex-start;
-}
-
-#lmmw-bg-mgr .lmmw-bg-bind-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-#lmmw-bg-mgr .lmmw-bg-upload-btn,
-#lmmw-bg-mgr .lmmw-bg-fallback-batch {
-    flex: 0 0 auto;
-}
-
-#lmmw-bg-mgr .lmmw-bg-btn.ltm-btn-active {
-    opacity: 1;
-    border-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 40%, transparent);
-    color: var(--SmartThemeQuoteColor, inherit);
-    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 13%, transparent);
-    font-weight: 600;
-}
-
-#lmmw-bg-mgr .lmmw-bg-batch-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding: 6px 8px;
-    border-radius: 10px;
+    padding: 5px 7px;
+    border-radius: 9px;
     background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 8%, transparent);
-    border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 28%, transparent);
-}
-
-#lmmw-bg-mgr .lmmw-bg-batch-bar[hidden] {
-    display: none !important;
-}
-
-#lmmw-bg-mgr .lmmw-bg-batch-row {
+    border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 26%, transparent);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
 }
 
+#lmmw-bg-mgr.lmmw-bg-mgr[hidden] {
+    display: none !important;
+}
+
 #lmmw-bg-mgr .lmmw-bg-batch-count {
-    font-size: 0.78em;
+    font-size: 0.76em;
     font-weight: 600;
     color: var(--SmartThemeQuoteColor, inherit);
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 #lmmw-bg-mgr .lmmw-bg-batch-btns {
     display: flex;
     align-items: center;
     gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+#lmmw-bg-mgr .lmmw-bg-batch-btns::-webkit-scrollbar {
+    display: none;
 }
 
 #lmmw-bg-mgr .lmmw-bg-mini {
     height: 25px;
-    padding: 0 8px;
+    padding: 0 7px;
     margin: 0;
     min-width: 0;
     width: auto;
     font: inherit;
-    font-size: 0.74em;
-    border-radius: 7px;
+    font-size: 0.73em;
+    border-radius: 6px;
     border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor, #ccc) 14%, transparent);
     background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 7%, transparent);
     color: inherit;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 3px;
     white-space: nowrap;
     cursor: pointer;
     box-sizing: border-box;
+    flex-shrink: 0;
 }
 
 #lmmw-bg-mgr .lmmw-bg-mini:hover:not(:disabled) {
-    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 13%, transparent);
+    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 14%, transparent);
 }
 
 #lmmw-bg-mgr .lmmw-bg-mini:disabled {
-    opacity: 0.36;
+    opacity: 0.34;
     cursor: not-allowed;
-}
-
-#lmmw-bg-mgr .lmmw-bg-batch-actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-}
-
-#lmmw-bg-mgr .lmmw-bg-batch-actions .lmmw-bg-mini {
-    width: 100%;
-    height: 27px;
 }
 
 #lmmw-bg-mgr .ltm-batch-danger {
     color: #e05d5d !important;
-}
-
-.bg_example:has(> .lmmw-bg-bound-badge) {
-    position: relative;
-}
-
-.bg_example > .lmmw-bg-bound-badge {
-    position: absolute;
-    left: 4px;
-    bottom: 22px;
-    z-index: 4;
-    width: 18px;
-    height: 18px;
-    border-radius: 5px;
-    background: rgba(18, 18, 22, 0.72);
-    color: var(--SmartThemeQuoteColor, #f5c969);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 9.5px;
-    pointer-events: none;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-
-.lmmw-bg-batch-mode .bg_example {
-    position: relative !important;
-    cursor: pointer !important;
-}
-
-.lmmw-bg-batch-mode .bg_example.lmmw-bg-selected {
-    outline: 2px solid var(--SmartThemeQuoteColor, #4f8ef7) !important;
-    outline-offset: -2px;
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--SmartThemeQuoteColor, #4f8ef7) 35%, transparent);
-}
-
-.lmmw-bg-chk {
-    position: absolute;
-    top: 5px;
-    left: 5px;
-    z-index: 6;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    border: 1.5px solid rgba(255, 255, 255, 0.85);
-    background: rgba(0, 0, 0, 0.45);
-    color: transparent;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 10.5px;
-    pointer-events: none;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-}
-
-.lmmw-bg-batch-mode .bg_example.lmmw-bg-selected > .lmmw-bg-chk {
-    background: var(--SmartThemeQuoteColor, #4f8ef7);
-    border-color: var(--SmartThemeQuoteColor, #4f8ef7);
-    color: var(--SmartThemeBlurTintColor, #111);
 }

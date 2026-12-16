@@ -1121,17 +1121,15 @@
         (document.documentElement || document.body).appendChild(mask);
     }
 
-    // ==================== 美化绑定壁纸 & 酒馆原生壁纸管理融合 ====================
+    // ==================== 美化绑定壁纸 & 原生壁纸批量编辑联动 ====================
     const BG_MGR_ID = 'lmmw-bg-mgr';
-    let bgBatchMode = false;          // 当前是否处于批量模式（原生或降级）
-    let bgUsingNativeBatch = false;   // 是否由原生铅笔驱动
-    let bgNativeClickHint = false;    // 兜底点击标记
-    let bgProgrammaticClick = false;  // 防止程序触发点击造成递归
+    let bgBatchMode = false;
+    let bgNativeClickHint = false;
+    let bgProgrammaticClick = false;
     const selectedBgFiles = new Set();
     const bgClickedInNative = new Set();
     let bgTileBaseline = new WeakMap();
     let bgNativeToggleEl = null;
-    let bgNativeToggleBase = null;
     let bgDrawerObserver = null;
     let bgDrawerObservedEl = null;
     let bgCaptureBoundEl = null;
@@ -1206,6 +1204,13 @@
             || null;
     }
 
+    function isBgDrawerOpen(drawer) {
+        if (!drawer) return false;
+        if (drawer.classList.contains('closedDrawer')) return false;
+        if (drawer.classList.contains('openDrawer')) return true;
+        return getComputedStyle(drawer).display !== 'none';
+    }
+
     function isElVisible(el, stopAt) {
         if (!el || el.hidden) return false;
         let cur = el;
@@ -1245,16 +1250,7 @@
         return '';
     }
 
-    function getThemesBoundToBg(bgFile) {
-        if (!bgFile) return [];
-        const list = [];
-        for (const [tName, f] of Object.entries(bgBindings)) {
-            if (f === bgFile) list.push(tName);
-        }
-        return list;
-    }
-
-    // ---- 探测并联动酒馆原生壁纸批量编辑按钮（标签栏里的铅笔图标） ----
+    // ---- 严格探测酒馆原生壁纸批量编辑铅笔按钮，绝不在未点击时误判 ----
     function findNativeBgBatchToggle(drawer) {
         if (!drawer) return null;
         if (bgNativeToggleEl && bgNativeToggleEl.isConnected && drawer.contains(bgNativeToggleEl)) {
@@ -1292,34 +1288,7 @@
             }).sort((a, b) => b.score - a.score);
             return scored[0].el;
         }
-
-        // 备用：与 -/+ 缩放按钮同排的批量/多选按钮
-        const zoomBtn = drawer.querySelector('.fa-minus, .fa-plus');
-        const zoomRow = zoomBtn?.closest('div, nav, header');
-        if (zoomRow && !zoomRow.closest(`#${BG_MGR_ID}`)) {
-            const candidates = Array.from(zoomRow.querySelectorAll('button, .menu_button, .interactable, [role="button"], div, span'))
-                .filter((el) => el !== zoomRow && !el.contains(zoomBtn) && !el.querySelector('.fa-minus, .fa-plus'));
-            for (const el of candidates) {
-                const sig = `${el.id} ${el.className} ${el.title || ''} ${el.getAttribute('aria-label') || ''}`;
-                if (/batch|bulk|multi|select|edit|批量|多选/i.test(sig) || /\(\s*\d+\s*\)/.test(el.textContent || '')) {
-                    return el;
-                }
-            }
-        }
         return null;
-    }
-
-    function countVisibleSiblings(el) {
-        const parent = el?.parentElement;
-        if (!parent) return 0;
-        let cnt = 0;
-        for (const child of Array.from(parent.children)) {
-            if (child === el) continue;
-            if (!child.hidden && getComputedStyle(child).display !== 'none' && getComputedStyle(child).visibility !== 'hidden') {
-                cnt++;
-            }
-        }
-        return cnt;
     }
 
     function parseNativeBatchCount(toggleBtn) {
@@ -1329,23 +1298,18 @@
     }
 
     function isNativeBatchActive(drawer, toggleBtn) {
-        if (!drawer || !toggleBtn) return false;
-        const cls = String(toggleBtn.className || '');
-        if (/\b(active|selected|on|enabled|toggled|is-active|editing|batch-active|bulk-active|selecting)\b/i.test(cls)) return true;
-        if (toggleBtn.getAttribute('aria-pressed') === 'true' || toggleBtn.dataset?.active === 'true' || toggleBtn.dataset?.editing === 'true') return true;
+        if (!drawer || !toggleBtn || !isBgDrawerOpen(drawer)) return false;
+        // 1. 最可靠特征：铅笔旁出现 (N) 计数
         if (parseNativeBatchCount(toggleBtn) !== null) return true;
-
+        // 2. 明确的激活 class / aria / data 属性
+        const cls = String(toggleBtn.className || '');
+        if (/\b(active|toggled|is-active|editing|batch-active|bulk-active|selecting)\b/i.test(cls)) return true;
+        if (toggleBtn.getAttribute('aria-pressed') === 'true' || toggleBtn.dataset?.active === 'true' || toggleBtn.dataset?.editing === 'true') return true;
+        // 3. 抽屉自身带批量模式 class / data
         const drawerCls = `${drawer.className || ''} ${drawer.querySelector('#bg_menu_content')?.className || ''} ${drawer.querySelector('#bg_system')?.className || ''}`;
         if (/\b(batch|bulk|multi|select|selecting|edit)[-_]?(mode|active|selecting|on)\b/i.test(drawerCls)) return true;
         if (drawer.dataset?.batchMode === 'true' || drawer.dataset?.selectMode === 'true') return true;
-
-        if (bgNativeToggleBase && bgNativeToggleBase.el === toggleBtn) {
-            if (bgNativeToggleBase.cls && cls !== bgNativeToggleBase.cls && cls.length > bgNativeToggleBase.cls.length) return true;
-            const curColor = getComputedStyle(toggleBtn).color;
-            if (bgNativeToggleBase.color && curColor && curColor !== bgNativeToggleBase.color) return true;
-            const curVisSibs = countVisibleSiblings(toggleBtn);
-            if (curVisSibs > bgNativeToggleBase.visSibs) return true;
-        }
+        // 4. 仅当用户主动点击了铅笔时才启用兜底标记
         return bgNativeClickHint;
     }
 
@@ -1357,12 +1321,8 @@
         const menuEl = tile.querySelector('.fa-ellipsis-vertical, .fa-ellipsis-v, [class*="menu"], [class*="more"]');
         const menuHost = menuEl?.closest('button, .menu_button, .interactable, div') || menuEl;
         const menuCls = menuHost ? String(menuHost.className || '') : '';
-        const checks = Array.from(tile.querySelectorAll('.fa-check, .fa-square-check, .fa-circle-check, [class*="check"], input[type="checkbox"]:checked'))
-            .filter((el) => !el.closest('.lmmw-bg-chk, .lmmw-bg-bound-badge'))
-            .length;
-        const ownChildren = Array.from(tile.querySelectorAll('*'))
-            .filter((el) => !el.closest('.lmmw-bg-chk, .lmmw-bg-bound-badge'))
-            .length;
+        const checks = tile.querySelectorAll('.fa-check, .fa-square-check, .fa-circle-check, [class*="check"], input[type="checkbox"]:checked').length;
+        const ownChildren = tile.querySelectorAll('*').length;
         return {
             cls: cleanCls,
             menuCls,
@@ -1374,15 +1334,7 @@
         };
     }
 
-    function captureBgBaselines(drawer, toggleBtn) {
-        if (toggleBtn && (!bgNativeToggleBase || bgNativeToggleBase.el !== toggleBtn)) {
-            bgNativeToggleBase = {
-                el: toggleBtn,
-                cls: String(toggleBtn.className || ''),
-                color: getComputedStyle(toggleBtn).color,
-                visSibs: countVisibleSiblings(toggleBtn),
-            };
-        }
+    function captureBgBaselines() {
         for (const tile of getNativeBgTiles(false)) {
             bgTileBaseline.set(tile, getTileFingerprint(tile));
         }
@@ -1391,7 +1343,7 @@
     function detectTileNativeSelected(tile) {
         if (!tile) return false;
         const cb = tile.querySelector('input[type="checkbox"]');
-        if (cb && !cb.closest('.lmmw-bg-chk') && cb.checked) return true;
+        if (cb && cb.checked) return true;
 
         const fp = getTileFingerprint(tile);
         if (fp.ariaChk === 'true') return true;
@@ -1419,7 +1371,7 @@
         const cb = tile.querySelector('input[type="checkbox"]');
         bgProgrammaticClick = true;
         try {
-            if (cb && !cb.closest('.lmmw-bg-chk')) cb.click();
+            if (cb) cb.click();
             else tile.click();
         } catch {}
         bgProgrammaticClick = false;
@@ -1488,10 +1440,7 @@
         if (typeof mod?.getBackgrounds === 'function') {
             try { await mod.getBackgrounds(); } catch {}
         }
-        setTimeout(() => {
-            syncBgManagerState();
-            syncBgBoundBadges();
-        }, 120);
+        setTimeout(() => syncBgManagerState(), 120);
     }
 
     async function applyNativeWallpaper(bgFile) {
@@ -1527,7 +1476,6 @@
             if (bgCustom && !bgCustom.dataset?.locked) bgCustom.style.backgroundImage = '';
             triggerSaveSettings();
         }
-        setTimeout(() => updateBgMgrStatusUI(), 80);
         return true;
     }
 
@@ -1542,7 +1490,22 @@
         }
     }
 
+    function updateThemeBgToolbarBtn() {
+        const btn = document.querySelector(`#${ROOT_ID} .ltm-bg-bind-btn`);
+        if (!btn) return;
+        const activeName = getActiveThemeName();
+        const boundBg = activeName ? (bgBindings[activeName] || '') : '';
+        btn.classList.toggle('ltm-btn-active', Boolean(boundBg));
+        btn.title = boundBg
+            ? `当前美化已绑定壁纸：${formatBgDisplayName(boundBg)}（点击更换或解绑）`
+            : '为当前美化绑定原生壁纸';
+    }
+
     async function openBgBindingModal(themeName) {
+        if (!themeName) {
+            notify('warning', '请先选择一个美化');
+            return;
+        }
         document.querySelector('.ltm-modal-mask')?.remove();
         const currentBound = bgBindings[themeName] || '';
         let selectedBg = currentBound;
@@ -1661,8 +1624,7 @@
             saveBgBindings();
             close();
             refreshUI();
-            syncBgBoundBadges();
-            updateBgMgrStatusUI();
+            updateThemeBgToolbarBtn();
             if (selectedBg && themeName === getActiveThemeName()) {
                 await applyNativeWallpaper(selectedBg);
             }
@@ -1682,200 +1644,22 @@
         renderGrid(searchEl.value);
     }
 
-    async function openBgBindThemesModal(bgFile) {
-        if (!bgFile) return;
-        if (!cachedThemes.length) await handleRescanLocal(true, false);
-        document.querySelector('.ltm-modal-mask')?.remove();
-
-        const selectedNames = new Set(
-            Object.entries(bgBindings).filter(([, f]) => f === bgFile).map(([t]) => t)
-        );
-        const sortedThemes = [...cachedThemes].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-
-        const mask = document.createElement('div');
-        mask.className = 'ltm-modal-mask';
-        mask.innerHTML =
-            `<div class="ltm-modal">` +
-                `<div class="ltm-modal-head">` +
-                    `<span class="ltm-modal-title">壁纸绑定美化 · ${escapeHtml(formatBgDisplayName(bgFile))}</span>` +
-                    `<button type="button" class="ltm-modal-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>` +
-                `</div>` +
-                `<div class="ltm-modal-body">` +
-                    `<input type="search" class="text_pole ltm-modal-search" placeholder="搜索要绑定的美化..." autocomplete="off" />` +
-                    `<div class="ltm-script-list"></div>` +
-                `</div>` +
-                `<div class="ltm-modal-foot">` +
-                    `<button type="button" class="menu_button ltm-modal-clear">清空</button>` +
-                    `<button type="button" class="menu_button ltm-modal-save">确定</button>` +
-                `</div>` +
-            `</div>`;
-
-        isolateOverlayEvents(mask);
-        const listEl = mask.querySelector('.ltm-script-list');
-        const searchEl = mask.querySelector('.ltm-modal-search');
-
-        const renderRows = (kw = '') => {
-            const q = kw.trim().toLowerCase();
-            const filtered = q ? sortedThemes.filter((t) => t.name.toLowerCase().includes(q)) : sortedThemes;
-            if (!filtered.length) {
-                listEl.innerHTML = '<div class="ltm-empty">无匹配美化</div>';
-                return;
-            }
-            const frag = document.createDocumentFragment();
-            for (const t of filtered) {
-                const checked = selectedNames.has(t.name);
-                const otherBg = bgBindings[t.name] && bgBindings[t.name] !== bgFile ? formatBgDisplayName(bgBindings[t.name]) : '';
-                const label = document.createElement('label');
-                label.className = 'ltm-script-row';
-                label.innerHTML =
-                    `<input type="checkbox" ${checked ? 'checked' : ''} />` +
-                    `<span class="ltm-script-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>` +
-                    (otherBg ? `<span class="ltm-script-state" title="当前绑定：${escapeHtml(otherBg)}">已绑其他</span>` : '');
-                label.querySelector('input').addEventListener('change', (e) => {
-                    if (e.target.checked) selectedNames.add(t.name);
-                    else selectedNames.delete(t.name);
-                });
-                frag.appendChild(label);
-            }
-            listEl.replaceChildren(frag);
-        };
-
-        renderRows();
-
-        const close = () => {
-            document.removeEventListener('keydown', onKey, true);
-            mask.remove();
-        };
-        const onKey = (e) => {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-        };
-        document.addEventListener('keydown', onKey, true);
-
-        mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
-        mask.querySelector('.ltm-modal-close').addEventListener('click', close);
-        searchEl.addEventListener('input', (e) => renderRows(e.target.value));
-        mask.querySelector('.ltm-modal-clear').addEventListener('click', () => {
-            selectedNames.clear();
-            renderRows(searchEl.value);
-        });
-        mask.querySelector('.ltm-modal-save').addEventListener('click', () => {
-            for (const [tName, f] of Object.entries(bgBindings)) {
-                if (f === bgFile && !selectedNames.has(tName)) delete bgBindings[tName];
-            }
-            for (const tName of selectedNames) {
-                bgBindings[tName] = bgFile;
-            }
-            saveBgBindings();
-            close();
-            refreshUI();
-            syncBgBoundBadges();
-            updateBgMgrStatusUI();
-            notify('success', selectedNames.size ? `已绑定到 ${selectedNames.size} 个美化` : '已清除该壁纸的美化绑定');
-        });
-
-        (document.documentElement || document.body).appendChild(mask);
-    }
-
-    function syncBgBoundBadges() {
-        const tiles = getNativeBgTiles(false);
-        for (const tile of tiles) {
-            const file = getBgFileFromTile(tile);
-            const themes = getThemesBoundToBg(file);
-            let badge = tile.querySelector(':scope > .lmmw-bg-bound-badge');
-            if (!themes.length) {
-                badge?.remove();
-                continue;
-            }
-            if (!badge) {
-                badge = document.createElement('span');
-                badge.className = 'lmmw-bg-bound-badge';
-                badge.innerHTML = '<i class="fa-solid fa-palette"></i>';
-                tile.appendChild(badge);
-            }
-            badge.title = `已绑定美化：${themes.join('、')}`;
-        }
-    }
-
-    function syncFallbackTileVisuals() {
-        const drawer = getBgDrawerEl();
-        if (!drawer) return;
-        const showFallbackChk = bgBatchMode && !bgUsingNativeBatch;
-        drawer.classList.toggle('lmmw-bg-batch-mode', showFallbackChk);
-        const tiles = getNativeBgTiles(false);
-        for (const tile of tiles) {
-            const file = getBgFileFromTile(tile);
-            if (!showFallbackChk) {
-                tile.classList.remove('lmmw-bg-selected');
-                tile.querySelector(':scope > .lmmw-bg-chk')?.remove();
-                continue;
-            }
-            let chk = tile.querySelector(':scope > .lmmw-bg-chk');
-            if (!chk) {
-                chk = document.createElement('span');
-                chk.className = 'lmmw-bg-chk';
-                chk.innerHTML = '<i class="fa-solid fa-check"></i>';
-                tile.appendChild(chk);
-            }
-            tile.classList.toggle('lmmw-bg-selected', selectedBgFiles.has(file));
-        }
-    }
-
-    function updateBgMgrStatusUI() {
+    function updateBgBatchBarUI() {
         const mgr = document.getElementById(BG_MGR_ID);
         if (!mgr) return;
+        mgr.hidden = !bgBatchMode;
+        if (!bgBatchMode) return;
 
-        const hasNativeToggle = Boolean(bgNativeToggleEl && bgNativeToggleEl.isConnected);
-        const fallbackBtn = mgr.querySelector('.lmmw-bg-fallback-batch');
-        if (fallbackBtn) {
-            fallbackBtn.hidden = hasNativeToggle;
-            fallbackBtn.classList.toggle('ltm-btn-active', bgBatchMode && !bgUsingNativeBatch);
-        }
+        const cntEl = mgr.querySelector('.lmmw-bg-batch-count');
+        const nativeCount = parseNativeBatchCount(bgNativeToggleEl);
+        const displayCount = selectedBgFiles.size || (nativeCount ?? 0);
+        if (cntEl) cntEl.textContent = `已选 ${displayCount}`;
 
-        const topStrip = mgr.querySelector('.lmmw-bg-top');
-        const batchBar = mgr.querySelector('.lmmw-bg-batch-bar');
-        if (topStrip) topStrip.hidden = bgBatchMode;
-        if (batchBar) batchBar.hidden = !bgBatchMode;
-
-        // 更新常态下的美化绑定状态胶囊
-        const bindBtn = mgr.querySelector('.lmmw-bg-bind-cur-btn');
-        if (bindBtn) {
-            const themeName = getActiveThemeName();
-            const boundBg = themeName ? (bgBindings[themeName] || '') : '';
-            if (boundBg) {
-                bindBtn.classList.add('ltm-btn-active');
-                bindBtn.title = `当前美化「${themeName}」已绑定壁纸：${formatBgDisplayName(boundBg)}（点击管理）`;
-                bindBtn.innerHTML =
-                    `<i class="fa-solid fa-image"></i>` +
-                    `<span class="lmmw-bg-bind-text">已绑: ${escapeHtml(formatBgDisplayName(boundBg))}</span>`;
-            } else {
-                bindBtn.classList.remove('ltm-btn-active');
-                bindBtn.title = themeName
-                    ? `将当前壁纸一键绑定到美化「${themeName}」`
-                    : '将当前壁纸绑定到当前美化';
-                bindBtn.innerHTML = '<i class="fa-solid fa-link"></i><span class="lmmw-bg-bind-text">绑当前美化</span>';
-            }
-        }
-
-        // 更新融合批量条状态
-        if (batchBar) {
-            const cntEl = batchBar.querySelector('.lmmw-bg-batch-count');
-            const nativeCount = bgUsingNativeBatch ? parseNativeBatchCount(bgNativeToggleEl) : null;
-            const displayCount = selectedBgFiles.size || (nativeCount ?? 0);
-            if (cntEl) cntEl.textContent = `已选 ${displayCount} 张`;
-
-            const none = selectedBgFiles.size === 0 || bgBatchBusy;
-            const bindBatchBtn = batchBar.querySelector('.lmmw-bg-batch-bind');
-            const dlBtn = batchBar.querySelector('.lmmw-bg-batch-dl');
-            const delBtn = batchBar.querySelector('.lmmw-bg-batch-del');
-            if (bindBatchBtn) {
-                bindBatchBtn.disabled = selectedBgFiles.size !== 1 || bgBatchBusy;
-                bindBatchBtn.title = selectedBgFiles.size === 1
-                    ? '为选中壁纸绑定美化'
-                    : '单选 1 张壁纸后可绑定到多个美化';
-            }
-            if (dlBtn) dlBtn.disabled = none;
-            if (delBtn) delBtn.disabled = none;
-        }
+        const none = selectedBgFiles.size === 0 || bgBatchBusy;
+        const dlBtn = mgr.querySelector('.lmmw-bg-batch-dl');
+        const delBtn = mgr.querySelector('.lmmw-bg-batch-del');
+        if (dlBtn) dlBtn.disabled = none;
+        if (delBtn) delBtn.disabled = none;
     }
 
     function syncBgManagerState() {
@@ -1884,56 +1668,63 @@
         const toggleBtn = findNativeBgBatchToggle(drawer);
         bgNativeToggleEl = toggleBtn;
 
-        if (toggleBtn) {
-            const active = isNativeBatchActive(drawer, toggleBtn);
-            if (!active) {
-                const wasBatch = bgBatchMode;
-                bgBatchMode = false;
-                bgUsingNativeBatch = false;
-                bgNativeClickHint = false;
-                selectedBgFiles.clear();
-                bgClickedInNative.clear();
-                captureBgBaselines(drawer, toggleBtn);
-                if (wasBatch) syncFallbackTileVisuals();
-            } else {
-                if (!bgBatchMode) {
-                    selectedBgFiles.clear();
-                    bgClickedInNative.clear();
-                }
-                bgBatchMode = true;
-                bgUsingNativeBatch = true;
-
-                const nativeCount = parseNativeBatchCount(toggleBtn);
-                const domDetected = new Set();
-                for (const tile of getNativeBgTiles(false)) {
-                    if (detectTileNativeSelected(tile)) {
-                        const f = getBgFileFromTile(tile);
-                        if (f) domDetected.add(f);
-                    }
-                }
-
-                selectedBgFiles.clear();
-                if (nativeCount === 0) {
-                    bgClickedInNative.clear();
-                } else if (domDetected.size > 0 && (nativeCount === null || domDetected.size === nativeCount)) {
-                    for (const f of domDetected) selectedBgFiles.add(f);
-                    bgClickedInNative.clear();
-                    for (const f of domDetected) bgClickedInNative.add(f);
-                } else if (bgClickedInNative.size > 0 && (nativeCount === null || bgClickedInNative.size === nativeCount)) {
-                    for (const f of bgClickedInNative) selectedBgFiles.add(f);
-                } else {
-                    for (const f of domDetected) selectedBgFiles.add(f);
-                    for (const f of bgClickedInNative) selectedBgFiles.add(f);
-                }
-                syncFallbackTileVisuals();
-            }
-        } else {
-            bgUsingNativeBatch = false;
-            syncFallbackTileVisuals();
+        if (!isBgDrawerOpen(drawer)) {
+            bgBatchMode = false;
+            bgNativeClickHint = false;
+            selectedBgFiles.clear();
+            bgClickedInNative.clear();
+            updateBgBatchBarUI();
+            return;
         }
 
-        syncBgBoundBadges();
-        updateBgMgrStatusUI();
+        if (!toggleBtn) {
+            bgBatchMode = false;
+            bgNativeClickHint = false;
+            selectedBgFiles.clear();
+            bgClickedInNative.clear();
+            updateBgBatchBarUI();
+            return;
+        }
+
+        const active = isNativeBatchActive(drawer, toggleBtn);
+        if (!active) {
+            bgBatchMode = false;
+            bgNativeClickHint = false;
+            selectedBgFiles.clear();
+            bgClickedInNative.clear();
+            captureBgBaselines();
+        } else {
+            if (!bgBatchMode) {
+                selectedBgFiles.clear();
+                bgClickedInNative.clear();
+            }
+            bgBatchMode = true;
+
+            const nativeCount = parseNativeBatchCount(toggleBtn);
+            const domDetected = new Set();
+            for (const tile of getNativeBgTiles(false)) {
+                if (detectTileNativeSelected(tile)) {
+                    const f = getBgFileFromTile(tile);
+                    if (f) domDetected.add(f);
+                }
+            }
+
+            selectedBgFiles.clear();
+            if (nativeCount === 0) {
+                bgClickedInNative.clear();
+            } else if (domDetected.size > 0 && (nativeCount === null || domDetected.size === nativeCount)) {
+                for (const f of domDetected) selectedBgFiles.add(f);
+                bgClickedInNative.clear();
+                for (const f of domDetected) bgClickedInNative.add(f);
+            } else if (bgClickedInNative.size > 0 && (nativeCount === null || bgClickedInNative.size === nativeCount)) {
+                for (const f of bgClickedInNative) selectedBgFiles.add(f);
+            } else {
+                for (const f of domDetected) selectedBgFiles.add(f);
+                for (const f of bgClickedInNative) selectedBgFiles.add(f);
+            }
+        }
+
+        updateBgBatchBarUI();
     }
 
     function scheduleBgManagerSync(delay = 35) {
@@ -1949,11 +1740,12 @@
         const drawer = getBgDrawerEl();
         if (!drawer) return;
 
-        // 1. 监听用户点击原生批量铅笔按钮
         const toggleBtn = findNativeBgBatchToggle(drawer);
         bgNativeToggleEl = toggleBtn;
         if (toggleBtn && (e.target === toggleBtn || toggleBtn.contains(e.target))) {
-            bgNativeClickHint = !isNativeBatchActive(drawer, toggleBtn);
+            const willEnter = !isNativeBatchActive(drawer, toggleBtn);
+            if (willEnter) captureBgBaselines();
+            bgNativeClickHint = willEnter;
             scheduleBgManagerSync(40);
             setTimeout(() => syncBgManagerState(), 180);
             return;
@@ -1961,120 +1753,58 @@
 
         if (e.target?.closest?.(`#${BG_MGR_ID}`)) return;
 
-        // 2. 卡片点击处理
         const tile = e.target?.closest?.('.bg_example');
         if (!tile) {
-            // 可能是点击了原生批量栏（如全选/移动）或切换了 全局/聊天 标签
-            scheduleBgManagerSync(60);
+            if (bgBatchMode) scheduleBgManagerSync(60);
             return;
         }
         const file = getBgFileFromTile(tile);
         if (!file) return;
 
-        // 降级批量模式（无原生铅笔时才拦截卡片点击）
-        if (bgBatchMode && !bgUsingNativeBatch) {
-            e.preventDefault();
-            e.stopPropagation();
-            e.stopImmediatePropagation();
-            if (selectedBgFiles.has(file)) selectedBgFiles.delete(file);
-            else selectedBgFiles.add(file);
-            tile.classList.toggle('lmmw-bg-selected', selectedBgFiles.has(file));
-            updateBgMgrStatusUI();
-            return;
-        }
-
-        // 原生批量模式激活时：放行原生点击事件，仅记录兜底状态并在原生更新后同步
-        if (bgUsingNativeBatch && bgBatchMode) {
+        if (bgBatchMode) {
             if (bgClickedInNative.has(file)) bgClickedInNative.delete(file);
             else bgClickedInNative.add(file);
             scheduleBgManagerSync(35);
-            return;
-        }
-
-        // 常态下切换壁纸后刷新绑定状态胶囊
-        setTimeout(() => updateBgMgrStatusUI(), 100);
-    }
-
-    function toggleFallbackBgBatchMode(forceState) {
-        bgUsingNativeBatch = false;
-        bgBatchMode = typeof forceState === 'boolean' ? forceState : !bgBatchMode;
-        if (!bgBatchMode) selectedBgFiles.clear();
-        syncFallbackTileVisuals();
-        updateBgMgrStatusUI();
-    }
-
-    function exitBgBatchMode() {
-        if (bgUsingNativeBatch && bgNativeToggleEl && bgNativeToggleEl.isConnected) {
-            bgNativeClickHint = false;
-            bgProgrammaticClick = true;
-            try { bgNativeToggleEl.click(); } catch {}
-            bgProgrammaticClick = false;
-            selectedBgFiles.clear();
-            bgClickedInNative.clear();
-            scheduleBgManagerSync(40);
-            setTimeout(() => syncBgManagerState(), 180);
-        } else {
-            toggleFallbackBgBatchMode(false);
         }
     }
 
     function handleBgSelectAll() {
         const tiles = getNativeBgTiles(true);
         if (!tiles.length) return;
-        if (bgUsingNativeBatch) {
-            for (const tile of tiles) {
-                const f = getBgFileFromTile(tile);
-                if (!f || selectedBgFiles.has(f)) continue;
-                toggleNativeTileSelection(tile);
-                bgClickedInNative.add(f);
-                selectedBgFiles.add(f);
-            }
-            updateBgMgrStatusUI();
-            scheduleBgManagerSync(60);
-        } else {
-            for (const tile of tiles) {
-                const f = getBgFileFromTile(tile);
-                if (f) selectedBgFiles.add(f);
-            }
-            syncFallbackTileVisuals();
-            updateBgMgrStatusUI();
+        for (const tile of tiles) {
+            const f = getBgFileFromTile(tile);
+            if (!f || selectedBgFiles.has(f)) continue;
+            toggleNativeTileSelection(tile);
+            bgClickedInNative.add(f);
+            selectedBgFiles.add(f);
         }
+        updateBgBatchBarUI();
+        scheduleBgManagerSync(60);
     }
 
     function handleBgInvertSelection() {
         const tiles = getNativeBgTiles(true);
         if (!tiles.length) return;
-        if (bgUsingNativeBatch) {
-            for (const tile of tiles) {
-                const f = getBgFileFromTile(tile);
-                if (!f) continue;
-                toggleNativeTileSelection(tile);
-                if (selectedBgFiles.has(f)) {
-                    selectedBgFiles.delete(f);
-                    bgClickedInNative.delete(f);
-                } else {
-                    selectedBgFiles.add(f);
-                    bgClickedInNative.add(f);
-                }
+        for (const tile of tiles) {
+            const f = getBgFileFromTile(tile);
+            if (!f) continue;
+            toggleNativeTileSelection(tile);
+            if (selectedBgFiles.has(f)) {
+                selectedBgFiles.delete(f);
+                bgClickedInNative.delete(f);
+            } else {
+                selectedBgFiles.add(f);
+                bgClickedInNative.add(f);
             }
-            updateBgMgrStatusUI();
-            scheduleBgManagerSync(60);
-        } else {
-            for (const tile of tiles) {
-                const f = getBgFileFromTile(tile);
-                if (!f) continue;
-                if (selectedBgFiles.has(f)) selectedBgFiles.delete(f);
-                else selectedBgFiles.add(f);
-            }
-            syncFallbackTileVisuals();
-            updateBgMgrStatusUI();
         }
+        updateBgBatchBarUI();
+        scheduleBgManagerSync(60);
     }
 
     async function handleBgBatchUpload(fileList) {
         if (!fileList || !fileList.length || bgBatchBusy) return;
         bgBatchBusy = true;
-        updateBgMgrStatusUI();
+        updateBgBatchBarUI();
         let ok = 0;
         let fail = 0;
         try {
@@ -2093,7 +1823,7 @@
             else if (fail) notify('error', `上传失败 ${fail} 张`);
         } finally {
             bgBatchBusy = false;
-            updateBgMgrStatusUI();
+            updateBgBatchBarUI();
         }
     }
 
@@ -2101,7 +1831,7 @@
         if (!selectedBgFiles.size || bgBatchBusy) return;
         const files = Array.from(selectedBgFiles);
         bgBatchBusy = true;
-        updateBgMgrStatusUI();
+        updateBgBatchBarUI();
         let ok = 0;
         try {
             for (let i = 0; i < files.length; i++) {
@@ -2128,7 +1858,7 @@
             notify(ok ? 'success' : 'error', ok ? `已下载 ${ok} 张壁纸` : '下载失败');
         } finally {
             bgBatchBusy = false;
-            updateBgMgrStatusUI();
+            updateBgBatchBarUI();
         }
     }
 
@@ -2138,7 +1868,7 @@
         if (!(await ltmConfirm(`确定永久删除选中的 ${files.length} 张壁纸？`))) return;
 
         bgBatchBusy = true;
-        updateBgMgrStatusUI();
+        updateBgBatchBarUI();
         let deleted = 0;
         let failed = 0;
         const deletedSet = new Set();
@@ -2167,6 +1897,7 @@
                 if (bindDirty) {
                     saveBgBindings();
                     refreshUI();
+                    updateThemeBgToolbarBtn();
                 }
                 for (const tile of getNativeBgTiles(false)) {
                     if (deletedSet.has(getBgFileFromTile(tile))) tile.remove();
@@ -2174,88 +1905,23 @@
                 await refreshNativeBgList();
             }
 
-            if (!selectedBgFiles.size) exitBgBatchMode();
-            else syncBgManagerState();
-
+            syncBgManagerState();
             if (deleted && !failed) notify('success', `已删除 ${deleted} 张壁纸`);
             else if (deleted && failed) notify('warning', `删除 ${deleted} 张，失败 ${failed} 张`);
             else if (failed) notify('error', '删除失败（系统内置壁纸可能不可删除）');
         } finally {
             bgBatchBusy = false;
-            updateBgMgrStatusUI();
+            updateBgBatchBarUI();
         }
-    }
-
-    function openCurrentThemeBgMenu(anchorEl) {
-        const themeName = getActiveThemeName();
-        if (!themeName) {
-            notify('warning', '请先选择一个美化');
-            return;
-        }
-        const boundBg = bgBindings[themeName] || '';
-        const curBg = getCurrentActiveWallpaper();
-
-        if (!boundBg) {
-            if (!curBg) {
-                void openBgBindingModal(themeName);
-                return;
-            }
-            bgBindings[themeName] = curBg;
-            saveBgBindings();
-            refreshUI();
-            syncBgBoundBadges();
-            updateBgMgrStatusUI();
-            notify('success', `已将壁纸「${formatBgDisplayName(curBg)}」绑定到「${themeName}」`);
-            return;
-        }
-
-        const items = [];
-        if (curBg && curBg !== boundBg) {
-            items.push({
-                label: '更新为当前壁纸',
-                icon: 'fa-link',
-                rightText: formatBgDisplayName(curBg),
-                onClick: () => {
-                    bgBindings[themeName] = curBg;
-                    saveBgBindings();
-                    refreshUI();
-                    syncBgBoundBadges();
-                    updateBgMgrStatusUI();
-                    notify('success', `已更新绑定为「${formatBgDisplayName(curBg)}」`);
-                },
-            });
-        }
-        items.push({
-            label: '更换绑定壁纸',
-            icon: 'fa-images',
-            onClick: () => { void openBgBindingModal(themeName); },
-        });
-        items.push({ divider: true });
-        items.push({
-            label: '解除绑定',
-            icon: 'fa-link-slash',
-            danger: true,
-            onClick: () => {
-                delete bgBindings[themeName];
-                saveBgBindings();
-                refreshUI();
-                syncBgBoundBadges();
-                updateBgMgrStatusUI();
-                notify('success', '已解除当前美化的壁纸绑定');
-            },
-        });
-        openPopover(anchorEl, items);
     }
 
     function unmountNativeBgManager() {
         if (bgSyncTimer) { clearTimeout(bgSyncTimer); bgSyncTimer = 0; }
         bgBatchMode = false;
-        bgUsingNativeBatch = false;
         bgNativeClickHint = false;
         selectedBgFiles.clear();
         bgClickedInNative.clear();
         bgNativeToggleEl = null;
-        bgNativeToggleBase = null;
         try { bgDrawerObserver?.disconnect(); } catch {}
         bgDrawerObserver = null;
         bgDrawerObservedEl = null;
@@ -2263,8 +1929,6 @@
             bgCaptureBoundEl.removeEventListener('click', onBgDrawerCaptureClick, true);
             bgCaptureBoundEl = null;
         }
-        document.querySelectorAll('.lmmw-bg-bound-badge, .lmmw-bg-chk').forEach((el) => el.remove());
-        document.querySelectorAll('.lmmw-bg-batch-mode').forEach((el) => el.classList.remove('lmmw-bg-batch-mode'));
         document.getElementById(BG_MGR_ID)?.remove();
     }
 
@@ -2297,28 +1961,17 @@
         const barWrap = document.createElement('div');
         barWrap.id = BG_MGR_ID;
         barWrap.className = 'lmmw-bg-mgr';
+        barWrap.hidden = true;
         barWrap.innerHTML =
-            `<div class="lmmw-bg-top">` +
-                `<button type="button" class="lmmw-bg-btn lmmw-bg-bind-cur-btn" title="将当前壁纸绑定到当前美化"><i class="fa-solid fa-link"></i><span class="lmmw-bg-bind-text">绑当前美化</span></button>` +
-                `<button type="button" class="lmmw-bg-btn lmmw-bg-upload-btn" title="一次选择多张图片批量上传为壁纸"><i class="fa-solid fa-cloud-arrow-up"></i><span>批量上传</span></button>` +
-                `<button type="button" class="lmmw-bg-btn lmmw-bg-fallback-batch" title="批量管理壁纸" hidden><i class="fa-solid fa-list-check"></i><span>批量</span></button>` +
-                `<input type="file" class="lmmw-bg-file-input" accept="image/*" multiple hidden />` +
+            `<span class="lmmw-bg-batch-count">已选 0</span>` +
+            `<div class="lmmw-bg-batch-btns">` +
+                `<button type="button" class="lmmw-bg-mini lmmw-bg-all">全选</button>` +
+                `<button type="button" class="lmmw-bg-mini lmmw-bg-inv">反选</button>` +
+                `<button type="button" class="lmmw-bg-mini lmmw-bg-upload" title="批量上传壁纸"><i class="fa-solid fa-cloud-arrow-up"></i><span>上传</span></button>` +
+                `<button type="button" class="lmmw-bg-mini lmmw-bg-batch-dl" disabled title="批量下载所选壁纸"><i class="fa-solid fa-download"></i><span>下载</span></button>` +
+                `<button type="button" class="lmmw-bg-mini lmmw-bg-batch-del ltm-batch-danger" disabled title="批量删除所选壁纸"><i class="fa-solid fa-trash-can"></i><span>删除</span></button>` +
             `</div>` +
-            `<div class="lmmw-bg-batch-bar" hidden>` +
-                `<div class="lmmw-bg-batch-row">` +
-                    `<span class="lmmw-bg-batch-count">已选 0 张</span>` +
-                    `<div class="lmmw-bg-batch-btns">` +
-                        `<button type="button" class="lmmw-bg-mini lmmw-bg-all">全选</button>` +
-                        `<button type="button" class="lmmw-bg-mini lmmw-bg-inv">反选</button>` +
-                        `<button type="button" class="lmmw-bg-mini lmmw-bg-exit">退出</button>` +
-                    `</div>` +
-                `</div>` +
-                `<div class="lmmw-bg-batch-actions">` +
-                    `<button type="button" class="lmmw-bg-mini lmmw-bg-batch-bind" disabled title="单选 1 张壁纸后可绑定到多个美化"><i class="fa-solid fa-palette"></i><span>绑定美化</span></button>` +
-                    `<button type="button" class="lmmw-bg-mini lmmw-bg-batch-dl" disabled><i class="fa-solid fa-download"></i><span>下载</span></button>` +
-                    `<button type="button" class="lmmw-bg-mini lmmw-bg-batch-del ltm-batch-danger" disabled><i class="fa-solid fa-trash-can"></i><span>删除</span></button>` +
-                `</div>` +
-            `</div>`;
+            `<input type="file" class="lmmw-bg-file-input" accept="image/*" multiple hidden />`;
 
         const bgTabs = drawer.querySelector('#bg_tabs, .bg_tabs');
         if (bgTabs && bgTabs.parentElement && (bgTabs.closest('#bg_menu_content') === gridAnchor || bgTabs.parentElement === gridAnchor.parentElement)) {
@@ -2338,9 +1991,7 @@
             bgDrawerObservedEl = drawer;
             bgDrawerObserver = new MutationObserver((mutations) => {
                 for (const m of mutations) {
-                    const target = m.target;
-                    if (target?.closest?.(`#${BG_MGR_ID}`)) continue;
-                    if (target?.classList?.contains('lmmw-bg-bound-badge') || target?.classList?.contains('lmmw-bg-chk')) continue;
+                    if (m.target?.closest?.(`#${BG_MGR_ID}`)) continue;
                     scheduleBgManagerSync(40);
                     break;
                 }
@@ -2355,24 +2006,6 @@
 
         const fileInp = barWrap.querySelector('.lmmw-bg-file-input');
         fileInp.addEventListener('click', (e) => e.stopPropagation());
-
-        barWrap.querySelector('.lmmw-bg-bind-cur-btn').addEventListener('click', function (e) {
-            e.stopPropagation();
-            openCurrentThemeBgMenu(this);
-        });
-        barWrap.querySelector('.lmmw-bg-upload-btn').addEventListener('click', (e) => {
-            e.stopPropagation();
-            fileInp.value = '';
-            fileInp.click();
-        });
-        fileInp.addEventListener('change', (e) => {
-            void handleBgBatchUpload(e.target.files);
-        });
-        barWrap.querySelector('.lmmw-bg-fallback-batch').addEventListener('click', (e) => {
-            e.stopPropagation();
-            toggleFallbackBgBatchMode();
-        });
-
         barWrap.querySelector('.lmmw-bg-all').addEventListener('click', (e) => {
             e.stopPropagation();
             handleBgSelectAll();
@@ -2381,15 +2014,13 @@
             e.stopPropagation();
             handleBgInvertSelection();
         });
-        barWrap.querySelector('.lmmw-bg-exit').addEventListener('click', (e) => {
+        barWrap.querySelector('.lmmw-bg-upload').addEventListener('click', (e) => {
             e.stopPropagation();
-            exitBgBatchMode();
+            fileInp.value = '';
+            fileInp.click();
         });
-        barWrap.querySelector('.lmmw-bg-batch-bind').addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (selectedBgFiles.size !== 1) return;
-            const [onlyBg] = Array.from(selectedBgFiles);
-            void openBgBindThemesModal(onlyBg);
+        fileInp.addEventListener('change', (e) => {
+            void handleBgBatchUpload(e.target.files);
         });
         barWrap.querySelector('.lmmw-bg-batch-dl').addEventListener('click', (e) => {
             e.stopPropagation();
@@ -3302,6 +2933,20 @@
     function openMoreToolsMenu(anchorEl) {
         openPopover(anchorEl, [
             {
+                label: '定位当前',
+                icon: 'fa-crosshairs',
+                onClick: () => {
+                    const rootEl = document.getElementById(ROOT_ID);
+                    if (searchKeyword) {
+                        searchKeyword = '';
+                        const inp = rootEl?.querySelector('.ltm-search-input');
+                        if (inp) inp.value = '';
+                        renderList();
+                    }
+                    scrollToActiveItem();
+                },
+            },
+            {
                 label: '热扫描本地',
                 icon: 'fa-rotate',
                 onClick: () => handleRescanLocal(false, true),
@@ -3424,7 +3069,7 @@
             titleEl.textContent = name || '未选择美化';
             titleEl.title = name || '美化管理';
         }
-        updateBgMgrStatusUI();
+        updateThemeBgToolbarBtn();
 
         if (!isListRendered) return;
         const listEl = rootEl.querySelector('.ltm-list');
@@ -3714,11 +3359,11 @@
                         <button type="button" class="ltm-action-btn ltm-random-btn" title="随机抽取并切换美化" aria-label="随机美化">
                             <i class="fa-solid fa-shuffle"></i><span>随机</span>
                         </button>
-                        <button type="button" class="ltm-action-btn ltm-locate-btn" title="定位当前美化" aria-label="定位">
-                            <i class="fa-solid fa-crosshairs"></i><span>定位</span>
-                        </button>
                         <button type="button" class="ltm-action-btn ltm-save-btn" title="覆盖保存当前美化" aria-label="保存">
                             <i class="fa-solid fa-floppy-disk"></i><span>保存</span>
+                        </button>
+                        <button type="button" class="ltm-action-btn ltm-bg-bind-btn" title="为当前美化绑定原生壁纸" aria-label="绑定壁纸">
+                            <i class="fa-solid fa-image"></i><span>壁纸</span>
                         </button>
                         <button type="button" class="ltm-action-btn ltm-scrollbar-btn${sbHidden ? ' ltm-btn-active' : ''}" aria-pressed="${sbHidden ? 'true' : 'false'}" data-state="${sbHidden ? 'on' : 'off'}" title="${sbHidden ? '滚动条已隐藏（点击恢复显示）' : '一键隐藏页面滚动条（当前：显示中）'}" aria-label="隐藏滚动条">
                             ${getScrollbarIconSvg(sbHidden)}<span>滚条</span>
@@ -3792,6 +3437,11 @@
         $root.on('click.lmmw', '.ltm-save-btn', () => {
             closePopover();
             handleSaveCurrentChanges();
+        });
+
+        $root.on('click.lmmw', '.ltm-bg-bind-btn', () => {
+            closePopover();
+            void openBgBindingModal(getActiveThemeName());
         });
 
         $root.on('click.lmmw', '.ltm-add-group-btn', () => {
@@ -4020,6 +3670,7 @@
         } else {
             await handleRescanLocal(true, false);
         }
+        updateThemeBgToolbarBtn();
         mountNativeBgManager();
     }
 
