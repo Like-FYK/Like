@@ -1,4 +1,3 @@
-# Likeの妙妙屋 (v3.6.1)
-1. 插件管理页重构为横向标签页风格（参考 Acsus-Paws-Puffs），各模块拥有专属标签页，按需精简设置项。
-2. 修复 repo打码 与快捷回复接口：接入 SillyTavern 原生 SlashCommandParser + quickReplyApi，完整还原原脚本 4 个快捷按钮（repo设置 / 替换名称开关 / 划词打码开关 / 悬浮控件开关），支持直接收进 QR 助手。
-3. 美化管理「一键隐藏页面滚动条」按钮增加高对比度实心高亮、图标切换（fa-arrows-up-down ⇄ fa-eye-slash）及右上角绿色状态圆点与 toast 提示，开闭状态一目了然。
+# Likeの妙妙屋 (v3.6.4)
+1. 优化面板打开/关闭闪烁：抽屉展开前同步就绪内容、移除妙妙屋设置页淡入重绘与弹窗缩放弹跳、保留一键换图缩略图缓存、角色卡弹窗首帧同步渲染。
+2. 优化滑动卡顿：CSS 编辑器升级为 Shadow DOM 单容器 CSS Grid 同步滚动、大幅降低一键换图后台高频轮询开销、移除移动端高耗性能的 backdrop-filter 与卡片 content-visibility:auto 抖动、节流列表滚动监听。

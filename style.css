@@ -279,6 +279,7 @@
     gap: 4px;
     max-height: 330px;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding-right: 2px;
     contain: layout style;
     -webkit-overflow-scrolling: touch;
@@ -827,8 +828,43 @@ html.lmmw-hide-scrollbars *::-webkit-scrollbar {
     align-items: center;
     gap: 5px;
     width: 100%;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
     flex-wrap: nowrap;
+}
+
+#ltm-css-root .ltm-css-toolbar {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+    width: 100%;
+    margin-bottom: 8px;
+    box-sizing: border-box;
+}
+
+#ltm-css-root .ltm-css-tool-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    height: 32px;
+    min-width: 0 !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    font-size: 0.85em;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+#ltm-css-root .ltm-css-tool-btn > i {
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1;
+}
+
+#ltm-css-root .ltm-css-tool-btn:disabled {
+    opacity: 0.36 !important;
+    pointer-events: none;
 }
 
 #ltm-css-root .ltm-search-box {
@@ -1008,6 +1044,12 @@ html.lmmw-hide-scrollbars *::-webkit-scrollbar {
     resize: vertical;
 }
 
+#ltm-css-root .ltm-css-editor-host {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
 #ltm-css-root .ltm-css-highlight,
 #ltm-css-root .ltm-css-textarea {
     position: absolute;
@@ -1161,8 +1203,6 @@ body.stafe-modal-open {
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.72);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
 }
 
 .stafe-dialog {
@@ -1797,16 +1837,10 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
 #lmmw-ext-settings .lmmw-tab-content {
     display: none;
     padding: 10px 0 4px 0;
-    animation: lmmwFadeIn 0.2s ease-in;
 }
 
 #lmmw-ext-settings .lmmw-tab-content.active {
     display: block;
-}
-
-@keyframes lmmwFadeIn {
-    from { opacity: 0; }
-    to { opacity: 1; }
 }
 
 #lmmw-ext-settings .lmmw-tab-section {
