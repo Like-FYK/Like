@@ -5421,6 +5421,7 @@
     let lmmwImgSwapScheduleSync = null;
     let lmmwFixCssUrls = (css) => css;
     let lmmwFixSingleUrl = (url) => url;
+    let lmmwImgFixRev = 0;
     let unmountImgSwap = () => {};
     let mountImgSwap = () => {};
 
@@ -6835,7 +6836,7 @@ changed=true;
 }
 }
 const finalCss=changed?lmmwFixCssUrls(cloned):'';
-const key=theme+'\u0000'+(pluginSettings.imgFixEnabled?'1':'0')+'\u0000'+cloned;
+const key=theme+'\u0000'+(pluginSettings.imgFixEnabled?'1':'0')+'\u0000'+lmmwImgFixRev+'\u0000'+cloned;
 let st=D.getElementById(INJECT_STYLE_ID);
 if(changed&&finalCss){
 if(!st){st=D.createElement('style');st.id=INJECT_STYLE_ID;}
@@ -9399,77 +9400,233 @@ pruneUrls(new Set());dropThumbUrls();
     const EMBED_URL_RE = new RegExp(`https?:\\/\\/(?:${PURE_HOST}\\/|${PATH_HOST}\\/|${STRICT_IMG_HOST}\\/)[^\\s"'()<>\\\\,;}\`]+`, 'gi');
     const STRICT_HOST_RE = new RegExp(`^https?:\\/\\/${STRICT_IMG_HOST}\\/`, 'i');
     const PROXY_HOST_RE = /(?:^|\/\/)(?:wsrv\.nl|images\.weserv\.nl)\//i;
+    const PROXY_EMBED_RE = /https?:\/\/(?:wsrv\.nl|images\.weserv\.nl)\/\?url=([^"'()\s,;}`&]+)(?:&[^"'()\s,;}`]*)*/gi;
     const IMG_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico)(?:[?#]|$)/i;
     const NON_IMG_EXT_RE = /\.(?:woff2?|ttf|otf|eot|mp3|wav|ogg|flac|m4a|aac|mp4|webm|mov|mkv|avi|js|mjs|css|json|txt|xml|pdf|zip|rar|7z|svg)(?:[?#]|$)/i;
     const ANIM_EXT_RE = /\.(?:gif|webp|apng)(?:[?#]|$)/i;
 
     const QUERY_SELECTOR = 'img, source[srcset], style, [style*="://"]';
+    const DIRECT_TIMEOUT_MS = 3500;
+    const PROXY_TIMEOUT_MS = 7500;
 
     const observedDocs = new WeakSet();
     const monitoredIframes = new WeakSet();
     const activeObservers = new Set();
     const pendingNodes = new Set();
+    const urlDecision = new Map(); // normalizedRawUrl -> 'raw' | 'proxy'
+    const probingUrls = new Set();
+    const waitingNodes = new Map(); // normalizedRawUrl -> Set<Element>
+    const activeTimers = new Set();
     const globalStats = { img: 0, style: 0, inline: 0 };
 
     let destroyed = false;
     let batchTimer = null;
-    let uiTimer = null;
-    let resetTimer = null;
+    let notifySwapTimer = null;
 
     const isProxied = (url) => !url || PROXY_HOST_RE.test(url);
 
-    function toProxyUrl(rawUrl, fromImgTag) {
-        if (!rawUrl || typeof rawUrl !== 'string') return null;
+    function normalizeCandidateUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== 'string') return '';
         let url = rawUrl.trim();
-        if (!url || isProxied(url)) return null;
+        if (!url || isProxied(url)) return '';
         if (url.startsWith('//')) url = 'https:' + url;
+        return url;
+    }
+
+    function toProxyUrl(rawUrl, fromImgTag) {
+        const url = normalizeCandidateUrl(rawUrl);
+        if (!url) return null;
         if (!FULL_URL_RE.test(url)) return null;
         if (NON_IMG_EXT_RE.test(url)) return null;
         if (STRICT_HOST_RE.test(url) && !fromImgTag && !IMG_EXT_RE.test(url)) return null;
         return PROXY_BASE + encodeURIComponent(url) + (ANIM_EXT_RE.test(url) ? '&n=-1' : '');
     }
 
-    function replaceEmbeddedUrls(text) {
+    function probeImageLoad(url, timeoutMs) {
+        return new Promise((resolve) => {
+            if (destroyed || !url) return resolve(false);
+            const img = new Image();
+            let settled = false;
+            const done = (ok) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(tid);
+                activeTimers.delete(tid);
+                img.onload = null;
+                img.onerror = null;
+                try { img.src = ''; } catch {}
+                resolve(Boolean(ok));
+            };
+            const tid = setTimeout(() => done(false), timeoutMs);
+            activeTimers.add(tid);
+            try { img.referrerPolicy = 'no-referrer'; } catch {}
+            img.onload = () => done(img.naturalWidth > 0);
+            img.onerror = () => done(false);
+            img.src = url;
+        });
+    }
+
+    function scheduleSwapResync() {
+        if (destroyed) return;
+        lmmwImgFixRev++;
+        if (notifySwapTimer) return;
+        notifySwapTimer = setTimeout(() => {
+            notifySwapTimer = null;
+            if (!destroyed) lmmwImgSwapScheduleSync?.();
+        }, 60);
+    }
+
+    function registerWaitingNode(normUrl, node) {
+        if (!normUrl || !node || node.nodeType !== 1) return;
+        let set = waitingNodes.get(normUrl);
+        if (!set) {
+            set = new Set();
+            waitingNodes.set(normUrl, set);
+        }
+        set.add(node);
+    }
+
+    function flushWaitingNodes(normUrl, useProxy) {
+        const set = waitingNodes.get(normUrl);
+        waitingNodes.delete(normUrl);
+        if (!useProxy || destroyed) return;
+        if (set && set.size) {
+            set.forEach((el) => {
+                if (el && el.isConnected) queueNode(el);
+            });
+        }
+        // Also re-check live style nodes in rootDoc in case URL came from CSS text
+        const cs = rootDoc.getElementById('custom-style');
+        if (cs && cs.textContent && cs.textContent.includes(normUrl)) queueNode(cs);
+        scheduleSwapResync();
+    }
+
+    function ensureProbe(rawUrl, fromImgTag, node, skipDirect = false) {
+        const norm = normalizeCandidateUrl(rawUrl);
+        if (!norm) return;
+        const proxied = toProxyUrl(norm, fromImgTag);
+        if (!proxied) return;
+
+        const existing = urlDecision.get(norm);
+        if (existing === 'proxy') return;
+        if (existing === 'raw' && !skipDirect) return;
+
+        if (node) registerWaitingNode(norm, node);
+        if (probingUrls.has(norm)) return;
+        probingUrls.add(norm);
+
+        (async () => {
+            try {
+                if (!skipDirect) {
+                    const directOk = await probeImageLoad(norm, DIRECT_TIMEOUT_MS);
+                    if (destroyed) return;
+                    if (directOk) {
+                        urlDecision.set(norm, 'raw');
+                        flushWaitingNodes(norm, false);
+                        return;
+                    }
+                }
+                const proxyOk = await probeImageLoad(proxied, PROXY_TIMEOUT_MS);
+                if (destroyed) return;
+                if (proxyOk) {
+                    urlDecision.set(norm, 'proxy');
+                    flushWaitingNodes(norm, true);
+                } else {
+                    urlDecision.set(norm, 'raw');
+                    flushWaitingNodes(norm, false);
+                }
+            } finally {
+                probingUrls.delete(norm);
+            }
+        })();
+    }
+
+    function replaceEmbeddedUrls(text, ownerNode = null) {
         if (!text || !RAW_URL_RE.test(text)) return null;
         let changed = false;
         const next = text.replace(EMBED_URL_RE, (match, offset, full) => {
             const before = full.slice(Math.max(0, offset - 40), offset);
             if (/(?:wsrv\.nl|images\.weserv\.nl)\/\?[^"'()\s]*url=$/i.test(before)) return match;
-            const proxied = toProxyUrl(match, false);
+            const norm = normalizeCandidateUrl(match);
+            const proxied = toProxyUrl(norm, false);
             if (!proxied) return match;
-            changed = true;
-            return proxied;
+            const decision = urlDecision.get(norm);
+            if (decision === 'proxy') {
+                changed = true;
+                return proxied;
+            }
+            if (!decision) {
+                ensureProbe(norm, false, ownerNode, false);
+            }
+            return match;
         });
         return changed ? next : null;
     }
 
-    function replaceSrcset(srcset) {
+    function replaceSrcset(srcset, ownerNode = null) {
         if (!srcset || !ANY_HOST_RE.test(srcset)) return null;
         let changed = false;
         const next = srcset.split(',').map(part => {
             const trimmed = part.trim();
             if (!trimmed) return part;
             const segs = trimmed.split(/\s+/);
-            const proxied = toProxyUrl(segs[0], true);
+            const norm = normalizeCandidateUrl(segs[0]);
+            const proxied = toProxyUrl(norm, true);
             if (!proxied) return trimmed;
-            segs[0] = proxied;
-            changed = true;
-            return segs.join(' ');
+            const decision = urlDecision.get(norm);
+            if (decision === 'proxy') {
+                segs[0] = proxied;
+                changed = true;
+                return segs.join(' ');
+            }
+            if (!decision) {
+                ensureProbe(norm, true, ownerNode, false);
+            }
+            return trimmed;
         }).join(', ');
         return changed ? next : null;
     }
 
-    function bindImgFallback(img, origUrl) {
-        img.dataset.imgFixOrig = origUrl;
-        delete img.dataset.imgFixRetried;
+    function bindImgListeners(img, rawUrl) {
+        const norm = normalizeCandidateUrl(rawUrl);
+        if (!norm) return;
+        img.dataset.imgFixOrig = rawUrl;
         if (img.dataset.imgFixBound) return;
         img.dataset.imgFixBound = '1';
-        img.addEventListener('error', () => {
+
+        img.addEventListener('load', () => {
             const cur = img.getAttribute('src') || '';
-            const orig = img.dataset.imgFixOrig;
-            if (!orig || !isProxied(cur) || img.dataset.imgFixRetried === '1') return;
-            img.dataset.imgFixRetried = '1';
-            img.setAttribute('src', orig);
+            const orig = img.dataset.imgFixOrig || '';
+            if (orig && cur === orig && img.naturalWidth > 0) {
+                urlDecision.set(normalizeCandidateUrl(orig), 'raw');
+            }
+        });
+
+        img.addEventListener('error', () => {
+            if (destroyed) return;
+            const cur = img.getAttribute('src') || '';
+            const orig = img.dataset.imgFixOrig || '';
+            if (!orig) return;
+
+            if (isProxied(cur)) {
+                // 代理链接本身加载失败，立刻回退原链
+                if (img.dataset.imgFixRetried === '1') return;
+                img.dataset.imgFixRetried = '1';
+                urlDecision.set(normalizeCandidateUrl(orig), 'raw');
+                img.setAttribute('src', orig);
+                return;
+            }
+
+            // 原链接加载失败，立刻验证并切换代理
+            const normOrig = normalizeCandidateUrl(orig);
+            const proxied = toProxyUrl(normOrig, true);
+            if (!proxied) return;
+            if (urlDecision.get(normOrig) === 'proxy') {
+                delete img.dataset.imgFixRetried;
+                img.setAttribute('src', proxied);
+            } else {
+                ensureProbe(normOrig, true, img, true);
+            }
         });
     }
 
@@ -9482,29 +9639,39 @@ pruneUrls(new Set());dropThumbUrls();
             const src = node.getAttribute('src');
             let imgFixed = false;
             if (src && ANY_HOST_RE.test(src) && !isProxied(src)) {
-                if (!(node.dataset.imgFixRetried === '1' && node.dataset.imgFixOrig === src)) {
-                    const proxied = toProxyUrl(src, true);
-                    if (proxied) {
-                        bindImgFallback(node, src);
-                        node.setAttribute('src', proxied);
-                        stats.img++;
-                        imgFixed = true;
+                const norm = normalizeCandidateUrl(src);
+                const proxied = toProxyUrl(norm, true);
+                if (proxied) {
+                    bindImgListeners(node, src);
+                    if (node.complete && node.naturalWidth > 0) {
+                        urlDecision.set(norm, 'raw');
+                    } else if (urlDecision.get(norm) === 'proxy') {
+                        if (!(node.dataset.imgFixRetried === '1' && node.dataset.imgFixOrig === src)) {
+                            delete node.dataset.imgFixRetried;
+                            node.setAttribute('src', proxied);
+                            stats.img++;
+                            imgFixed = true;
+                        }
+                    } else if (node.complete && node.naturalWidth === 0) {
+                        ensureProbe(norm, true, node, true);
+                    } else if (!urlDecision.has(norm)) {
+                        ensureProbe(norm, true, node, false);
                     }
                 }
             }
-            const nextSrcset = replaceSrcset(node.getAttribute('srcset'));
+            const nextSrcset = replaceSrcset(node.getAttribute('srcset'), node);
             if (nextSrcset) {
                 node.setAttribute('srcset', nextSrcset);
                 if (!imgFixed) stats.img++;
             }
         } else if (tag === 'SOURCE') {
-            const nextSrcset = replaceSrcset(node.getAttribute('srcset'));
+            const nextSrcset = replaceSrcset(node.getAttribute('srcset'), node);
             if (nextSrcset) {
                 node.setAttribute('srcset', nextSrcset);
                 stats.img++;
             }
         } else if (tag === 'STYLE') {
-            const nextCss = replaceEmbeddedUrls(node.textContent);
+            const nextCss = replaceEmbeddedUrls(node.textContent, node);
             if (nextCss !== null) {
                 node.dataset.lmmwImgFixAt = String(Date.now());
                 node.textContent = nextCss;
@@ -9513,12 +9680,50 @@ pruneUrls(new Set());dropThumbUrls();
         }
 
         if (node.hasAttribute?.('style')) {
-            const nextStyle = replaceEmbeddedUrls(node.getAttribute('style'));
+            const nextStyle = replaceEmbeddedUrls(node.getAttribute('style'), node);
             if (nextStyle !== null) {
                 node.setAttribute('style', nextStyle);
                 stats.inline++;
             }
         }
+    }
+
+    function restoreProxiedInDoc(doc) {
+        if (!doc) return;
+        const unwrap = (text) => {
+            if (!text || !PROXY_HOST_RE.test(text)) return null;
+            let changed = false;
+            const next = text.replace(PROXY_EMBED_RE, (m, encoded) => {
+                try {
+                    const orig = decodeURIComponent(encoded);
+                    if (/^https?:\/\//i.test(orig)) {
+                        changed = true;
+                        return orig;
+                    }
+                } catch {}
+                return m;
+            });
+            return changed ? next : null;
+        };
+        try {
+            doc.querySelectorAll('img[data-img-fix-orig]').forEach((img) => {
+                const orig = img.dataset.imgFixOrig;
+                if (orig && isProxied(img.getAttribute('src') || '')) {
+                    img.setAttribute('src', orig);
+                }
+            });
+            doc.querySelectorAll('style').forEach((st) => {
+                const next = unwrap(st.textContent);
+                if (next !== null) {
+                    st.dataset.lmmwImgFixAt = String(Date.now());
+                    st.textContent = next;
+                }
+            });
+            doc.querySelectorAll('[style*="wsrv.nl"], [style*="images.weserv.nl"]').forEach((el) => {
+                const next = unwrap(el.getAttribute('style'));
+                if (next !== null) el.setAttribute('style', next);
+            });
+        } catch {}
     }
 
     function queueNode(node) {
@@ -9557,7 +9762,7 @@ pruneUrls(new Set());dropThumbUrls();
             if (batchStats.img) parts.push(`图片 ${batchStats.img}`);
             if (batchStats.style) parts.push(`样式表 ${batchStats.style}`);
             if (batchStats.inline) parts.push(`内联背景 ${batchStats.inline}`);
-            console.log(`[图床修复] 本次修复: ${parts.join(', ')}`);
+            console.log(`[图床修复] 本次按需修复: ${parts.join(', ')}`);
         }
     }
 
@@ -9639,12 +9844,21 @@ pruneUrls(new Set());dropThumbUrls();
     }
 
     lmmwFixCssUrls = (cssText) => {
-        const next = replaceEmbeddedUrls(cssText);
+        const next = replaceEmbeddedUrls(cssText, null);
         return next !== null ? next : cssText;
     };
-    lmmwFixSingleUrl = (u) => toProxyUrl(u, true) || u;
+    lmmwFixSingleUrl = (u) => {
+        const norm = normalizeCandidateUrl(u);
+        if (!norm) return u;
+        const proxied = toProxyUrl(norm, true);
+        if (!proxied) return u;
+        const decision = urlDecision.get(norm);
+        if (decision === 'proxy') return proxied;
+        if (!decision) ensureProbe(norm, true, null, false);
+        return u;
+    };
 
-    console.log('[图床修复] 启动');
+    console.log('[图床修复] 启动（原图优先 · 按需代理模式）');
     scanDoc(rootDoc);
     attachObserver(rootDoc);
     lmmwImgSwapScheduleSync?.();
@@ -9653,10 +9867,17 @@ pruneUrls(new Set());dropThumbUrls();
         destroyed = true;
         lmmwFixCssUrls = (cssText) => cssText;
         lmmwFixSingleUrl = (u) => u;
+        lmmwImgFixRev++;
         clearTimeout(batchTimer);
+        clearTimeout(notifySwapTimer);
+        activeTimers.forEach((tid) => clearTimeout(tid));
+        activeTimers.clear();
         pendingNodes.clear();
+        waitingNodes.clear();
+        probingUrls.clear();
         activeObservers.forEach(obs => { try { obs.disconnect(); } catch (e) {} });
         activeObservers.clear();
+        restoreProxiedInDoc(rootDoc);
         rootDoc.getElementById('catbox-fix-btn')?.remove();
     };
 
@@ -9666,6 +9887,7 @@ pruneUrls(new Set());dropThumbUrls();
                 if (stopFn) { try { stopFn(); } catch {} stopFn = null; }
                 lmmwFixCssUrls = (cssText) => cssText;
                 lmmwFixSingleUrl = (u) => u;
+                lmmwImgFixRev++;
                 lmmwImgSwapScheduleSync?.();
             };
         })();
