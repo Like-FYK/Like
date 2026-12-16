@@ -212,9 +212,8 @@
                 return output;
             }),
         };
-        const api = LMMW_ZOD_INNER;
-        api.z = api;
-        return api;
+        LMMW_ZOD_INNER.z = LMMW_ZOD_INNER;
+        return LMMW_ZOD_INNER;
     })();
 
     // ==================== 美化批量管理（批量移动 / 批量收藏 / 批量导出 / 批量删除） ====================
@@ -4670,11 +4669,9 @@ try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.aler
 }
 }
 function injectMenu(){swapHub.handlers['theme']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
-}
-}
 setTimeout(applyInjectedOverrides,1200);
-const menuTimer=setInterval(injectMenu,2000);
-const menuBoot=injectMenu();
+const menuTimer=0;
+const menuBoot=0;injectMenu();
 W.__ST_BGM_CLEANUP__=()=>{
 syncTimers.forEach(clearTimeout);bootTimers.forEach(clearTimeout);
 clearTimeout(menuBoot);clearInterval(mainPoll);clearInterval(menuTimer);
@@ -6406,11 +6403,9 @@ try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.aler
 }
 }
 function injectMenu(){swapHub.handlers['regex']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
-}
-}
 setTimeout(loadAndApply,1200);
 setTimeout(startObserver,1200);
-setInterval(injectMenu,2000);
+
 injectMenu();
 
                 })();
@@ -7577,7 +7572,8 @@ if(!rs)return[];
 const results=[],seen=new Set();
 const pats=[
 /(?:src|href)\s*=\s*["']\s*(https?:\/\/[^"'\s]+?)\s*["']/gi,
-/url\(\s*["']?\s*(https?:\/\/[^"')\s]+?)["']?\s*\)/gi
+/url\(\s*["']?\s*(https?:\/\/[^"')\s]+?)["']?\s*\)/gi,
+/!\[[^\]]*\]\(\s*(https?:\/\/[^)\s]+?)\s*\)/gi
 ];
 pats.forEach(p=>{
 let m;
@@ -7593,22 +7589,39 @@ results.push({url:u,hint:extractRegexHint(rs,m.index,tagSlice)});
 });
 return results;
 }
-let _wbCachedEntries = [];
+let _wbCache = { all: [], global: [], character: [], chat: [] };
 async function _loadWorldbookEntries() {
-const out = [];
 const th = W.TavernHelper || window.TavernHelper;
-const names = new Set();
+const scopes = { global: new Set(), character: new Set(), chat: new Set() };
 try {
-if (typeof th?.getGlobalWorldbookNames === 'function') (th.getGlobalWorldbookNames() || []).forEach(n => n && names.add(n));
-if (typeof th?.getChatWorldbookName === 'function') { const cn = th.getChatWorldbookName('current'); if (cn) names.add(cn); }
+if (typeof th?.getGlobalWorldbookNames === 'function') (th.getGlobalWorldbookNames() || []).forEach(n => n && scopes.global.add(n));
+else {
+const stCtx = W.SillyTavern?.getContext?.();
+const gSelected = stCtx?.world_info?.globalSelect || W.selected_world_info || [];
+if (Array.isArray(gSelected)) gSelected.forEach(n => n && scopes.global.add(n));
+}
+if (typeof th?.getChatWorldbookName === 'function') {
+const cn = th.getChatWorldbookName('current');
+if (cn) scopes.chat.add(cn);
+} else {
+const stCtx = W.SillyTavern?.getContext?.();
+const cn = stCtx?.chatMetadata?.world_info;
+if (cn) scopes.chat.add(cn);
+}
 if (typeof th?.getCharWorldbookNames === 'function') {
 const cw = th.getCharWorldbookNames('current');
-if (cw?.primary) names.add(cw.primary);
-if (Array.isArray(cw?.additional)) cw.additional.forEach(n => n && names.add(n));
+if (cw?.primary) scopes.character.add(cw.primary);
+if (Array.isArray(cw?.additional)) cw.additional.forEach(n => n && scopes.character.add(n));
+} else {
+const stCtx = W.SillyTavern?.getContext?.();
+const ch = stCtx?.characters?.[stCtx?.characterId];
+const primary = ch?.data?.extensions?.world || ch?.extensions?.world;
+if (primary) scopes.character.add(primary);
 }
-if (!names.size && typeof th?.getWorldbookNames === 'function') (th.getWorldbookNames() || []).slice(0, 20).forEach(n => n && names.add(n));
 } catch {}
-for (const wbName of names) {
+const allNames = new Set([...scopes.global, ...scopes.character, ...scopes.chat]);
+const byBook = new Map();
+for (const wbName of allNames) {
 try {
 let entries = null;
 if (typeof th?.getWorldbook === 'function') entries = await th.getWorldbook(wbName);
@@ -7620,19 +7633,40 @@ const raw = data?.entries;
 entries = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.values(raw) : []);
 }
 }
+const parsed = [];
 (entries || []).forEach((en, idx) => {
 if (!en || typeof en !== 'object' || !en.content) return;
 const title = en.name || en.comment || (Array.isArray(en.key) ? en.key.join(',') : en.key) || ('条目#' + idx);
-out.push({ id: wbName + '::' + (en.uid ?? idx), script_name: `[${wbName}] ${title}`, enabled: en.enabled !== false && en.disable !== true, replace_string: String(en.content), _source: '世界书' });
+parsed.push({
+id: wbName + '::' + (en.uid ?? idx),
+script_name: `[${wbName}] ${title}`,
+enabled: en.enabled !== false && en.disable !== true,
+replace_string: String(en.content),
 });
+});
+byBook.set(wbName, parsed);
 } catch {}
 }
-_wbCachedEntries = out;
-return out;
+const next = { all: [], global: [], character: [], chat: [] };
+const pushScope = (key, label) => {
+for (const wbName of scopes[key]) {
+(byBook.get(wbName) || []).forEach(it => {
+const item = { ...it, _source: label };
+next[key].push(item);
+next.all.push(item);
+});
+}
+};
+pushScope('global', '全局');
+pushScope('character', '角色');
+pushScope('chat', '聊天');
+_wbCache = next;
+return next;
 }
 function fetchRegexesBySource(source,debugLog){
-debugLog.push(`✓ 世界书缓存条目: ${_wbCachedEntries.length} 条`);
-return _wbCachedEntries;
+const list = _wbCache[source] || _wbCache.all || [];
+debugLog.push(`✓ 世界书(${source}): 有效条目 ${list.length} 条`);
+return list;
 }
 async function getAllImages(source){
 const debugLog=[`=== 读取来源: ${source} ===`];
@@ -7660,7 +7694,7 @@ ex.enabled=ex.enabled||enabled;
 }
 });
 });
-debugLog.push(`=== 汇总: ${unique.length} 条正则 · ${allImages.size} 张图片 ===`);
+debugLog.push(`=== 汇总: ${unique.length} 条世界书 · ${allImages.size} 张图片 ===`);
 const images=Array.from(allImages.values(),it=>({...it,scriptName:it.names[0],fullNames:it.names.join('、')}));
 return{images,regexCount:unique.length,debugLog};
 }
@@ -7795,7 +7829,7 @@ head.set(enc.encode(MAGIC));
 new DataView(head.buffer).setUint32(8,hb.length,true);
 const a=D.createElement('a');
 a.href=URL.createObjectURL(new Blob([head,hb,...blobs],{type:'application/octet-stream'}));
-a.download=`regex-img-pack-${new Date().toISOString().slice(0, 10)}.rispack`;
+a.download=`worldbook-img-pack-${new Date().toISOString().slice(0, 10)}.wispack`;
 D.body.appendChild(a);a.click();a.remove();
 setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 toast(`已导出 ${items.length} 项替换与 ${srcs.length} 条导入正则`);
@@ -7847,7 +7881,7 @@ if(ui?.host){try{ui.host.remove();}catch{}ui=null;}
 const host=D.createElement('div');
 host.setAttribute(TAG_ATTR,'1');
 const root=host.attachShadow({mode:'open'});
-root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div>${swapHub.switcherHtml('worldbook')}<div class="seg" id="seg"><button data-t="main" class="on">世界书图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索世界书名、条目名或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .rispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".rispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
+root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div>${swapHub.switcherHtml('worldbook')}<div class="seg" id="seg"><button data-t="main" class="on">世界书图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索世界书名、条目名或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .wispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".wispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
 const $=id=>root.getElementById(id);
 ui={
 host,ov:root.querySelector('.ov'),sheet:root.querySelector('.sheet'),toastEl:$('toast'),
@@ -7967,23 +8001,19 @@ getAllImages(currentSource)
 cachedOverrides=ov;
 cachedMetas=await IDB.metas(Object.values(ov).filter(e=>e?.k==='blob').map(e=>e.id));
 const hasImgRx=arr=>(arr||[]).filter(r=>(r.replace_string||r.replaceString)&&extractImagesFromRegex(r).length).length;
-const getter=W.getTavernRegexes||window.getTavernRegexes;
-let cG=0,cP=0,cC=0;
-if(typeof getter==='function'){
-try{cG=hasImgRx(getter({type:'global'}));}catch{}
-try{cP=hasImgRx(getter({type:'preset',name:'in_use'}));}catch{}
-try{cC=hasImgRx(getter({type:'character',name:'current'}));}catch{}
-}
+const cG=hasImgRx(_wbCache.global);
+const cC=hasImgRx(_wbCache.character);
+const cCh=hasImgRx(_wbCache.chat);
 const cI=hasImgRx(impList);
-const tabs=[['all','全部',cG+cP+cC+cI],['global','全局',cG],['preset','预设',cP],['character','角色',cC],['imported','导入',cI]];
+const tabs=[['all','全部',cG+cC+cCh+cI],['global','全局',cG],['character','角色',cC],['chat','聊天',cCh],['imported','导入',cI]];
 ui.srcBar.innerHTML=tabs.map(([id,lb,cnt])=>`<button class="src-pill${currentSource === id ? ' on' : ''}" data-src="${id}">${lb}<b>${cnt}</b></button>`).join('');
 Object.keys(cachedOverrides).forEach(u=>{
-if(!images.find(i=>i.url===u))images.push({url:u,scriptName:'(已移除正则)',hint:'',regexSource:'',enabled:true});
+if(!images.find(i=>i.url===u))images.push({url:u,scriptName:'(已移除条目)',hint:'',regexSource:'',enabled:true});
 });
 images.sort((a,b)=>(b.enabled!==false)-(a.enabled!==false)||(cachedOverrides[b.url]!==undefined)-(cachedOverrides[a.url]!==undefined));
 cachedImages=images;
 const repCnt=images.filter(i=>cachedOverrides[i.url]!==undefined).length;
-ui.subTtl.textContent=`${regexCount} 条正则 · ${images.length} 张图 · 已换 ${repCnt} 张`;
+ui.subTtl.textContent=`${regexCount} 条世界书 · ${images.length} 张图 · 已换 ${repCnt} 张`;
 ui.dbgBox.textContent=debugLog.join('\n');
 renderMainList();
 const curTab=ui.seg.querySelector('button.on')?.dataset.t;
@@ -8156,16 +8186,14 @@ try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.aler
 }
 }
 function injectMenu(){swapHub.handlers['worldbook']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
-}
-}
 setTimeout(loadAndApply,1200);
 setTimeout(startObserver,1200);
-setInterval(injectMenu,2000);
+
 injectMenu();
 
                 })();
             }
-if (!scriptStarted) {
+            if (!scriptStarted) {
                 scriptStarted = true;
                 (() => {
 
@@ -9401,7 +9429,7 @@ ex.enabled=ex.enabled||enabled;
 }
 });
 });
-debugLog.push(`=== 汇总: ${unique.length} 条正则 · ${allImages.size} 张图片 ===`);
+debugLog.push(`=== 汇总: ${unique.length} 个脚本 · ${allImages.size} 张图片 ===`);
 const images=Array.from(allImages.values(),it=>({...it,scriptName:it.names[0],fullNames:it.names.join('、')}));
 return{images,regexCount:unique.length,debugLog};
 }
@@ -9708,23 +9736,20 @@ getAllImages(currentSource)
 cachedOverrides=ov;
 cachedMetas=await IDB.metas(Object.values(ov).filter(e=>e?.k==='blob').map(e=>e.id));
 const hasImgRx=arr=>(arr||[]).filter(r=>(r.replace_string||r.replaceString)&&extractImagesFromRegex(r).length).length;
-const getter=W.getTavernRegexes||window.getTavernRegexes;
 let cG=0,cP=0,cC=0;
-if(typeof getter==='function'){
-try{cG=hasImgRx(getter({type:'global'}));}catch{}
-try{cP=hasImgRx(getter({type:'preset',name:'in_use'}));}catch{}
-try{cC=hasImgRx(getter({type:'character',name:'current'}));}catch{}
-}
+try{cG=hasImgRx(fetchRegexesBySource('global',[]));}catch{}
+try{cP=hasImgRx(fetchRegexesBySource('preset',[]));}catch{}
+try{cC=hasImgRx(fetchRegexesBySource('character',[]));}catch{}
 const cI=hasImgRx(impList);
 const tabs=[['all','全部',cG+cP+cC+cI],['global','全局',cG],['preset','预设',cP],['character','角色',cC],['imported','导入',cI]];
 ui.srcBar.innerHTML=tabs.map(([id,lb,cnt])=>`<button class="src-pill${currentSource === id ? ' on' : ''}" data-src="${id}">${lb}<b>${cnt}</b></button>`).join('');
 Object.keys(cachedOverrides).forEach(u=>{
-if(!images.find(i=>i.url===u))images.push({url:u,scriptName:'(已移除正则)',hint:'',regexSource:'',enabled:true});
+if(!images.find(i=>i.url===u))images.push({url:u,scriptName:'(已移除脚本)',hint:'',regexSource:'',enabled:true});
 });
 images.sort((a,b)=>(b.enabled!==false)-(a.enabled!==false)||(cachedOverrides[b.url]!==undefined)-(cachedOverrides[a.url]!==undefined));
 cachedImages=images;
 const repCnt=images.filter(i=>cachedOverrides[i.url]!==undefined).length;
-ui.subTtl.textContent=`${regexCount} 条正则 · ${images.length} 张图 · 已换 ${repCnt} 张`;
+ui.subTtl.textContent=`${regexCount} 个脚本 · ${images.length} 张图 · 已换 ${repCnt} 张`;
 ui.dbgBox.textContent=debugLog.join('\n');
 renderMainList();
 const curTab=ui.seg.querySelector('button.on')?.dataset.t;
@@ -9897,11 +9922,9 @@ try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.aler
 }
 }
 function injectMenu(){swapHub.handlers['script']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
-}
-}
 setTimeout(loadAndApply,1200);
 setTimeout(startObserver,1200);
-setInterval(injectMenu,2000);
+
 injectMenu();
 
                 })();
@@ -9935,36 +9958,81 @@ injectMenu();
     let mountCharManager = () => {};
 
     (() => {
-        const ctx = getStContext();
-        const eventOn = window.eventOn || ctx?.eventSource?.on?.bind(ctx.eventSource) || (() => ({ stop: () => {} }));
-        const eventOnButton = window.eventOnButton || (() => {});
-        const eventMakeLast = window.eventMakeLast || eventOn;
-        const eventRemoveListener = window.eventRemoveListener || (() => {});
-        const getButtonEvent = window.getButtonEvent || ((name) => name);
-        const tavern_events = window.tavern_events || ctx?.event_types || {};
-        const getScriptId = window.getScriptId || (() => MODULE_NAME);
-        const getVariables = window.getVariables || (() => ({}));
-        const replaceVariables = window.replaceVariables || (() => {});
-        const insertOrAssignVariables = window.insertOrAssignVariables || (() => {});
-        const substitudeMacros = window.substitudeMacros || ((s) => typeof ctx?.substituteParams === 'function' ? ctx.substituteParams(s) : s);
-        const triggerSlash = window.triggerSlash || (async () => '');
-        const getChatMessages = window.getChatMessages || (() => []);
-        const setChatMessages = window.setChatMessages || (async () => []);
-        const refreshOneMessage = window.refreshOneMessage || (async () => {});
-        const builtin = window.builtin || { copyText: async (t) => navigator.clipboard?.writeText?.(t) };
-        const errorCatched = window.errorCatched || ((fn) => (...args) => { try { return fn(...args); } catch (e) { console.error(e); } });
-        const getCurrentCharacterId = window.getCurrentCharacterId || (() => ctx?.characterId);
-        const getScriptButtons = window.getScriptButtons || (() => []);
-        const replaceScriptButtons = window.replaceScriptButtons || (() => {});
-        const updateScriptButtonsWith = window.updateScriptButtonsWith || (() => {});
-        const appendInexistentScriptButtons = window.appendInexistentScriptButtons || (() => {});
-        const getWorldbookNames = window.getWorldbookNames || (() => window.world_names || []);
-        const getWorldbook = window.getWorldbook || (async () => ({ entries: {} }));
-        const getCharWorldbookNames = window.getCharWorldbookNames || (() => ({}));
-        const getChatWorldbookName = window.getChatWorldbookName || (() => '');
-        const getGlobalWorldbookNames = window.getGlobalWorldbookNames || (() => []);
-        const deleteWorldbook = window.deleteWorldbook || (async () => false);
-        const updateWorldbookWith = window.updateWorldbookWith || (async () => {});
+        const eventOn = (evName, fn) => {
+            if (!evName || typeof fn !== 'function') return { stop: () => {} };
+            if (typeof window.eventOn === 'function') {
+                const res = window.eventOn(evName, fn);
+                if (res && typeof res.stop === 'function') return res;
+                return { stop: () => { try { window.eventRemoveListener?.(evName, fn); } catch {} } };
+            }
+            const c = getStContext();
+            if (c?.eventSource && typeof c.eventSource.on === 'function') {
+                c.eventSource.on(evName, fn);
+                return { stop: () => { try { c.eventSource.removeListener?.(evName, fn); c.eventSource.off?.(evName, fn); } catch {} } };
+            }
+            return { stop: () => {} };
+        };
+        const eventOnButton = (...args) => (typeof window.eventOnButton === 'function' ? window.eventOnButton(...args) : undefined);
+        const eventMakeLast = (evName, fn) => {
+            if (!evName || typeof fn !== 'function') return { stop: () => {} };
+            if (typeof window.eventMakeLast === 'function') {
+                const res = window.eventMakeLast(evName, fn);
+                if (res && typeof res.stop === 'function') return res;
+                return { stop: () => { try { window.eventRemoveListener?.(evName, fn); } catch {} } };
+            }
+            return eventOn(evName, fn);
+        };
+        const eventRemoveListener = (...args) => (typeof window.eventRemoveListener === 'function' ? window.eventRemoveListener(...args) : undefined);
+        const getButtonEvent = (name) => (typeof window.getButtonEvent === 'function' ? window.getButtonEvent(name) : name);
+        const tavern_events = new Proxy({}, {
+            get(_t, prop) {
+                const c = getStContext();
+                const src = window.tavern_events || c?.event_types || c?.eventTypes || {};
+                return src[prop];
+            },
+        });
+        const getScriptId = () => (typeof window.getScriptId === 'function' ? window.getScriptId() : MODULE_NAME);
+        const getVariables = (...args) => (typeof window.getVariables === 'function' ? window.getVariables(...args) : (typeof window.TavernHelper?.getVariables === 'function' ? window.TavernHelper.getVariables(...args) : {}));
+        const replaceVariables = (...args) => (typeof window.replaceVariables === 'function' ? window.replaceVariables(...args) : (typeof window.TavernHelper?.replaceVariables === 'function' ? window.TavernHelper.replaceVariables(...args) : undefined));
+        const insertOrAssignVariables = (...args) => (typeof window.insertOrAssignVariables === 'function' ? window.insertOrAssignVariables(...args) : (typeof window.TavernHelper?.insertOrAssignVariables === 'function' ? window.TavernHelper.insertOrAssignVariables(...args) : undefined));
+        const substitudeMacros = (s) => {
+            if (typeof window.substitudeMacros === 'function') return window.substitudeMacros(s);
+            const c = getStContext();
+            return typeof c?.substituteParams === 'function' ? c.substituteParams(s) : s;
+        };
+        const triggerSlash = (...args) => (typeof window.triggerSlash === 'function' ? window.triggerSlash(...args) : (typeof window.TavernHelper?.triggerSlash === 'function' ? window.TavernHelper.triggerSlash(...args) : Promise.resolve('')));
+        const getChatMessages = (...args) => (typeof window.getChatMessages === 'function' ? window.getChatMessages(...args) : (typeof window.TavernHelper?.getChatMessages === 'function' ? window.TavernHelper.getChatMessages(...args) : []));
+        const setChatMessages = (...args) => (typeof window.setChatMessages === 'function' ? window.setChatMessages(...args) : (typeof window.TavernHelper?.setChatMessages === 'function' ? window.TavernHelper.setChatMessages(...args) : Promise.resolve([])));
+        const refreshOneMessage = (...args) => (typeof window.refreshOneMessage === 'function' ? window.refreshOneMessage(...args) : (typeof window.TavernHelper?.refreshOneMessage === 'function' ? window.TavernHelper.refreshOneMessage(...args) : Promise.resolve()));
+        const builtin = {
+            copyText: async (t) => {
+                if (typeof window.builtin?.copyText === 'function') return window.builtin.copyText(t);
+                return navigator.clipboard?.writeText?.(t);
+            },
+        };
+        const errorCatched = (fn) => (...args) => {
+            try {
+                const res = fn(...args);
+                if (res && typeof res.catch === 'function') {
+                    res.catch((e) => console.error(`[${MODULE_NAME}] async error:`, e));
+                }
+                return res;
+            } catch (e) {
+                console.error(`[${MODULE_NAME}] error:`, e);
+            }
+        };
+        const getCurrentCharacterId = () => (typeof window.getCurrentCharacterId === 'function' ? window.getCurrentCharacterId() : getStContext()?.characterId);
+        const getScriptButtons = () => (typeof window.getScriptButtons === 'function' ? window.getScriptButtons() : []);
+        const replaceScriptButtons = (...args) => (typeof window.replaceScriptButtons === 'function' ? window.replaceScriptButtons(...args) : undefined);
+        const updateScriptButtonsWith = (...args) => (typeof window.updateScriptButtonsWith === 'function' ? window.updateScriptButtonsWith(...args) : undefined);
+        const appendInexistentScriptButtons = (...args) => (typeof window.appendInexistentScriptButtons === 'function' ? window.appendInexistentScriptButtons(...args) : undefined);
+        const getWorldbookNames = () => (typeof window.getWorldbookNames === 'function' ? window.getWorldbookNames() : (typeof window.TavernHelper?.getWorldbookNames === 'function' ? window.TavernHelper.getWorldbookNames() : (window.world_names || [])));
+        const getWorldbook = (...args) => (typeof window.getWorldbook === 'function' ? window.getWorldbook(...args) : (typeof window.TavernHelper?.getWorldbook === 'function' ? window.TavernHelper.getWorldbook(...args) : Promise.resolve({ entries: {} })));
+        const getCharWorldbookNames = (...args) => (typeof window.getCharWorldbookNames === 'function' ? window.getCharWorldbookNames(...args) : (typeof window.TavernHelper?.getCharWorldbookNames === 'function' ? window.TavernHelper.getCharWorldbookNames(...args) : {}));
+        const getChatWorldbookName = (...args) => (typeof window.getChatWorldbookName === 'function' ? window.getChatWorldbookName(...args) : (typeof window.TavernHelper?.getChatWorldbookName === 'function' ? window.TavernHelper.getChatWorldbookName(...args) : ''));
+        const getGlobalWorldbookNames = (...args) => (typeof window.getGlobalWorldbookNames === 'function' ? window.getGlobalWorldbookNames(...args) : (typeof window.TavernHelper?.getGlobalWorldbookNames === 'function' ? window.TavernHelper.getGlobalWorldbookNames(...args) : []));
+        const deleteWorldbook = (...args) => (typeof window.deleteWorldbook === 'function' ? window.deleteWorldbook(...args) : (typeof window.TavernHelper?.deleteWorldbook === 'function' ? window.TavernHelper.deleteWorldbook(...args) : Promise.resolve(false)));
+        const updateWorldbookWith = (...args) => (typeof window.updateWorldbookWith === 'function' ? window.updateWorldbookWith(...args) : (typeof window.TavernHelper?.updateWorldbookWith === 'function' ? window.TavernHelper.updateWorldbookWith(...args) : Promise.resolve()));
 
         // ---- 图床修复 ----
         (() => {
@@ -13286,7 +13354,23 @@ injectMenu();
                 if (!pluginSettings.repoRedactionEnabled) { unmountRepoRedaction(); return; }
                 if (stopFn) return;
                 stopFn = (() => {
-    const z = window.z || window.TavernHelper?.z || LMMW_ZOD;
+    const __zodCore = (typeof window.z?.object === 'function' && window.z)
+        || (typeof window.z?.z?.object === 'function' && window.z.z)
+        || (typeof window.TavernHelper?.z?.object === 'function' && window.TavernHelper.z)
+        || (typeof window.TavernHelper?.z?.z?.object === 'function' && window.TavernHelper.z.z)
+        || LMMW_ZOD;
+    const z = { z: __zodCore };
+    const SillyTavern = new Proxy(window.SillyTavern || {}, {
+        get(target, prop) {
+            const c = window.SillyTavern?.getContext?.();
+            if (c && prop in c) {
+                const v = c[prop];
+                return typeof v === 'function' ? v.bind(c) : v;
+            }
+            const v = target[prop];
+            return typeof v === 'function' ? v.bind(target) : v;
+        },
+    });
 function thCreateOwnedSelection({ enabled, resolveRoot, getIndex, rectangles, getPending, onPreview, onDone, onCancel }) {
   const bindings = new Map();
   let gesture = null;
@@ -14434,7 +14518,8 @@ function thCreateSettingsStore() {
   return {
     get: () => current,
     async load() {
-      const file = await thReadSettingsFile();
+      let file = null;
+      try { file = await thReadSettingsFile(); } catch (err) { console.warn('[名称替换] 读取配置文件失败，使用默认配置:', err); }
       if (file) { extensions[TH_STORAGE_KEY] = file; filePersisted = true; }
       const previous = stored();
       const legacy = previous ? null : await thFindLegacySettings(extensions);
@@ -18893,6 +18978,7 @@ async function it() {
         const btn = d.createElement('div');
         btn.id = REPO_MENU_ID;
         btn.className = 'list-group-item flex-container flexGap5 interactable';
+        btn.title = 'repo打码设置与开关';
         btn.innerHTML = '<i class="fa-solid fa-highlighter fa-fw"></i><span>repo打码</span>';
         btn.addEventListener('click', (ev) => { ev.stopPropagation(); ee().openSettings(); });
         menu.appendChild(btn);
@@ -19024,10 +19110,26 @@ async function it() {
                 if (!pluginSettings.avatarFocusEnabled) { unmountAvatarFocus(); return; }
                 if (stopFn) return;
                 stopFn = (() => {
-const stCtx = getStContext();
-const extension_settings = stCtx?.extensionSettings || (window.extension_settings = window.extension_settings || {});
+const getExtensionSettingsObj = () => {
+    const c = getStContext();
+    if (c?.extensionSettings) return c.extensionSettings;
+    if (window.extension_settings && typeof window.extension_settings === 'object') return window.extension_settings;
+    window.extension_settings = {};
+    return window.extension_settings;
+};
+const extension_settings = new Proxy({}, {
+    get(_t, prop) { return getExtensionSettingsObj()[prop]; },
+    set(_t, prop, val) { getExtensionSettingsObj()[prop] = val; return true; },
+    has(_t, prop) { return prop in getExtensionSettingsObj(); },
+    ownKeys() { return Reflect.ownKeys(getExtensionSettingsObj()); },
+    getOwnPropertyDescriptor(_t, prop) { return Object.getOwnPropertyDescriptor(getExtensionSettingsObj(), prop); },
+});
 const saveSettingsDebounced = () => triggerSaveSettings();
-const getRequestHeaders = (opts) => (typeof stCtx?.getRequestHeaders === 'function' ? stCtx.getRequestHeaders(opts) : getHeaders());
+const getRequestHeaders = (opts) => {
+    const c = getStContext();
+    if (typeof c?.getRequestHeaders === 'function') return c.getRequestHeaders(opts);
+    return getHeaders();
+};
 // Host-independent rules. Host event provenance and live gates: DEVELOPMENT.md.
 function adjustmentKey(owner, activeId) {
     return activeId ? owner + '::library::' + activeId : owner;
@@ -19445,9 +19547,13 @@ function isImageFile(file) {
 }
 
 async function loadOwnTemplate(name) {
-    if (templateCache.has(name)) return templateCache.get(name);
+    if (templateCache.has(name)) {
+        return templateCache.get(name);
+    }
     const html = LMMW_AF_TPL[name + '.html'] || LMMW_AF_TPL[name] || '';
-    if (!html.trim()) throw new Error(`${name}.html is empty`);
+    if (!html.trim()) {
+        throw new Error(`${name}.html is empty`);
+    }
     templateCache.set(name, html);
     return html;
 }
@@ -22032,20 +22138,19 @@ async function openToolsPanel() {
     }
 }
 
+let stafeMenuTimer = null;
 function installToolsMenuEntry() {
     if (!getSettings().showInWandMenu) {
         document.getElementById('stafe_tools_menu')?.remove();
         return;
     }
     const menu = document.getElementById('extensionsMenu') || document.getElementById('extensions_menu');
-    if (!menu) {
-        setTimeout(installToolsMenuEntry, 800);
-        return;
-    }
+    if (!menu) return;
     if (document.getElementById('stafe_tools_menu')) return;
     const button = document.createElement('div');
     button.id = 'stafe_tools_menu';
     button.className = 'list-group-item flex-container flexGap5 interactable';
+    button.title = '头像取景与头像库';
     button.innerHTML = '<i class="fa-solid fa-crop-simple fa-fw"></i><span>头像工具</span>';
     button.addEventListener('click', (e) => { e.stopPropagation(); void openToolsPanel(); });
     menu.append(button);
@@ -22074,7 +22179,14 @@ async function initialize() {
 }
 
 void initialize();
+stafeMenuTimer = setInterval(() => {
+    try {
+        installToolsMenuEntry();
+        if (!document.getElementById('stafe_settings')) void installSettingsPanel();
+    } catch {}
+}, 2000);
 return () => {
+    try { if (stafeMenuTimer) { clearInterval(stafeMenuTimer); stafeMenuTimer = null; } } catch {}
     try { document.querySelectorAll('#stafe_editor, #stafe_gallery, #stafe_settings, #stafe_tools, #stafe_replace_input, #stafe_tools_menu, #stafe_chat_refresh').forEach((el) => el.remove()); } catch {}
 };
 
