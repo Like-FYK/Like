@@ -2045,7 +2045,7 @@
             },
         });
 
-        openPopover(anchorEl, items, true);
+        openPopover(anchorEl, items);
     }
 
     function syncBgTileMenuButtons() {
@@ -2622,19 +2622,24 @@
                 closePopover();
             }
         };
-        const listEl = document.querySelector(`#${ROOT_ID} .ltm-list`);
+        const scrollEls = Array.from(new Set([
+            document.querySelector(`#${ROOT_ID} .ltm-list`),
+            anchorEl.closest?.('#bg_menu_content'),
+            anchorEl.closest?.('#bg_system'),
+            anchorDrawer,
+        ].filter(Boolean)));
         const onScroll = () => closePopover();
 
         setTimeout(() => {
             document.addEventListener('pointerdown', onDown, true);
             document.addEventListener('keydown', onKey, true);
-            listEl?.addEventListener('scroll', onScroll, { passive: true });
+            scrollEls.forEach((el) => el.addEventListener('scroll', onScroll, { passive: true }));
         }, 0);
 
         popoverCleanup = () => {
             document.removeEventListener('pointerdown', onDown, true);
             document.removeEventListener('keydown', onKey, true);
-            listEl?.removeEventListener('scroll', onScroll);
+            scrollEls.forEach((el) => el.removeEventListener('scroll', onScroll));
         };
     }
 
@@ -6338,6 +6343,24 @@ return'';
         const swapHub = {
             active: localStorage.getItem('lmmw_swap_last_mode') || 'theme',
             handlers: {},
+            isAnyOpen() {
+                return Object.values(this.handlers).some((h) => {
+                    try { return Boolean(h?.isOpen?.()); } catch { return false; }
+                });
+            },
+            closeAll() {
+                Object.values(this.handlers).forEach((h) => {
+                    try { h?.close?.(); } catch {}
+                });
+            },
+            toggle(modeId) {
+                closeWandMenu();
+                if (this.isAnyOpen()) {
+                    this.closeAll();
+                    return;
+                }
+                this.open(modeId || this.active);
+            },
             open(modeId) {
                 closeWandMenu();
                 const target = this.handlers[modeId] ? modeId : 'theme';
@@ -6379,10 +6402,10 @@ return'';
             b.className = 'list-group-item flex-container flexGap5 interactable';
             b.title = '一键换图（主题 / 正则 / 脚本）';
             b.innerHTML = '<i class="fa-solid fa-images fa-fw"></i><span>一键换图</span>';
-            b.addEventListener('click', (e) => { e.stopPropagation(); closeWandMenu(); swapHub.open(swapHub.active); });
+            b.addEventListener('click', (e) => { e.stopPropagation(); closeWandMenu(); swapHub.toggle(swapHub.active); });
             m.appendChild(b);
         };
-        lmmwRegistry.openImgSwap = () => swapHub.open(swapHub.active);
+        lmmwRegistry.openImgSwap = () => swapHub.toggle(swapHub.active);
         lmmwRegistry.syncImgSwapMenu = injectUnifiedSwapMenu;
 
         lmmwImgSwapScheduleSync = () => {
@@ -7366,7 +7389,7 @@ const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
 try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
 }
 }
-function injectMenu(){swapHub.handlers['theme']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
+function injectMenu(){swapHub.handlers['theme']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');},isOpen:()=>Boolean(ui?.ov?.classList.contains('open'))};}
 setTimeout(applyInjectedOverrides,1200);
 const menuTimer=0;
 const menuBoot=0;injectMenu();
@@ -8355,7 +8378,7 @@ const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
 try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
 }
 }
-function injectMenu(){swapHub.handlers['regex']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
+function injectMenu(){swapHub.handlers['regex']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');},isOpen:()=>Boolean(ui?.ov?.classList.contains('open'))};}
 const bootT1=setTimeout(loadAndApply,1200);
 const bootT2=setTimeout(startObserver,1200);
 injectMenu();
@@ -9314,7 +9337,7 @@ const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
 try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
 }
 }
-function injectMenu(){swapHub.handlers['script']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
+function injectMenu(){swapHub.handlers['script']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');},isOpen:()=>Boolean(ui?.ov?.classList.contains('open'))};}
 const bootT1=setTimeout(loadAndApply,1200);
 const bootT2=setTimeout(startObserver,1200);
 injectMenu();
@@ -11473,6 +11496,10 @@ pruneUrls(new Set());dropThumbUrls();
     };
 
     if (ui?.host?.isConnected) {
+      if (ui.ov.classList.contains('open') && ui.getTab?.() === vs.tab) {
+        ui.closeModal?.();
+        return;
+      }
       syncViewport(true);
       ui.ov.classList.add('open');
       ui.switchTab(vs.tab, vs.level);
@@ -12890,6 +12917,8 @@ pruneUrls(new Set());dropThumbUrls();
       ov,
       sheet,
       switchTab,
+      closeModal,
+      getTab: () => vs.tab,
       refresh: () => { if (ov.classList.contains('open')) renderActivePane(); },
       destroy: () => {
         hostDoc.removeEventListener('keydown', onKeyDown, true);
@@ -15577,6 +15606,8 @@ function thCreateSettingsUI(getSettings, saveSettings, onApply) {
   };
   return {
     open() { if (disposed || saving || exporting) return; imageAdjustmentViews.clear(); thHideThemeSurface(root); theme.prepare(); saveError = ''; saved = false; loadDraft(getSettings()); history = []; page = { name: 'home' }; root.hidden = false; viewport.refresh(); render(); theme.reveal(); },
+    close,
+    isOpen: () => !disposed && !root.hidden,
     destroy() { disposed = true; stopImageAdjustment?.(); stopSelectionState?.(); thAvatarChangeListeners.delete(avatarChanged); if (applyTimer !== null) doc.defaultView.clearTimeout(applyTimer); pendingImages.clear(); liveControls.clear(); theme.destroy(); viewport.destroy(); doc.removeEventListener('keydown', escape, true); root.remove(); },
   };
 }
@@ -19981,6 +20012,7 @@ async function it() {
           i = null;
         const open = () => {
           if (o) return;
+          if (i?.isOpen?.()) { i.close(); return; }
           i ??= at(e, t, () => { n(); r(); });
           i.open();
         };
@@ -23210,6 +23242,11 @@ function setTripleClickAction(val) {
 
 async function openToolsPanel() {
     closeWandMenu();
+    const existingPanel = document.getElementById('stafe_tools');
+    if (existingPanel && !existingPanel.hidden) {
+        closeToolsPanel();
+        return;
+    }
     if (toolsOpening || galleryBusy) return;
     toolsOpening = true;
     try {
@@ -23799,8 +23836,14 @@ return () => {
     };
 
     function createAdvancedColorPicker(initialColor, onChange, targetBtn) {
+        let wasSameBtn = false;
         const existing = doc.querySelectorAll('.cm-color-picker-advanced');
-        existing.forEach(el => el.remove());
+        existing.forEach(el => {
+            if (targetBtn && el._cmAnchor === targetBtn) wasSameBtn = true;
+            if (typeof el._cmClose === 'function') el._cmClose();
+            else el.remove();
+        });
+        if (wasSameBtn) return;
 
         const initC = parseColor(initialColor || '#ff0000');
         let hsv = rgbToHsv(initC.r, initC.g, initC.b);
@@ -23980,13 +24023,23 @@ return () => {
 
         container.onmousedown = (e) => e.stopPropagation();
 
+        const closePicker = () => {
+            container.remove();
+            doc.removeEventListener('mousedown', close);
+            doc.removeEventListener('keydown', onKey, true);
+        };
         const close = (e) => {
-            if (!container.contains(e.target) && e.target !== targetBtn) {
-                container.remove();
-                doc.removeEventListener('mousedown', close);
+            if (!container.contains(e.target) && e.target !== targetBtn && (!targetBtn || !targetBtn.contains(e.target))) {
+                closePicker();
             }
         };
-        setTimeout(() => doc.addEventListener('mousedown', close), 100);
+        const onKey = (e) => { if (e.key === 'Escape') closePicker(); };
+        container._cmAnchor = targetBtn || null;
+        container._cmClose = closePicker;
+        setTimeout(() => {
+            doc.addEventListener('mousedown', close);
+            doc.addEventListener('keydown', onKey, true);
+        }, 100);
 
         updateUI();
     }
@@ -27694,8 +27747,13 @@ return () => {
     };
 
     function showCardActionMenu(char, anchorBtn) {
-        doc.querySelectorAll('.cm-card-action-menu').forEach(el => el.remove());
-        if (!char || !anchorBtn) return;
+        let wasSameAnchor = false;
+        doc.querySelectorAll('.cm-card-action-menu').forEach(el => {
+            if (el._cmAnchor === anchorBtn) wasSameAnchor = true;
+            if (typeof el._cmClose === 'function') el._cmClose();
+            else el.remove();
+        });
+        if (wasSameAnchor || !char || !anchorBtn) return;
 
         const isBookmarked = !!(state.bookmarksEnabled && state.bookmarks && state.bookmarks[char.fileName]);
         const menu = doc.createElement('div');
@@ -27729,6 +27787,8 @@ return () => {
             doc.removeEventListener('touchstart', onOutside, true);
             doc.removeEventListener('keydown', onKey, true);
         };
+        menu._cmAnchor = anchorBtn;
+        menu._cmClose = close;
         const onOutside = (ev) => {
             if (!menu.contains(ev.target) && ev.target !== anchorBtn && !anchorBtn.contains(ev.target)) {
                 close();
@@ -33632,8 +33692,12 @@ return () => {
     }
 
     function showSortMenu() {
-        const existing = doc.querySelector('.cm-sort-menu');
-        if (existing) { existing.remove(); return; }
+        const existing = doc.querySelector('.cm-sort-menu:not(.cm-search-preset-menu)');
+        if (existing) {
+            if (typeof existing._cmClose === 'function') existing._cmClose();
+            else existing.remove();
+            return;
+        }
         const btn = doc.getElementById('cmSortMenuBtn');
         const rect = btn.getBoundingClientRect();
         const menu = doc.createElement('div');
@@ -33663,7 +33727,7 @@ return () => {
                 localStorage.setItem('cm_sort_by', state.sortBy);
                 localStorage.setItem('cm_sort_order', state.sortOrder);
                 renderView();
-                menu.remove();
+                closeSortMenu();
             };
             menu.appendChild(item);
         });
@@ -33676,13 +33740,22 @@ return () => {
         if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
         menu.style.left = left + 'px';
 
+        const closeSortMenu = () => {
+            menu.remove();
+            doc.removeEventListener('click', closeHandler);
+            doc.removeEventListener('keydown', onKey, true);
+        };
         const closeHandler = (e) => {
-            if (!menu.contains(e.target) && e.target !== btn) {
-                menu.remove();
-                doc.removeEventListener('click', closeHandler);
+            if (!menu.contains(e.target) && e.target !== btn && !btn.contains(e.target)) {
+                closeSortMenu();
             }
         };
-        setTimeout(() => doc.addEventListener('click', closeHandler), 0);
+        const onKey = (e) => { if (e.key === 'Escape') closeSortMenu(); };
+        menu._cmClose = closeSortMenu;
+        setTimeout(() => {
+            doc.addEventListener('click', closeHandler);
+            doc.addEventListener('keydown', onKey, true);
+        }, 0);
     }
 
     function getSearchPresets() {
@@ -33698,7 +33771,11 @@ return () => {
 
     function showSearchPresetMenu(anchor) {
         const existing = doc.querySelector('.cm-search-preset-menu');
-        if (existing) { existing.remove(); return; }
+        if (existing) {
+            if (typeof existing._cmClose === 'function') existing._cmClose();
+            else existing.remove();
+            return;
+        }
         const btn = anchor || doc.getElementById('cmSearchPresetBtn');
         if (!btn) return;
         const rect = btn.getBoundingClientRect();
@@ -33736,7 +33813,8 @@ return () => {
 
                         input.dispatchEvent(new Event('input'));
                     }
-                    menu.remove();
+                    if (typeof menu._cmClose === 'function') menu._cmClose();
+                    else menu.remove();
                 };
                 row.appendChild(term);
 
@@ -33778,18 +33856,30 @@ return () => {
 
         doc.body.appendChild(menu);
 
+        const closePresetMenu = () => {
+            menu.remove();
+            doc.removeEventListener('click', closeHandler);
+            doc.removeEventListener('keydown', onKey, true);
+        };
         const closeHandler = (e) => {
-            if (!menu.contains(e.target) && e.target !== btn) {
-                menu.remove();
-                doc.removeEventListener('click', closeHandler);
+            if (!menu.contains(e.target) && e.target !== btn && !btn.contains(e.target)) {
+                closePresetMenu();
             }
         };
-        setTimeout(() => doc.addEventListener('click', closeHandler), 0);
+        const onKey = (e) => { if (e.key === 'Escape') closePresetMenu(); };
+        menu._cmClose = closePresetMenu;
+        setTimeout(() => {
+            doc.addEventListener('click', closeHandler);
+            doc.addEventListener('keydown', onKey, true);
+        }, 0);
     }
 
     function renderSearchPresetMenu(menu) {
         const btn = doc.getElementById('cmSearchPresetBtn');
-        if (menu && menu.parentNode) menu.remove();
+        if (menu) {
+            if (typeof menu._cmClose === 'function') menu._cmClose();
+            else if (menu.parentNode) menu.remove();
+        }
         showSearchPresetMenu(btn);
     }
 
@@ -34428,7 +34518,11 @@ return () => {
 
     function showChatSortMenu(modal, sortBtn, renderList) {
         const existing = doc.querySelector('.cm-chat-sort-menu');
-        if (existing) { existing.remove(); return; }
+        if (existing) {
+            if (typeof existing._cmClose === 'function') existing._cmClose();
+            else existing.remove();
+            return;
+        }
 
         const rect = sortBtn.getBoundingClientRect();
         const menu = doc.createElement('div');
@@ -34462,27 +34556,34 @@ return () => {
                 state.chatHistorySortOrder = o.ord;
                 localStorage.setItem('cm_chat_history_sort_by', o.by);
                 localStorage.setItem('cm_chat_history_sort_order', o.ord);
-                sortBtn.style.opacity = '0.5';
-                sortBtn.style.borderColor = 'transparent';
-                menu.remove();
+                closeChatSortMenu();
                 renderList();
             };
             menu.appendChild(item);
         });
+
+        const closeChatSortMenu = () => {
+            menu.remove();
+            sortBtn.style.opacity = '0.5';
+            sortBtn.style.borderColor = 'transparent';
+            doc.removeEventListener('click', closeMenu);
+            doc.removeEventListener('keydown', onKey, true);
+        };
+        const closeMenu = (e) => {
+            if (!menu.contains(e.target) && e.target !== sortBtn && !sortBtn.contains(e.target)) {
+                closeChatSortMenu();
+            }
+        };
+        const onKey = (e) => { if (e.key === 'Escape') closeChatSortMenu(); };
+        menu._cmClose = closeChatSortMenu;
 
         sortBtn.style.opacity = '0.9';
         sortBtn.style.borderColor = 'var(--cm-border)';
         doc.body.appendChild(menu);
 
         setTimeout(function() {
-            doc.addEventListener('click', function closeMenu(e) {
-                if (!menu.contains(e.target) && e.target !== sortBtn) {
-                    menu.remove();
-                    sortBtn.style.opacity = '0.5';
-                    sortBtn.style.borderColor = 'transparent';
-                    doc.removeEventListener('click', closeMenu);
-                }
-            });
+            doc.addEventListener('click', closeMenu);
+            doc.addEventListener('keydown', onKey, true);
         }, 0);
     }
 
@@ -38346,7 +38447,9 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
             btn.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                openModal();
+                const m = doc.getElementById(MODAL_ID);
+                if (m && m.style.display === 'block') { closeWandMenu(); closeModal(); }
+                else openModal();
             });
             menu.prepend(btn);
         } else if (!menu.contains(btn)) {
@@ -38798,7 +38901,7 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
     }
 
     void init();
-    window.lmmwOpenCharManager = () => { try { openModal(); } catch (e) { console.error(e); } };
+    window.lmmwOpenCharManager = () => { try { const m = doc.getElementById(MODAL_ID); if (m && m.style.display === 'block') closeModal(); else openModal(); } catch (e) { console.error(e); } };
     lmmwRegistry.openCharManager = window.lmmwOpenCharManager;
     lmmwRegistry.syncCharManagerMenu = () => { try { createButton(); } catch {} };
     return () => {
