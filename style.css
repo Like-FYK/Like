@@ -2105,50 +2105,94 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
 #lmmw-bg-mgr.lmmw-bg-mgr {
     width: 100%;
     box-sizing: border-box;
-    margin: 6px 0 8px;
+    margin: 5px 0 6px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
 }
 
 #lmmw-bg-mgr .lmmw-bg-top {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 5px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     width: 100%;
+    padding: 3px;
+    box-sizing: border-box;
+    border-radius: 10px;
+    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor, #ccc) 10%, transparent);
+}
+
+#lmmw-bg-mgr .lmmw-bg-top[hidden] {
+    display: none !important;
 }
 
 #lmmw-bg-mgr .lmmw-bg-btn {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    gap: 4px;
-    height: 30px;
-    min-width: 0 !important;
-    width: 100% !important;
-    padding: 0 6px !important;
-    margin: 0 !important;
-    font-size: 0.78em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 27px;
+    min-width: 0;
+    padding: 0 9px;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.78;
+    font: inherit;
+    font-size: 0.76em;
     font-weight: 500;
-    border-radius: 8px;
     white-space: nowrap;
     overflow: hidden;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease, color 0.14s ease;
+}
+
+#lmmw-bg-mgr .lmmw-bg-btn[hidden] {
+    display: none !important;
+}
+
+#lmmw-bg-mgr .lmmw-bg-btn:hover {
+    opacity: 1;
+    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 9%, transparent);
+}
+
+#lmmw-bg-mgr .lmmw-bg-bind-cur-btn {
+    flex: 1 1 auto;
+    justify-content: flex-start;
+}
+
+#lmmw-bg-mgr .lmmw-bg-bind-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#lmmw-bg-mgr .lmmw-bg-upload-btn,
+#lmmw-bg-mgr .lmmw-bg-fallback-batch {
+    flex: 0 0 auto;
 }
 
 #lmmw-bg-mgr .lmmw-bg-btn.ltm-btn-active {
-    border-color: var(--SmartThemeQuoteColor, currentColor) !important;
-    color: var(--SmartThemeQuoteColor, inherit) !important;
-    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 16%, transparent) !important;
+    opacity: 1;
+    border-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 40%, transparent);
+    color: var(--SmartThemeQuoteColor, inherit);
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 13%, transparent);
+    font-weight: 600;
 }
 
 #lmmw-bg-mgr .lmmw-bg-batch-bar {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 7px 8px;
+    gap: 5px;
+    padding: 6px 8px;
     border-radius: 10px;
-    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 10%, rgba(128, 128, 128, 0.12));
-    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.32));
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 28%, transparent);
 }
 
 #lmmw-bg-mgr .lmmw-bg-batch-bar[hidden] {
@@ -2163,7 +2207,7 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
 }
 
 #lmmw-bg-mgr .lmmw-bg-batch-count {
-    font-size: 0.8em;
+    font-size: 0.78em;
     font-weight: 600;
     color: var(--SmartThemeQuoteColor, inherit);
     white-space: nowrap;
@@ -2176,29 +2220,71 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
 }
 
 #lmmw-bg-mgr .lmmw-bg-mini {
-    height: 26px;
-    padding: 0 8px !important;
-    margin: 0 !important;
-    min-width: 0 !important;
-    width: auto !important;
-    font-size: 0.76em;
-    border-radius: 6px;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
+    height: 25px;
+    padding: 0 8px;
+    margin: 0;
+    min-width: 0;
+    width: auto;
+    font: inherit;
+    font-size: 0.74em;
+    border-radius: 7px;
+    border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor, #ccc) 14%, transparent);
+    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 7%, transparent);
+    color: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     gap: 4px;
     white-space: nowrap;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+#lmmw-bg-mgr .lmmw-bg-mini:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--SmartThemeBodyColor, #fff) 13%, transparent);
+}
+
+#lmmw-bg-mgr .lmmw-bg-mini:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
 }
 
 #lmmw-bg-mgr .lmmw-bg-batch-actions {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 5px;
+    gap: 4px;
 }
 
 #lmmw-bg-mgr .lmmw-bg-batch-actions .lmmw-bg-mini {
-    width: 100% !important;
-    height: 28px;
+    width: 100%;
+    height: 27px;
+}
+
+#lmmw-bg-mgr .ltm-batch-danger {
+    color: #e05d5d !important;
+}
+
+.bg_example:has(> .lmmw-bg-bound-badge) {
+    position: relative;
+}
+
+.bg_example > .lmmw-bg-bound-badge {
+    position: absolute;
+    left: 4px;
+    bottom: 22px;
+    z-index: 4;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: rgba(18, 18, 22, 0.72);
+    color: var(--SmartThemeQuoteColor, #f5c969);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9.5px;
+    pointer-events: none;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
 .lmmw-bg-batch-mode .bg_example {
@@ -2217,16 +2303,16 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
     top: 5px;
     left: 5px;
     z-index: 6;
-    width: 21px;
-    height: 21px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.88);
+    border: 1.5px solid rgba(255, 255, 255, 0.85);
     background: rgba(0, 0, 0, 0.45);
     color: transparent;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
+    font-size: 10.5px;
     pointer-events: none;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
