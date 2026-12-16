@@ -1298,6 +1298,7 @@
     const BG_TILE_BTN_CLS = 'lmmw-bg-tile-menu-btn';
     let bgBatchMode = false;
     let bgNativeClickHint = false;
+    let bgNativeHasSignal = false;
     let bgProgrammaticClick = false;
     const selectedBgFiles = new Set();
     const bgClickedInNative = new Set();
@@ -1484,16 +1485,35 @@
         return m ? Number(m[1]) : null;
     }
 
-    function isNativeBatchActive(drawer, toggleBtn) {
+    function stripLmmwClassNames(el) {
+        if (!el) return '';
+        return String(el.className || '')
+            .split(/\s+/)
+            .filter((c) => c && !c.startsWith('lmmw-') && !c.startsWith('ltm-'))
+            .join(' ');
+    }
+
+    function getNativeBatchSignal(drawer, toggleBtn) {
         if (!drawer || !toggleBtn || !isBgDrawerOpen(drawer)) return false;
         if (parseNativeBatchCount(toggleBtn) !== null) return true;
-        const cls = String(toggleBtn.className || '');
-        if (/\b(active|toggled|is-active|editing|batch-active|bulk-active|selecting)\b/i.test(cls)) return true;
+        const cls = stripLmmwClassNames(toggleBtn);
+        if (/\b(active|toggled|is-active|editing|batch-active|bulk-active|selecting|selected)\b/i.test(cls)) return true;
         if (toggleBtn.getAttribute('aria-pressed') === 'true' || toggleBtn.dataset?.active === 'true' || toggleBtn.dataset?.editing === 'true') return true;
-        const drawerCls = `${drawer.className || ''} ${drawer.querySelector('#bg_menu_content')?.className || ''} ${drawer.querySelector('#bg_system')?.className || ''}`;
+        const drawerCls = [drawer, drawer.querySelector('#bg_menu_content'), drawer.querySelector('#bg_system')]
+            .map(stripLmmwClassNames)
+            .join(' ');
         if (/\b(batch|bulk|multi|select|selecting|edit)[-_]?(mode|active|selecting|on)\b/i.test(drawerCls)) return true;
         if (drawer.dataset?.batchMode === 'true' || drawer.dataset?.selectMode === 'true') return true;
-        return bgNativeClickHint;
+        return false;
+    }
+
+    function isNativeBatchActive(drawer, toggleBtn) {
+        if (!drawer || !toggleBtn || !isBgDrawerOpen(drawer)) return false;
+        if (getNativeBatchSignal(drawer, toggleBtn)) {
+            bgNativeHasSignal = true;
+            return true;
+        }
+        return bgNativeHasSignal ? false : bgNativeClickHint;
     }
 
     function getTileFingerprint(tile) {
@@ -2031,7 +2051,7 @@
     function syncBgTileMenuButtons() {
         const drawer = getBgDrawerEl();
         if (!drawer || !isBgDrawerOpen(drawer)) return;
-        if (!drawer.classList.contains('lmmw-bg-enhanced')) drawer.classList.add('lmmw-bg-enhanced');
+        if (drawer.getAttribute('data-lmmw-bg-enhanced') !== '1') drawer.setAttribute('data-lmmw-bg-enhanced', '1');
         for (const tile of getNativeBgTiles(false)) {
             const file = getBgFileFromTile(tile);
             if (!file) continue;
@@ -2068,8 +2088,12 @@
 
     function updateBgBatchBarUI() {
         const drawer = getBgDrawerEl();
-        if (drawer && drawer.classList.contains('lmmw-bg-batch-mode') !== bgBatchMode) {
-            drawer.classList.toggle('lmmw-bg-batch-mode', bgBatchMode);
+        if (drawer) {
+            const hasAttr = drawer.getAttribute('data-lmmw-bg-bm') === '1';
+            if (hasAttr !== bgBatchMode) {
+                if (bgBatchMode) drawer.setAttribute('data-lmmw-bg-bm', '1');
+                else drawer.removeAttribute('data-lmmw-bg-bm');
+            }
         }
         const mgr = document.getElementById(BG_MGR_ID);
         if (!mgr) return;
@@ -2173,11 +2197,12 @@
         const toggleBtn = findNativeBgBatchToggle(drawer);
         bgNativeToggleEl = toggleBtn;
         if (toggleBtn && (e.target === toggleBtn || toggleBtn.contains(e.target))) {
-            const willEnter = !isNativeBatchActive(drawer, toggleBtn);
+            const wasActive = bgBatchMode || getNativeBatchSignal(drawer, toggleBtn);
+            const willEnter = !wasActive;
             if (willEnter) captureBgBaselines();
             bgNativeClickHint = willEnter;
-            scheduleBgManagerSync(40);
-            setTimeout(() => syncBgManagerState(), 180);
+            scheduleBgManagerSync(25);
+            setTimeout(() => syncBgManagerState(), 140);
             return;
         }
 
@@ -2348,6 +2373,7 @@
         if (bgSyncTimer) { clearTimeout(bgSyncTimer); bgSyncTimer = 0; }
         bgBatchMode = false;
         bgNativeClickHint = false;
+        bgNativeHasSignal = false;
         selectedBgFiles.clear();
         bgClickedInNative.clear();
         bgNativeToggleEl = null;
@@ -2359,6 +2385,8 @@
             bgCaptureBoundEl = null;
         }
         const drawer = getBgDrawerEl();
+        drawer?.removeAttribute('data-lmmw-bg-enhanced');
+        drawer?.removeAttribute('data-lmmw-bg-bm');
         drawer?.classList.remove('lmmw-bg-enhanced', 'lmmw-bg-batch-mode');
         document.querySelectorAll('[data-lmmw-bg-native-ctrl]').forEach((el) => el.removeAttribute('data-lmmw-bg-native-ctrl'));
         document.querySelectorAll(`.${BG_TILE_BTN_CLS}`).forEach((el) => el.remove());
@@ -2425,6 +2453,10 @@
                     const target = m.target;
                     if (target?.closest?.(`#${BG_MGR_ID}`)) continue;
                     if (target?.classList?.contains(BG_TILE_BTN_CLS) || target?.closest?.(`.${BG_TILE_BTN_CLS}`)) continue;
+                    if (m.type === 'childList') {
+                        const nodes = [...m.addedNodes, ...m.removedNodes];
+                        if (nodes.length && nodes.every((n) => n.nodeType === 1 && (n.id === BG_MGR_ID || n.classList?.contains(BG_TILE_BTN_CLS)))) continue;
+                    }
                     scheduleBgManagerSync(40);
                     break;
                 }

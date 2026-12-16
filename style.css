@@ -2190,11 +2190,11 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
     position: relative;
 }
 
-.lmmw-bg-enhanced:not(.lmmw-bg-batch-mode) .bg_example [data-lmmw-bg-native-ctrl="1"] {
+[data-lmmw-bg-enhanced="1"]:not([data-lmmw-bg-bm="1"]) .bg_example [data-lmmw-bg-native-ctrl="1"] {
     display: none !important;
 }
 
-.lmmw-bg-batch-mode .bg_example .lmmw-bg-tile-menu-btn {
+[data-lmmw-bg-bm="1"] .bg_example .lmmw-bg-tile-menu-btn {
     display: none !important;
 }
 
