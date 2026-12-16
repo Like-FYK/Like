@@ -174,7 +174,7 @@
             };
             return schema;
         };
-        return {
+        const LMMW_ZOD_INNER = {
             string: () => makeSchema((value) => (value == null ? '' : String(value))),
             number: () => makeSchema((value) => {
                 const number = Number(value);
@@ -212,6 +212,9 @@
                 return output;
             }),
         };
+        const api = LMMW_ZOD_INNER;
+        api.z = api;
+        return api;
     })();
 
     // ==================== 美化批量管理（批量移动 / 批量收藏 / 批量导出 / 批量删除） ====================
@@ -2841,6 +2844,53 @@
         let themeStarted = false;
         let regexStarted = false;
         let scriptStarted = false;
+        let wbStarted = false;
+        const SWAP_MODES = [
+            { id: 'theme', label: '主题' },
+            { id: 'regex', label: '正则' },
+            { id: 'worldbook', label: '世界书' },
+            { id: 'script', label: '脚本' },
+        ];
+        const swapHub = {
+            active: localStorage.getItem('lmmw_swap_last_mode') || 'theme',
+            handlers: {},
+            open(modeId) {
+                const target = this.handlers[modeId] ? modeId : 'theme';
+                this.active = target;
+                try { localStorage.setItem('lmmw_swap_last_mode', target); } catch {}
+                Object.entries(this.handlers).forEach(([k, h]) => {
+                    if (k !== target) { try { h.close?.(); } catch {} }
+                });
+                this.handlers[target]?.open?.();
+            },
+            switcherHtml(curId) {
+                return `<div class="lmmw-sw-bar" style="flex:none;display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:0 16px 8px;padding:3px;border-radius:999px;background:var(--fs)">` +
+                    SWAP_MODES.map((m) =>
+                        `<button type="button" data-lmmw-sw="${m.id}" style="height:30px;border-radius:999px;font-size:12.5px;font-weight:700;${m.id === curId ? 'background:var(--acc);color:var(--accfg);box-shadow:var(--sh)' : 'color:var(--mut)'}">${m.label}</button>`
+                    ).join('') + `</div>`;
+            },
+            bindSwitcher(rootEl) {
+                rootEl.querySelectorAll('[data-lmmw-sw]').forEach((b) => {
+                    b.onclick = () => this.open(b.dataset.lmmwSw);
+                });
+            },
+        };
+        let unifiedMenuTimer = null;
+        const injectUnifiedSwapMenu = () => {
+            if (!pluginSettings.imgSwapEnabled) {
+                document.getElementById('lmmw-unified-imgswap-btn')?.remove();
+                return;
+            }
+            const m = document.getElementById('extensionsMenu') || document.getElementById('extensions_menu');
+            if (!m || document.getElementById('lmmw-unified-imgswap-btn')) return;
+            const b = document.createElement('div');
+            b.id = 'lmmw-unified-imgswap-btn';
+            b.className = 'list-group-item flex-container flexGap5 interactable';
+            b.title = '一键换图（主题 / 正则 / 世界书 / 脚本）';
+            b.innerHTML = '<i class="fa-solid fa-images fa-fw"></i><span>一键换图</span>';
+            b.addEventListener('click', (e) => { e.stopPropagation(); swapHub.open(swapHub.active); });
+            m.appendChild(b);
+        };
 
         lmmwImgSwapScheduleSync = () => {
             try { document.getElementById('customCSS')?.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
@@ -4302,7 +4352,7 @@ if(ui?.host){try{ui.host.remove();}catch{}ui=null;}
 const host=D.createElement('div');
 host.setAttribute(TAG_ATTR,'1');
 const root=host.attachShadow({mode:'open'});
-root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib${isDevMode ? ' on' : ''}" id="devBtn" title="创作模式">${ICON.code}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div><div class="seg" id="seg"><button data-t="main" class="on">主题槽位</button><button data-t="presets">预设管理</button><button data-t="storage">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索部位名称、选择器或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-presets"><section class="card"><h3>当前主题预设方案</h3><p class="hint">将当前主题的图片替换组合保存为预设，可随时一键切换不同风格套装。</p><button class="btn wide" id="addPresetBtn">+ 保存当前配置为新预设</button><div id="presetList" style="display:flex;flex-direction:column;gap:8px"></div></section></div><div class="pane" id="p-storage"><section class="card"><h3>主题换图包导出 / 导入</h3><p class="hint">打包当前主题所有本地替换图、外链及头像绑定为 .bgmpack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出主题包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入主题包</button></div><input type="file" id="packFile" accept=".bgmpack" hidden></section><section class="card" id="storageCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
+root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib${isDevMode ? ' on' : ''}" id="devBtn" title="创作模式">${ICON.code}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div>${swapHub.switcherHtml('theme')}<div class="seg" id="seg"><button data-t="main" class="on">主题槽位</button><button data-t="presets">预设管理</button><button data-t="storage">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索部位名称、选择器或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-presets"><section class="card"><h3>当前主题预设方案</h3><p class="hint">将当前主题的图片替换组合保存为预设，可随时一键切换不同风格套装。</p><button class="btn wide" id="addPresetBtn">+ 保存当前配置为新预设</button><div id="presetList" style="display:flex;flex-direction:column;gap:8px"></div></section></div><div class="pane" id="p-storage"><section class="card"><h3>主题换图包导出 / 导入</h3><p class="hint">打包当前主题所有本地替换图、外链及头像绑定为 .bgmpack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出主题包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入主题包</button></div><input type="file" id="packFile" accept=".bgmpack" hidden></section><section class="card" id="storageCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
 const $=id=>root.getElementById(id);
 ui={
 host,ov:root.querySelector('.ov'),sheet:root.querySelector('.sheet'),toastEl:$('toast'),
@@ -4313,6 +4363,7 @@ modeSeg:$('modeSeg'),tiles:$('tiles'),picks:root.querySelectorAll('#picks input'
 imgFile:$('imgFile'),packFile:$('packFile'),
 };
 D.body.appendChild(host);
+swapHub.bindSwitcher(root);
 paintUI(ui);
 renderLookSection(ui);
 let toastT=0;
@@ -4618,26 +4669,12 @@ const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
 try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
 }
 }
-function injectMenu(){
-const docs=[D];
-if(document!==D)docs.push(document);
-for(const doc of docs){
-const m=doc.getElementById('extensionsMenu')||doc.getElementById('extensions_menu');
-if(m&&!doc.getElementById(MENU_BTN_ID)){
-const b=doc.createElement('div');
-b.id=MENU_BTN_ID;
-b.setAttribute(TAG_ATTR,'1');
-b.className='list-group-item flex-container flexGap5 interactable';
-b.title=SCRIPT_NAME;
-b.innerHTML=`<i class="fa-solid fa-paw"></i><span>${SCRIPT_NAME}</span>`;
-b.addEventListener('click',e=>{e.stopPropagation();openModal();});
-m.appendChild(b);
-}
+function injectMenu(){swapHub.handlers['theme']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
 }
 }
 setTimeout(applyInjectedOverrides,1200);
 const menuTimer=setInterval(injectMenu,2000);
-const menuBoot=setTimeout(injectMenu,400);
+const menuBoot=injectMenu();
 W.__ST_BGM_CLEANUP__=()=>{
 syncTimers.forEach(clearTimeout);bootTimers.forEach(clearTimeout);
 clearTimeout(menuBoot);clearInterval(mainPoll);clearInterval(menuTimer);
@@ -6060,7 +6097,7 @@ if(ui?.host){try{ui.host.remove();}catch{}ui=null;}
 const host=D.createElement('div');
 host.setAttribute(TAG_ATTR,'1');
 const root=host.attachShadow({mode:'open'});
-root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div><div class="seg" id="seg"><button data-t="main" class="on">正则图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索正则名、备注或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .rispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".rispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
+root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div>${swapHub.switcherHtml('regex')}<div class="seg" id="seg"><button data-t="main" class="on">正则图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索正则名、备注或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .rispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".rispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
 const $=id=>root.getElementById(id);
 ui={
 host,ov:root.querySelector('.ov'),sheet:root.querySelector('.sheet'),toastEl:$('toast'),
@@ -6071,6 +6108,7 @@ modeSeg:$('modeSeg'),tiles:$('tiles'),picks:root.querySelectorAll('#picks input'
 imgFile:$('imgFile'),rxFile:$('rxFile'),packFile:$('packFile'),
 };
 D.body.appendChild(host);
+swapHub.bindSwitcher(root);
 paintUI(ui);
 renderLookSection(ui);
 let toastT=0;
@@ -6367,31 +6405,1767 @@ const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
 try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
 }
 }
-function injectMenu(){
-const docs=[D];
-if(document!==D)docs.push(document);
-for(const doc of docs){
-const m=doc.getElementById('extensionsMenu')||doc.getElementById('extensions_menu');
-if(m&&!doc.getElementById(MENU_BTN_ID)){
-const b=doc.createElement('div');
-b.id=MENU_BTN_ID;
-b.setAttribute(TAG_ATTR,'1');
-b.className='list-group-item flex-container flexGap5 interactable';
-b.title=SCRIPT_NAME;
-b.innerHTML=`<i class="fa-solid fa-wand-magic-sparkles"></i><span>${SCRIPT_NAME}</span>`;
-b.addEventListener('click',e=>{e.stopPropagation();openModal();});
-m.appendChild(b);
-}
+function injectMenu(){swapHub.handlers['regex']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
 }
 }
 setTimeout(loadAndApply,1200);
 setTimeout(startObserver,1200);
 setInterval(injectMenu,2000);
-setTimeout(injectMenu,400);
+injectMenu();
 
                 })();
             }
-            if (!scriptStarted) {
+            if (!wbStarted) {
+                wbStarted = true;
+                (() => {
+
+const SCRIPT_NAME='世界书换图';
+const SCRIPT_PREFIX='ST_WIS_v1';
+const TAG_ATTR='data-wis-ui';
+const OVERRIDE_CSS_ID='wis-override-css';
+const MENU_BTN_ID='wis-btn-v1';
+const DB_NAME='ST_WorldbookImgSwap_DB';
+const STORE_NAME='image_overrides';
+const MAGIC='WISPACK1';
+const NEW_STORES=['regex_sources','maps','blobs','bmeta','thumbs','kv'];
+const MAP_KEY='overrides';
+const PRESETS=[
+{id:'rose',name:'玫瑰',l:['#f1eaed','#fbf9fa','#2b282a','#4a4a4f'],d:['#242123','#2d2a2c','#f1eaed','#efe3e7']},
+{id:'mist',name:'雾蓝',l:['#e9eef3','#f7f9fb','#232b33','#3f5a75'],d:['#1b2128','#242c35','#e6edf3','#9cc0e4']},
+{id:'matcha',name:'抹茶',l:['#ebf0e8','#f8faf6','#252b24','#4f6b4a'],d:['#1c211b','#252b24','#e8efe5','#a9cf9f']},
+{id:'latte',name:'奶茶',l:['#f1e9e0','#fbf7f2','#2e2620','#8a5a3c'],d:['#241e19','#2e2721','#f1e8de','#e0b48f']},
+{id:'lavender',name:'薰衣草',l:['#ece8f3','#faf8fd','#292433','#6a55a3'],d:['#1f1c28','#292535','#ebe6f5','#b9a6ee']},
+{id:'teal',name:'青瓷',l:['#e6f0ef','#f6fafa','#1f2b2b','#2f7a78'],d:['#182120','#212c2b','#e2efee','#7fd3cf']},
+{id:'sunset',name:'落日',l:['#f6ebe4','#fffaf6','#33241d','#d4623a'],d:['#221916','#2d221e','#f5e8e1','#ff9a73']},
+{id:'graphite',name:'石墨',l:['#ebebeb','#fafafa','#1f1f1f','#1f1f1f'],d:['#141414','#1e1e1e','#ececec','#ffffff']},
+];
+const PICKS=['背景','卡片','文字','强调'];
+const OPT_MODES=[
+{id:'smart',name:'智能高保真（推荐）'},
+{id:'compact',name:'极致省空间'},
+{id:'original',name:'无损原图'},
+];
+let D=document;
+try{if(window.parent&&window.parent.document)D=window.parent.document;}catch{}
+const W=D.defaultView||window;
+const store={
+raw:k=>{try{return localStorage.getItem(k);}catch{return null;}},
+setRaw:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);}catch{}},
+json:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d;}catch{return d;}},
+setJson:(k,v)=>store.setRaw(k,JSON.stringify(v)),
+};
+const isObj=o=>o&&typeof o==='object'&&!Array.isArray(o);
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));
+const fmtBytes=b=>b>=1048576?(b/1048576).toFixed(2)+' MB':b>=1024?Math.round(b/1024)+' KB':(b||0)+' B';
+const hexLum=h=>{const n=parseInt(h.slice(1),16);return(0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255))/255;};
+const I=(d,s=18)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON={
+moon:I('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',20),
+sun:I('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',20),
+x:I('<path d="M6 6l12 12M18 6L6 18"/>',20),
+search:I('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',16),
+crop:I('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',15),
+img:I('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/>',15),
+reset:I('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',15),
+link:I('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',15),
+up:I('<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',16),
+down:I('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',16),
+user:I('<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>',15),
+code:I('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',19),
+refresh:I('<path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/>',18),
+trash:I('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',15),
+edit:I('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',15),
+};
+const OPT={smart:[1600,0.88],compact:[1200,0.78],original:[4096,0.97]};
+const NO_RESIZE=/^image\/(gif|svg\+xml)$/;
+const isBlob=x=>/^\[object (Blob|File)\]$/.test(Object.prototype.toString.call(x));
+const mkCanvas=(w,h)=>{const c=D.createElement('canvas');c.width=w;c.height=h;return c;};
+const freeCanvas=c=>{try{c.width=c.height=0;}catch{}};
+const toBlob=(cvs,type,q)=>new Promise(r=>{try{cvs.toBlob(b=>r(b),type,q);}catch{r(null);}});
+let _webp=null;
+async function webpOK(){
+if(_webp!==null)return _webp;
+const c=mkCanvas(2,2),b=await toBlob(c,'image/webp',0.8);
+freeCanvas(c);
+return(_webp=!!b&&b.type==='image/webp');
+}
+async function encodeCanvas(cvs,mode,lossless=false){
+const q=(OPT[mode]||OPT.smart)[1];
+if(await webpOK()){
+const b=await toBlob(cvs,'image/webp',q);
+if(b&&b.type==='image/webp')return{blob:b,fmt:'WEBP'};
+}
+if(lossless){const b=await toBlob(cvs,'image/png');if(b)return{blob:b,fmt:'PNG'};}
+const j=await toBlob(cvs,'image/jpeg',q);
+if(j)return{blob:j,fmt:'JPEG'};
+const p=await toBlob(cvs,'image/png');
+return{blob:p,fmt:'PNG'};
+}
+function probeSize(blob){
+return new Promise((res,rej)=>{
+const u=URL.createObjectURL(blob),im=new Image();
+const end=()=>{im.onload=im.onerror=null;im.src='';URL.revokeObjectURL(u);};
+im.onload=()=>{const r={w:im.naturalWidth,h:im.naturalHeight};end();r.w&&r.h?res(r):rej(new Error('size'));};
+im.onerror=()=>{end();rej(new Error('decode'));};
+im.src=u;
+});
+}
+async function decodeBitmap(blob,w,h){
+const wrap=(src,rw,rh,close)=>({src,w:rw,h:rh,close:close||(()=>{})});
+if(typeof createImageBitmap==='function'){
+try{
+const b=await createImageBitmap(blob,{resizeWidth:w,resizeHeight:h,resizeQuality:'high',imageOrientation:'from-image'});
+if(b.width===w&&b.height===h)return wrap(b,w,h,()=>{try{b.close();}catch{}});
+try{b.close();}catch{}
+}catch{}
+try{
+const b=await createImageBitmap(blob);
+if(b.width===w&&b.height===h)return wrap(b,w,h,()=>{try{b.close();}catch{}});
+const tw=w,th=Math.max(1,Math.round(w*b.height/b.width));
+const c=mkCanvas(tw,th),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(b,0,0,tw,th);
+try{b.close();}catch{}
+return wrap(c,tw,th,()=>freeCanvas(c));
+}catch{}
+}
+const u=URL.createObjectURL(blob);
+try{
+const im=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=u;});
+const c=mkCanvas(w,h),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(im,0,0,w,h);
+im.src='';
+return wrap(c,w,h,()=>freeCanvas(c));
+}finally{URL.revokeObjectURL(u);}
+}
+const THUMB_EDGE=200;
+async function makeThumb(src,sw,sh){
+const k=Math.min(1,THUMB_EDGE/Math.max(sw,sh)),w=Math.max(1,Math.round(sw*k)),h=Math.max(1,Math.round(sh*k));
+const c=mkCanvas(w,h),x=c.getContext('2d');
+x.imageSmoothingQuality='high';x.drawImage(src,0,0,w,h);
+const b=await toBlob(c,(await webpOK())?'image/webp':'image/jpeg',0.72);
+freeCanvas(c);
+return b;
+}
+async function thumbFromBlob(blob){
+try{
+const s=await probeSize(blob),k=Math.min(1,THUMB_EDGE/Math.max(s.w,s.h));
+const bmp=await decodeBitmap(blob,Math.max(1,Math.round(s.w*k)),Math.max(1,Math.round(s.h*k)));
+try{return await makeThumb(bmp.src,bmp.w,bmp.h);}finally{bmp.close();}
+}catch{return null;}
+}
+async function ingestFile(file,mode){
+const orig=file.size||0,ext=(file.type.split('/')[1]||'raw').replace('svg+xml','svg').toUpperCase();
+const keep=async(w,h,thumb)=>({blob:file,meta:{fmt:ext,w:w||0,h:h||0,origSize:orig,finalSize:orig},thumb:thumb===undefined?await thumbFromBlob(file):thumb});
+if(mode==='original'||NO_RESIZE.test(file.type))return keep();
+try{
+const s=await probeSize(file);
+const k=Math.min(1,(OPT[mode]||OPT.smart)[0]/Math.max(s.w,s.h));
+const bmp=await decodeBitmap(file,Math.max(1,Math.round(s.w*k)),Math.max(1,Math.round(s.h*k)));
+const w=bmp.w,h=bmp.h,c=mkCanvas(w,h);
+c.getContext('2d').drawImage(bmp.src,0,0,w,h);
+bmp.close();
+const thumb=await makeThumb(c,w,h);
+const{blob,fmt}=await encodeCanvas(c,mode,/png|gif|webp/.test(file.type));
+freeCanvas(c);
+if(!blob||(k===1&&blob.size>=orig))return keep(w,h,thumb);
+return{blob,meta:{fmt,w,h,origSize:orig,finalSize:blob.size},thumb};
+}catch{return keep();}
+}
+const cyrb53=(u8,seed=0)=>{
+let h1=0xdeadbeef^seed,h2=0x41c6ce57^seed;
+for(let i=0;i<u8.length;i++){const ch=u8[i];h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677);}
+h1=Math.imul(h1^(h1>>>16),2246822507);h1^=Math.imul(h2^(h2>>>13),3266489909);
+h2=Math.imul(h2^(h2>>>16),2246822507);h2^=Math.imul(h1^(h1>>>13),3266489909);
+return 4294967296*(2097151&h2)+(h1>>>0);
+};
+async function blobId(blob){
+if(blob.size>16*1048576)return'u'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const u8=new Uint8Array(await blob.arrayBuffer());
+return blob.size.toString(36)+'-'+cyrb53(u8).toString(36)+cyrb53(u8,7).toString(36);
+}
+const LAZY_PH='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+const isAvatarBind=v=>v?.type==='bgm-avatar'&&(v.role==='user'||v.role==='char');
+const isPh=s=>!s||s===LAZY_PH||s==='none';
+let avScope='';
+const avCache=new Map();
+function normUserAv(src,doc,isFile=false){
+if(isPh(src))return'';
+try{
+if(isFile&&!/^(?:[a-z][a-z0-9+.-]*:|\/|\.\/|\.\.\/|User Avatars\/)/i.test(src))return new URL('User Avatars/'+encodeURIComponent(src),doc.baseURI).href;
+const u=new URL(src,doc.baseURI);
+if(/\/thumbnail\/?$/.test(u.pathname)&&u.searchParams.get('type')==='persona'){
+const f=u.searchParams.get('file');
+if(f)return new URL('User Avatars/'+encodeURIComponent(f),new URL('./',u)).href;
+}
+return u.href;
+}catch{return'';}
+}
+function getLiveAvatarUrl(role){
+const hosts=[W];
+try{if(W.parent&&W.parent!==W&&W.parent.document)hosts.push(W.parent);}catch{}
+for(const h of hosts){
+const doc=h.document;
+let ctx;try{ctx=h.SillyTavern?.getContext?.();}catch{}
+const pick=sel=>{
+for(const im of Array.from(doc.querySelectorAll(sel)).reverse()){
+const s=[im.getAttribute('data-bai-bai-toolkit-lazy-avatar-src'),im.getAttribute('src'),im.currentSrc].find(x=>!isPh(x));
+if(s&&!s.includes('data:image/svg+xml'))return role==='user'?normUserAv(s,doc):new URL(s,doc.baseURI).href;
+}
+return'';
+};
+if(role==='user'){
+const sel=pick('#user_avatar_block .avatar.selected img, #user_avatar_block .avatar-container.selected img, #user_avatar_block .selected .avatar img');
+if(sel)return sel;
+const av=ctx?.user_avatar||ctx?.userAvatar||h.user_avatar;
+if(typeof av==='string'&&!isPh(av)){const o=normUserAv(av,doc,true);if(o)return o;}
+}else{
+const ch=ctx?.characters?.[ctx.characterId];
+if(ch?.avatar&&ch.avatar!=='none')return new URL('characters/'+encodeURIComponent(ch.avatar),doc.baseURI).href;
+}
+const msg=pick(role==='user'?'#chat .mes[is_user="true"] .avatar img':'#chat .mes[is_user="false"]:not([is_system="true"]) .avatar img');
+if(msg)return msg;
+if(role==='char'){
+const pv=pick('#avatar_load_preview img, img#avatar_load_preview');
+if(pv)return pv;
+}
+}
+throw new Error(role==='user'?'未找到当前 user 头像，请先选择头像或发送一条消息':'未找到当前 char 头像，请先打开角色聊天');
+}
+function resolveAvatar(v){
+if(!isAvatarBind(v))return'';
+let sc=avScope;
+try{const c=W.SillyTavern?.getContext?.();if(c)sc=JSON.stringify([c.characterId,c.groupId,c.chatId]);}catch{}
+if(sc!==avScope){avScope=sc;avCache.clear();}
+try{
+const u=getLiveAvatarUrl(v.role).replace(/'/g,'%27');
+if(u&&!u.startsWith('blob:')){avCache.set(v.role,u);return u;}
+}catch{}
+return avCache.get(v.role)||'';
+}
+const palKey=SCRIPT_PREFIX+'_palette';
+const themeKey=SCRIPT_PREFIX+'_theme';
+const optKey=SCRIPT_PREFIX+'_optMode';
+let pal=(()=>{const v=store.json(palKey,{});return isObj(v)?v:{};})();
+let dark=store.raw(themeKey)?store.raw(themeKey)==='dark':!!(W.matchMedia&&W.matchMedia('(prefers-color-scheme: dark)').matches);
+let optMode=store.raw(optKey)||'smart';
+if(!OPT_MODES.some(m=>m.id===optMode))optMode='smart';
+const presetOf=id=>PRESETS.find(p=>p.id===id)||PRESETS[0];
+const modeKey=()=>dark?'d':'l';
+const palColors=()=>pal.preset==='custom'&&pal.custom?pal.custom[modeKey()]:presetOf(pal.preset)[modeKey()];
+const savePal=()=>store.setJson(palKey,pal);
+function startCustomPal(){
+if(pal.preset==='custom'&&pal.custom)return;
+const p=presetOf(pal.preset);
+pal={preset:'custom',custom:{base:p.id,l:[...p.l],d:[...p.d]}};
+}
+const SHARED_CSS=`
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--mut,#888) 32%,transparent) transparent}
+*::-webkit-scrollbar{width:5px;height:5px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--mut,#888) 30%,transparent)}
+*::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--acc,#666) 55%,transparent)}
+:host{all:initial}*{box-sizing:border-box;margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
+.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+.ov.open{display:flex}
+.sheet{position:relative;width:min(540px,calc(100vw - 28px));height:min(80dvh,760px);overflow:hidden;display:flex;flex-direction:column;background:var(--sheet);border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.26),0 0 0 1px var(--hair);animation:popIn .2s cubic-bezier(.2,.85,.25,1)}
+@keyframes popIn{from{opacity:0;transform:scale(.95) translateY(8px)}}
+.hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:15px 14px 10px}
+.hl,.hr{display:flex;align-items:center;gap:6px;flex:none}
+.ib{width:36px;height:36px;border-radius:50%;background:var(--card);box-shadow:var(--sh);display:grid;place-items:center;transition:transform .12s,opacity .15s}
+.ib:active{transform:scale(.93)}.ib.on{background:var(--acc);color:var(--accfg)}.ib:disabled{opacity:.36;pointer-events:none}
+.ttl{flex:1;min-width:0;text-align:center;line-height:1.28;padding:0 2px}
+.ttl b{display:block;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttl small{display:block;color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg{position:relative;flex:none;display:grid;grid-template-columns:repeat(var(--n,4),1fr);margin:2px 16px 10px;padding:4px;border-radius:999px;background:var(--fs)}
+.seg::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/var(--n,4));border-radius:999px;background:var(--card);box-shadow:var(--sh);transform:translateX(calc(var(--i,0)*100%));transition:transform .26s cubic-bezier(.3,.8,.3,1)}
+.seg button{position:relative;height:35px;color:var(--mut);font-size:13.5px;font-weight:600;transition:color .2s;white-space:nowrap}.seg button.on{color:var(--text)}
+.seg.mini{--n:2;margin:0;width:142px;background:var(--field)}.seg.mini::before{background:var(--sheet)}.seg.mini button{height:30px;font-size:13px}
+.pane{display:none;flex:1;min-height:0;flex-direction:column;gap:11px;padding:2px 16px 16px;overflow-y:auto;overscroll-behavior:contain}
+.pane.on{display:flex}#p-main{overflow:hidden}
+.card{flex:none;background:var(--card);border-radius:22px;padding:15px;display:flex;flex-direction:column;gap:11px;box-shadow:var(--sh)}
+h3{font-size:15px;font-weight:700}
+.inp{width:100%;height:40px;border-radius:999px;padding:0 16px;background:var(--field);outline:none;border:1.5px solid transparent;font-size:13.5px}
+.inp:focus{border-color:var(--acc)}::placeholder{color:var(--mut);opacity:.9}
+.sf{position:relative;flex:1}.sf svg{position:absolute;left:13px;top:50%;margin-top:-8px;color:var(--mut);pointer-events:none}.sf .inp{padding-left:36px;background:var(--fs)}
+.tools{flex:none;display:flex;gap:8px;align-items:center}
+.chips{flex:none;display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;height:30px;padding:0 12px;border-radius:999px;color:var(--mut);font-size:13px;font-weight:600;background:var(--fs);transition:.15s}
+.chips button i{font-style:normal;opacity:.75;margin-left:3px}.chips button.on{background:var(--acc);color:var(--accfg)}
+.chips .sp{flex:1}.chips .rst{background:none;font-weight:500;padding:0 6px;color:var(--red)}.chips .rst:disabled{opacity:.35;color:var(--mut)}
+.list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:10px;padding-bottom:4px}
+.it{position:relative;background:var(--card);border-radius:20px;padding:13px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--sh);border:1.5px solid transparent;contain:layout style;content-visibility:auto;contain-intrinsic-size:auto 132px}
+.it.on{border-color:var(--acc)}
+.it-top{display:flex;gap:11px;align-items:flex-start}
+.pv{width:76px;height:76px;flex:none;border-radius:15px;background:var(--field);overflow:hidden;position:relative;display:grid;place-items:center;cursor:zoom-in;border:1px solid var(--hair)}
+.pv img{width:100%;height:100%;object-fit:cover;display:block}.pv svg{display:none;color:var(--mut);opacity:.45}
+.mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.nm{font-weight:700;font-size:14.5px;line-height:1.3;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.nmt{flex:1 1 100%;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.nx{border:0;cursor:pointer;display:inline-flex;align-items:center;gap:2px;font:inherit;font-size:11px;font-weight:600}
+.nx svg{transition:transform .2s}
+.nx[aria-expanded=true]{background:var(--acc);color:var(--accfg)}
+.nx[aria-expanded=true] svg{transform:rotate(180deg)}
+.nlist{flex:1 1 100%;display:none;flex-wrap:wrap;gap:4px;max-height:96px;overflow:auto;padding-top:2px}
+.nlist.open{display:flex}
+.nlist span{font-size:11px;font-weight:500;color:var(--mut);background:var(--field);padding:2px 8px;border-radius:999px}
+.sub{font-size:12px;color:var(--mut);font-family:ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:11px;font-weight:600;color:var(--mut);background:var(--badge);padding:2px 8px;border-radius:999px;white-space:nowrap}
+.tag.cur{background:var(--acc);color:var(--accfg)}.tag.ok{background:color-mix(in srgb,#2b8a3e 16%,var(--card));color:#2b8a3e}
+.acts{display:flex;gap:7px;flex-wrap:wrap}
+.sb{height:34px;padding:0 12px;border-radius:999px;background:var(--field);font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;white-space:nowrap;transition:transform .1s,opacity .15s}
+.sb:active{transform:scale(.97)}.sb.pri{background:var(--btn);color:var(--accfg);box-shadow:var(--shadow)}
+.sb.dg{color:var(--red)}.sb.dg.arm{background:var(--red);color:#fff}
+.btn{height:44px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--accfg);font-size:14.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:var(--shadow);transition:transform .1s}
+.btn:active{transform:scale(.97)}.btn:disabled{opacity:.45;pointer-events:none}.btn.wide{width:100%}
+.btn.ghost{background:var(--field);color:var(--text);box-shadow:none}.btn{white-space:nowrap}.row>.btn.ghost{flex:1;min-width:0;padding:0 8px;gap:5px;font-size:14px}.btn.nuke{background:transparent;border:1.5px solid var(--red);color:var(--red);box-shadow:none}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.hint{color:var(--mut);font-size:12.5px;line-height:1.55}
+.stat{font-size:13.5px;color:var(--mut);background:var(--field);padding:10px 14px;border-radius:14px;font-family:ui-monospace,Menlo,monospace;display:flex;justify-content:space-between}
+.empty{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--mut);padding:44px 16px;text-align:center;background:var(--card);border-radius:22px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:96px;padding:14px;border:2px dashed color-mix(in srgb,var(--mut) 45%,transparent);border-radius:20px;background:var(--field);color:var(--mut);text-align:center;cursor:pointer}
+.drop.over{border-color:var(--acc);color:var(--text)}
+.opt-list{display:flex;flex-direction:column;gap:8px}
+.opt-item{display:flex;align-items:center;justify-content:space-between;padding:11px 15px;border-radius:16px;background:var(--field);font-size:14px;font-weight:600;border:1.5px solid transparent;transition:.15s}
+.opt-item.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--card))}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.tl{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:16px;background:var(--field);font-size:12.5px;font-weight:600;box-shadow:inset 0 0 0 2px transparent}
+.tl.on{box-shadow:inset 0 0 0 2px var(--acc)}.tl i{display:block;height:30px;border-radius:10px;box-shadow:0 0 0 1px var(--hair)}
+.picks{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.cp{display:flex;align-items:center;gap:9px;padding:7px 11px 7px 7px;border-radius:999px;background:var(--field);cursor:pointer}
+.cp input{-webkit-appearance:none;appearance:none;flex:none;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;box-shadow:0 0 0 1.5px var(--hair)}
+.cp input::-webkit-color-swatch-wrapper{padding:0}.cp input::-webkit-color-swatch{border:0;border-radius:50%}.cp input::-moz-color-swatch{border:0;border-radius:50%}
+.cp b{display:block;font-size:13.5px;line-height:1.2}.cp code{font:11.5px ui-monospace,Menlo,monospace;color:var(--mut)}
+.av-box{position:relative}
+.av-pop{position:absolute;right:0;top:34px;z-index:10;background:var(--card);border:1px solid var(--hair);border-radius:14px;padding:5px;box-shadow:0 8px 24px rgba(0,0,0,.22);display:none;flex-direction:column;gap:4px;min-width:118px}
+.av-pop.on{display:flex}
+.av-pop button{padding:6px 10px;border-radius:9px;font-size:12.5px;text-align:left;font-weight:600;background:var(--field)}.av-pop button:hover{background:var(--acc);color:var(--accfg)}
+.ps-row{display:flex;align-items:center;gap:8px;padding:10px 13px;border-radius:16px;background:var(--field)}
+.ps-row b,.ps-row span{flex:1;font-size:13.5px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb{position:absolute;inset:0;z-index:20;background:rgba(12,14,20,.9);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px;cursor:zoom-out}
+.lb img{max-width:100%;max-height:calc(100% - 48px);border-radius:14px;object-fit:contain;box-shadow:0 12px 32px rgba(0,0,0,.5)}
+.lb button{padding:7px 18px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font-size:13px;border:1px solid rgba(255,255,255,.28)}
+.cr{position:absolute;inset:0;z-index:25;display:flex;flex-direction:column;background:#0d0f13;color:#e9ecf2;animation:crIn .18s ease-out;-webkit-user-select:none;user-select:none}
+@keyframes crIn{from{opacity:0}}
+.cr-hd{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 6px}
+.cr-hd b{font-size:15px;font-weight:700;letter-spacing:.5px}
+.cr-x{width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.09);color:#fff;display:grid;place-items:center}
+.cr-ok{height:38px;padding:0 22px;border-radius:999px;background:var(--btn);color:var(--accfg);font-weight:700;font-size:14px;box-shadow:var(--shadow)}
+.cr-ok:disabled{opacity:.6}
+.cr-stage{position:relative;flex:1;min-height:140px;touch-action:none}
+.cr-stage canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.cr-pn{flex:none;display:flex;flex-direction:column;gap:9px;padding:8px 14px 16px}
+.cr-chips,.cr-tools{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none}
+.cr-chips::-webkit-scrollbar,.cr-tools::-webkit-scrollbar{display:none}
+.cr-chips button,.cr-tools button{flex:none;height:32px;padding:0 13px;border-radius:999px;background:rgba(255,255,255,.09);color:#cfd4de;font-size:12.5px;font-weight:600;white-space:nowrap;transition:background .15s,color .15s}
+.cr-chips button.on,.cr-tools button.on{background:#f2f4f8;color:#14161b}
+.cr-tools .sp{flex:1;min-width:2px}
+.cr-rot{display:flex;align-items:center;gap:10px;font-size:12px;color:#97a0af}
+.cr-rot input{flex:1;accent-color:var(--acc);height:24px}
+.cr-rot output{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+.cr-info{font-size:11.5px;color:#7f8897;text-align:center}
+.toast{position:absolute;top:14px;left:50%;transform:translate(-50%,-16px);opacity:0;pointer-events:none;max-width:88%;padding:9px 16px;border-radius:999px;background:#262325;color:#fff;font-size:13.5px;text-align:center;transition:.22s;z-index:30}
+.toast.show{opacity:1;transform:translate(-50%,0)}.toast.err{background:#c93a3f}
+`;
+function syncViewport(uiObj){
+if(!uiObj||!uiObj.ov.classList.contains('open'))return;
+const vv=W.visualViewport;
+const vw=Math.round(vv?vv.width:(W.innerWidth||D.documentElement.clientWidth||360));
+const vh=Math.round(vv?vv.height:(W.innerHeight||D.documentElement.clientHeight||640));
+const ox=Math.round(vv?vv.offsetLeft:0),oy=Math.round(vv?vv.offsetTop:0);
+const padX=vw>=640?24:14,padY=Math.max(20,Math.round(vh*0.08));
+Object.assign(uiObj.ov.style,{left:ox+'px',top:oy+'px',width:vw+'px',height:vh+'px'});
+Object.assign(uiObj.sheet.style,{width:Math.min(540,Math.max(280,vw-padX*2))+'px',height:Math.min(760,Math.max(360,vh-padY*2))+'px'});
+}
+function paintUI(ui){
+if(!ui)return;
+const c=palColors(),st=ui.ov.style;
+['sheet','card','text','acc'].forEach((k,i)=>st.setProperty('--'+k,c[i]));
+st.setProperty('--accfg',hexLum(c[3])>0.55?'#27232a':'#fff');
+st.colorScheme=hexLum(c[0])<0.5?'dark':'light';
+ui.themeBtn.innerHTML=dark?ICON.sun:ICON.moon;
+}
+function renderLookSection(ui){
+ui.modeSeg.style.setProperty('--i',dark?1:0);
+ui.modeSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',(b.dataset.m==='d')===dark));
+const cur=pal.preset==='custom'&&pal.custom;
+const src=cur||presetOf(pal.preset),sel=pal.preset||'rose';
+ui.tiles.innerHTML=[...PRESETS,{id:'custom',name:'自定义',l:src.l,d:src.d}].map(p=>{
+const[s,c,,a]=p[modeKey()];
+return`<button class="tl${p.id === sel ? ' on' : ''}" data-id="${p.id}"><i style="background:linear-gradient(90deg,${s} 0 34%,${c} 34% 67%,${a} 67%)"></i>${p.name}</button>`;
+}).join('');
+const c=palColors();
+ui.picks.forEach((inp,i)=>{inp.value=c[i];inp.parentNode.querySelector('code').textContent=c[i];});
+ui.palReset.disabled=pal.preset!=='custom';
+ui.optList.innerHTML=OPT_MODES.map(m=>`<button class="opt-item${optMode === m.id ? ' on' : ''}" data-opt="${m.id}"><span>${m.name}</span>${optMode === m.id ? '<span>✓</span>' : ''}</button>`).join('');
+}
+const CROP_MIN=40,CROP_PAD=14,CROP_PROXY=2048,CROP_MAXS=16,RAD=Math.PI/180;
+function cropGeom(SW,SH){
+const bw=b=>b.r-b.l,bh=b=>b.b-b.t;
+const corners=b=>[[b.l,b.t],[b.r,b.t],[b.r,b.b],[b.l,b.b]];
+const local=(b,ang)=>{
+const c=Math.cos(ang*RAD),s=Math.sin(ang*RAD),hx=bw(b)/2,hy=bh(b)/2;
+return[[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].map(([x,y])=>[c*x+s*y,-s*x+c*y]);
+};
+const minScale=(b,ang)=>{
+let m=0;
+for(const[x,y]of local(b,ang))m=Math.max(m,Math.abs(x)*2/SW,Math.abs(y)*2/SH);
+return m;
+};
+const covers=(b,st)=>{
+const a=st.ang*RAD,cs=Math.cos(a),sn=Math.sin(a),hw=SW*st.s/2+0.5,hh=SH*st.s/2+0.5;
+for(const[x,y]of corners(b)){
+const dx=x-st.cx,dy=y-st.cy;
+if(Math.abs(cs*dx+sn*dy)>hw||Math.abs(-sn*dx+cs*dy)>hh)return false;
+}
+return true;
+};
+const fit=(st,b,cover)=>{
+const o={...st};
+const lo=cover?minScale(b,o.ang):0.02;
+o.s=Math.min(Math.max(o.s,lo),Math.max(CROP_MAXS,lo));
+if(cover){
+const bx=(b.l+b.r)/2,by=(b.t+b.b)/2,a=o.ang*RAD,cs=Math.cos(a),sn=Math.sin(a);
+const hw=SW*o.s/2,hh=SH*o.s/2;
+let mx=0,my=0;
+for(const[x,y]of local(b,o.ang)){mx=Math.max(mx,Math.abs(x));my=Math.max(my,Math.abs(y));}
+const dx=bx-o.cx,dy=by-o.cy;
+let lx=cs*dx+sn*dy,ly=-sn*dx+cs*dy;
+const ex=Math.max(0,hw-mx),ey=Math.max(0,hh-my);
+lx=Math.min(Math.max(lx,-ex),ex);ly=Math.min(Math.max(ly,-ey),ey);
+o.cx=bx-(cs*lx-sn*ly);o.cy=by-(sn*lx+cs*ly);
+}
+return o;
+};
+return{bw,bh,corners,minScale,covers,fit};
+}
+const lerpBox=(a,b,t)=>({l:a.l+(b.l-a.l)*t,t:a.t+(b.t-a.t)*t,r:a.r+(b.r-a.r)*t,b:a.b+(b.b-a.b)*t});
+function openCropper(sheetEl,file,{ratios,mode}={}){
+return new Promise(async resolve=>{
+if(!isBlob(file)||NO_RESIZE.test(file.type))return resolve({keep:true});
+let size,proxy;
+try{
+size=await probeSize(file);
+const pk=Math.min(1,CROP_PROXY/Math.max(size.w,size.h));
+proxy=await decodeBitmap(file,Math.max(1,Math.round(size.w*pk)),Math.max(1,Math.round(size.h*pk)));
+}catch{return resolve({keep:true});}
+const SW=size.w,SH=size.h,PK=proxy.w/SW;
+const G=cropGeom(SW,SH),{bw,bh}=G;
+sheetEl.querySelector('.cr')?.remove();
+const root=D.createElement('div');
+root.className='cr';
+root.innerHTML=`<div class="cr-hd"><button class="cr-x" data-a="cancel" aria-label="取消">${ICON.x}</button><b>裁剪</b><button class="cr-ok" data-a="ok">完成</button></div><div class="cr-stage"><canvas></canvas></div><div class="cr-pn"><div class="cr-chips">${ratios.map((r, i) => `<button data-r="${r[1]}"${i === 0 ? ' class="on"' : ''}>${r[0]}</button>`).join('')}</div><div class="cr-tools"><button data-a="rotL">↺ 90°</button><button data-a="rotR">↻ 90°</button><button data-a="flip">⇋ 镜像</button><span class="sp"></span><button data-a="blank" title="允许图片小于裁剪框，空白处透明">留白</button><button data-a="reset">重置</button></div><div class="cr-rot"><span>角度</span><input type="range" min="-45" max="45" step="0.5" value="0"><output>0°</output></div><div class="cr-info"></div></div>`;
+sheetEl.appendChild(root);
+const stage=root.querySelector('.cr-stage'),cv=root.querySelector('canvas'),ctx=cv.getContext('2d');
+const slider=root.querySelector('.cr-rot input'),sOut=root.querySelector('.cr-rot output');
+const info=root.querySelector('.cr-info'),okBtn=root.querySelector('.cr-ok');
+const chipEls=[...root.querySelectorAll('.cr-chips button')];
+let VW=0,VH=0,dpr=1;
+let v={cx:0,cy:0,s:1,ang:0,fx:1};
+let box={l:0,t:0,r:0,b:0};
+let q90=0,fine=0;
+let ratio=ratios[0][1],rflip=false,cover=true,g=null,busy=false,raf=0,anim=0,init=null;
+const ptrs=new Map();
+const fitV=()=>{v=G.fit(v,box,cover);};
+const snap=()=>({v:{...v},box:{...box}});
+const req=()=>{if(!raf)raf=W.requestAnimationFrame(draw);};
+function fitAll(){
+const s=Math.min((VW-CROP_PAD*2)/SW,(VH-CROP_PAD*2)/SH);
+v={cx:VW/2,cy:VH/2,s,ang:0,fx:1};
+box={l:VW/2-SW*s/2,t:VH/2-SH*s/2,r:VW/2+SW*s/2,b:VH/2+SH*s/2};
+q90=0;fine=0;ratio=ratios[0][1];rflip=false;
+}
+function layout(first){
+const r=stage.getBoundingClientRect();
+const w=Math.max(120,Math.round(r.width)),h=Math.max(120,Math.round(r.height));
+dpr=Math.min(W.devicePixelRatio||1,2);
+cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
+if(first){VW=w;VH=h;fitAll();init=snap();}
+else if(w!==VW||h!==VH){
+const f=Math.min(w/VW,h/VH),mx=x=>w/2+(x-VW/2)*f,my=y=>h/2+(y-VH/2)*f;
+const mb=b=>({l:mx(b.l),t:my(b.t),r:mx(b.r),b:my(b.b)});
+v={...v,cx:mx(v.cx),cy:my(v.cy),s:v.s*f};
+box=mb(box);
+init={v:{...init.v,cx:mx(init.v.cx),cy:my(init.v.cy),s:init.v.s*f},box:mb(init.box)};
+VW=w;VH=h;
+}
+draw();
+}
+const ratioVal=()=>{
+if(ratio==='free')return null;
+if(ratio==='orig')return(Math.abs(q90)%2)?SH/SW:SW/SH;
+const r=parseFloat(ratio)||1;
+return rflip?1/r:r;
+};
+function boxForRatio(){
+const r=ratioVal();
+if(!r)return box;
+const aw=VW-CROP_PAD*2,ah=VH-CROP_PAD*2;
+let w,h;if(aw/ah>r){h=ah;w=h*r;}else{w=aw;h=w/r;}
+return{l:(VW-w)/2,t:(VH-h)/2,r:(VW+w)/2,b:(VH+h)/2};
+}
+function animateTo(nv,nb,ms=200){
+W.cancelAnimationFrame(anim);
+const v0={...v},b0={...box},t0=performance.now();
+const step=now=>{
+const k=Math.min(1,(now-t0)/ms),e=1-Math.pow(1-k,3);
+for(const key of['cx','cy','s','ang','fx'])v[key]=v0[key]+(nv[key]-v0[key])*e;
+for(const key of['l','t','r','b'])box[key]=b0[key]+(nb[key]-b0[key])*e;
+draw();
+anim=k<1?W.requestAnimationFrame(step):0;
+};
+anim=W.requestAnimationFrame(step);
+}
+function rotated(deg){
+const bx=(box.l+box.r)/2,by=(box.t+box.b)/2,a=deg*RAD,cs=Math.cos(a),sn=Math.sin(a);
+const dx=v.cx-bx,dy=v.cy-by;
+return{...v,ang:v.ang+deg,cx:bx+cs*dx-sn*dy,cy:by+sn*dx+cs*dy};
+}
+function zoomAt(px,py,f){
+const lo=cover?G.minScale(box,v.ang):0.02,hi=Math.max(CROP_MAXS,lo);
+const ns=Math.min(Math.max(v.s*f,lo),hi),k=ns/v.s;
+v.cx=px+(v.cx-px)*k;v.cy=py+(v.cy-py)*k;v.s=ns;
+fitV();
+}
+function outDims(){
+const cap=(OPT[mode]||OPT.smart)[0];
+const w=bw(box)/v.s,h=bh(box)/v.s,f=Math.min(1,cap/Math.max(w,h));
+return{w:Math.max(1,Math.round(w*f)),h:Math.max(1,Math.round(h*f))};
+}
+let lastInfo='';
+function draw(){
+raf=0;
+if(!VW)return;
+ctx.setTransform(dpr,0,0,dpr,0,0);
+ctx.clearRect(0,0,VW,VH);
+ctx.save();
+ctx.translate(v.cx,v.cy);ctx.rotate(v.ang*RAD);ctx.scale(v.s*v.fx*SW/proxy.w,v.s*SH/proxy.h);
+ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='low';
+ctx.drawImage(proxy.src,-proxy.w/2,-proxy.h/2);
+ctx.restore();
+const{l,t,r,b}=box,w=r-l,h=b-t;
+ctx.fillStyle='rgba(6,8,12,.62)';
+ctx.beginPath();ctx.rect(0,0,VW,VH);ctx.rect(l,t,w,h);ctx.fill('evenodd');
+ctx.lineWidth=1;ctx.strokeStyle='rgba(255,255,255,.92)';
+ctx.strokeRect(l+.5,t+.5,w-1,h-1);
+if(g){
+ctx.strokeStyle='rgba(255,255,255,.32)';ctx.beginPath();
+for(let i=1;i<=2;i++){ctx.moveTo(l+w*i/3,t);ctx.lineTo(l+w*i/3,b);ctx.moveTo(l,t+h*i/3);ctx.lineTo(r,t+h*i/3);}
+ctx.stroke();
+}
+ctx.strokeStyle='#fff';ctx.lineWidth=3.5;ctx.lineCap='round';ctx.lineJoin='round';
+const L=Math.min(20,w/3,h/3);
+ctx.beginPath();
+ctx.moveTo(l,t+L);ctx.lineTo(l,t);ctx.lineTo(l+L,t);
+ctx.moveTo(r-L,t);ctx.lineTo(r,t);ctx.lineTo(r,t+L);
+ctx.moveTo(r,b-L);ctx.lineTo(r,b);ctx.lineTo(r-L,b);
+ctx.moveTo(l+L,b);ctx.lineTo(l,b);ctx.lineTo(l,b-L);
+const mx=(l+r)/2,my=(t+b)/2;
+if(w>100){ctx.moveTo(mx-11,t);ctx.lineTo(mx+11,t);ctx.moveTo(mx-11,b);ctx.lineTo(mx+11,b);}
+if(h>100){ctx.moveTo(l,my-11);ctx.lineTo(l,my+11);ctx.moveTo(r,my-11);ctx.lineTo(r,my+11);}
+ctx.stroke();
+const o=outDims(),txt=`输出 ${o.w} × ${o.h} px`;
+if(txt!==lastInfo){lastInfo=txt;info.textContent=txt;}
+const fs=fine.toFixed(1).replace(/\.0$/,'')+'°';
+if(sOut.textContent!==fs){sOut.textContent=fs;slider.value=fine;}
+}
+const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
+function hit(x,y,type){
+const{l,t,r,b}=box;
+const H=Math.min(type==='mouse'?14:26,Math.min(r-l,b-t)/3);
+const dL=Math.abs(x-l),dR=Math.abs(x-r),dT=Math.abs(y-t),dB=Math.abs(y-b);
+const inX=x>l-H&&x<r+H,inY=y>t-H&&y<b+H;
+const wx=dL<H&&dL<=dR?'w':dR<H?'e':'',wy=dT<H&&dT<=dB?'n':dB<H?'s':'';
+if(wx&&wy&&inX&&inY)return wy+wx;
+if(wy&&inX)return wy;
+if(wx&&inY)return wx;
+return'';
+}
+const CUR={n:'ns-resize',s:'ns-resize',e:'ew-resize',w:'ew-resize',nw:'nwse-resize',se:'nwse-resize',ne:'nesw-resize',sw:'nesw-resize'};
+function resizeBox(px,py){
+const b0=g.b0,dx=px-g.x0,dy=py-g.y0,h=g.h;
+const bd={l:6,t:6,r:VW-6,b:VH-6},r0=ratioVal();
+let nb;
+if(!r0){
+nb={...b0};
+if(h.includes('w'))nb.l=Math.min(Math.max(b0.l+dx,bd.l),b0.r-CROP_MIN);
+if(h.includes('e'))nb.r=Math.max(Math.min(b0.r+dx,bd.r),b0.l+CROP_MIN);
+if(h.includes('n'))nb.t=Math.min(Math.max(b0.t+dy,bd.t),b0.b-CROP_MIN);
+if(h.includes('s'))nb.b=Math.max(Math.min(b0.b+dy,bd.b),b0.t+CROP_MIN);
+}else{
+const w0=bw(b0),h0=bh(b0);
+const sx=h.includes('w')?-1:h.includes('e')?1:0,sy=h.includes('n')?-1:h.includes('s')?1:0;
+let nw=w0+sx*dx,nh=h0+sy*dy;
+if(sx&&sy){if(Math.abs(nw/w0-1)>=Math.abs(nh/h0-1))nh=nw/r0;else nw=nh*r0;}
+else if(sx)nh=nw/r0;else nw=nh*r0;
+const mcx=(b0.l+b0.r)/2,mcy=(b0.t+b0.b)/2;
+const maxW=Math.min(
+sx<0?b0.r-bd.l:sx>0?bd.r-b0.l:2*Math.min(mcx-bd.l,bd.r-mcx),
+(sy<0?b0.b-bd.t:sy>0?bd.b-b0.t:2*Math.min(mcy-bd.t,bd.b-mcy))*r0);
+nw=Math.max(Math.max(CROP_MIN,CROP_MIN*r0),Math.min(nw,maxW));nh=nw/r0;
+const l=sx<0?b0.r-nw:sx>0?b0.l:mcx-nw/2,t=sy<0?b0.b-nh:sy>0?b0.t:mcy-nh/2;
+nb={l,t,r:l+nw,b:t+nh};
+}
+if(cover&&!G.covers(nb,v)){
+let lo=0,hi=1;
+for(let i=0;i<12;i++){const m=(lo+hi)/2;G.covers(lerpBox(box,nb,m),v)?lo=m:hi=m;}
+nb=lerpBox(box,nb,lo);
+}
+box=nb;fitV();
+}
+cv.addEventListener('pointerdown',e=>{
+if(busy)return;
+e.preventDefault();
+W.cancelAnimationFrame(anim);anim=0;
+try{cv.setPointerCapture(e.pointerId);}catch{}
+const p=pos(e);ptrs.set(e.pointerId,{x:p.x,y:p.y});
+if(ptrs.size===1){
+const hh=hit(p.x,p.y,e.pointerType);
+g=hh?{t:'rs',h:hh,x0:p.x,y0:p.y,b0:{...box}}:{t:'pan',x:p.x,y:p.y};
+}else if(ptrs.size===2){
+const[a,b]=[...ptrs.values()];
+g={t:'pz',d:Math.hypot(a.x-b.x,a.y-b.y)||1,mx:(a.x+b.x)/2,my:(a.y+b.y)/2};
+}
+req();
+});
+cv.addEventListener('pointermove',e=>{
+const p=ptrs.get(e.pointerId),n=pos(e);
+if(!p){if(e.pointerType==='mouse'&&!busy)cv.style.cursor=CUR[hit(n.x,n.y,'mouse')]||'grab';return;}
+p.x=n.x;p.y=n.y;
+if(!g)return;
+if(g.t==='pan'&&ptrs.size===1){v.cx+=n.x-g.x;v.cy+=n.y-g.y;g.x=n.x;g.y=n.y;fitV();}
+else if(g.t==='rs'&&ptrs.size===1)resizeBox(n.x,n.y);
+else if(g.t==='pz'&&ptrs.size===2){
+const[a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y)||1,mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+v.cx+=mx-g.mx;v.cy+=my-g.my;
+zoomAt(mx,my,d/g.d);
+g.d=d;g.mx=mx;g.my=my;
+}
+req();
+});
+const up=e=>{
+if(!ptrs.delete(e.pointerId))return;
+try{cv.releasePointerCapture(e.pointerId);}catch{}
+if(ptrs.size===1){const p=[...ptrs.values()][0];g={t:'pan',x:p.x,y:p.y};}
+else if(!ptrs.size)g=null;
+req();
+};
+cv.addEventListener('pointerup',up);
+cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{
+e.preventDefault();
+if(busy)return;
+W.cancelAnimationFrame(anim);anim=0;
+const p=pos(e);
+zoomAt(p.x,p.y,Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)));
+req();
+},{passive:false});
+const setRatio=val=>{
+if(val===ratio&&val!=='free'&&val!=='orig'&&Math.abs((parseFloat(val)||1)-1)>1e-3)rflip=!rflip;
+else{ratio=val;rflip=false;}
+chipEls.forEach(c=>c.classList.toggle('on',c.dataset.r===ratio));
+if(ratio==='free')return;
+const nb=boxForRatio();
+animateTo(G.fit(v,nb,cover),nb);
+};
+const rot90=d=>{
+q90+=d/90;
+const nv=rotated(d);
+const nb=ratio==='orig'?boxForRatio():box;
+animateTo(G.fit(nv,nb,cover),nb);
+};
+const flipH=()=>{
+const bx=(box.l+box.r)/2;
+v={...v,cx:2*bx-v.cx,fx:-v.fx,ang:-v.ang};
+q90=-q90;fine=-fine;
+fitV();req();
+};
+const reset=()=>{
+const keepCover=cover;
+W.cancelAnimationFrame(anim);
+const cur=snap();
+fitAll();const tv={...v},tb={...box};
+v=cur.v;box=cur.box;cover=keepCover;
+chipEls.forEach((c,i)=>c.classList.toggle('on',i===0));
+animateTo(tv,tb);
+};
+slider.addEventListener('input',()=>{
+if(busy)return;
+W.cancelAnimationFrame(anim);anim=0;
+const nf=parseFloat(slider.value)||0;
+v=rotated(q90*90+nf-v.ang);fine=nf;
+fitV();req();
+});
+slider.addEventListener('dblclick',()=>{slider.value=0;slider.dispatchEvent(new Event('input'));});
+const dirty=()=>{
+const a=init.v,c=v,b0=init.box;
+return Math.abs(a.cx-c.cx)>0.5||Math.abs(a.cy-c.cy)>0.5||Math.abs(a.s-c.s)>1e-4||Math.abs(a.ang-c.ang)>0.01||a.fx!==c.fx||
+['l','t','r','b'].some(k=>Math.abs(b0[k]-box[k])>0.5);
+};
+let ro=null;
+const onKey=e=>{if(e.key==='Escape')end({cancelled:true});else if(e.key==='Enter')finish();};
+function end(res){
+W.cancelAnimationFrame(raf);W.cancelAnimationFrame(anim);
+ro?.disconnect();W.removeEventListener('keydown',onKey,true);
+proxy.close();root.remove();
+resolve(res);
+}
+async function finish(){
+if(busy)return;
+busy=true;okBtn.disabled=true;okBtn.textContent='处理中…';
+try{
+if(!dirty())return end({keep:true});
+const o=outDims(),hole=!G.covers(box,v);
+let full=proxy;
+if(PK<0.999){try{full=await decodeBitmap(file,SW,SH);}catch{full=proxy;}}
+const c=mkCanvas(o.w,o.h),x=c.getContext('2d');
+x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+const sx=o.w/bw(box),sy=o.h/bh(box);
+x.setTransform(sx,0,0,sy,-box.l*sx,-box.t*sy);
+x.translate(v.cx,v.cy);x.rotate(v.ang*RAD);
+x.scale(v.s*v.fx*SW/full.w,v.s*SH/full.h);
+x.drawImage(full.src,-full.w/2,-full.h/2);
+if(full!==proxy)full.close();
+const thumb=await makeThumb(c,o.w,o.h);
+const{blob,fmt}=await encodeCanvas(c,mode,hole);
+freeCanvas(c);
+if(!blob)throw new Error('编码失败');
+end({blob,meta:{fmt,w:o.w,h:o.h,origSize:file.size,finalSize:blob.size},thumb});
+}catch{
+busy=false;okBtn.disabled=false;okBtn.textContent='完成';
+end({keep:true});
+}
+}
+root.addEventListener('click',e=>{
+const el=e.target.closest('button');if(!el||busy)return;
+if(el.dataset.r)return setRatio(el.dataset.r);
+const a=el.dataset.a;
+if(a==='cancel')end({cancelled:true});
+else if(a==='ok')finish();
+else if(a==='rotL')rot90(-90);
+else if(a==='rotR')rot90(90);
+else if(a==='flip')flipH();
+else if(a==='reset')reset();
+else if(a==='blank'){
+cover=!cover;el.classList.toggle('on',!cover);
+if(cover)animateTo(G.fit(v,box,true),{...box});
+}
+});
+W.addEventListener('keydown',onKey,true);
+layout(true);
+W.requestAnimationFrame(()=>layout(false));
+if(typeof W.ResizeObserver==='function'){ro=new W.ResizeObserver(()=>layout(false));ro.observe(stage);}
+});
+}
+let isNuking=false;
+const DB_VER=1;
+const DB_NEW=DB_NAME+'_v3';
+function openLegacyDb(){
+return new Promise(res=>{
+let req;try{req=indexedDB.open(DB_NAME);}catch{return res(null);}
+req.onsuccess=()=>res(req.result);
+req.onerror=()=>res(null);
+req.onblocked=()=>res(null);
+});
+}
+const dropLegacyDb=()=>{try{indexedDB.deleteDatabase(DB_NAME);}catch{}};
+const isReq=o=>!!o&&typeof o==='object'&&'readyState'in o&&'result'in o;
+const IDB={
+_db:null,_ready:null,_q:Promise.resolve(),
+_open(){
+return new Promise((res,rej)=>{
+const timer=setTimeout(()=>rej(new Error('数据库打开超时')),8000);
+const req=indexedDB.open(DB_NEW,DB_VER);
+req.onupgradeneeded=()=>{
+const db=req.result;
+for(const n of NEW_STORES)if(!db.objectStoreNames.contains(n))db.createObjectStore(n);
+};
+req.onsuccess=()=>{
+clearTimeout(timer);
+const db=req.result;
+db.onversionchange=()=>{db.close();this._db=null;this._ready=null;};
+res(db);
+};
+req.onerror=()=>{clearTimeout(timer);rej(req.error||new Error('数据库打开失败'));};
+});
+},
+ready(){
+if(isNuking)return Promise.reject(new Error('Nuking'));
+if(!this._ready){
+this._ready=this._open()
+.then(async db=>{this._db=db;try{await migrateLegacy(db);}catch(e){console.warn('[换图] 旧数据迁移未完成，将在下次重试',e);}return db;})
+.catch(e=>{this._ready=null;throw e;});
+}
+return this._ready;
+},
+_tx(db,names,mode,fn){
+return new Promise((res,rej)=>{
+let out,t;
+try{t=db.transaction(names,mode);}catch(e){return rej(e);}
+t.oncomplete=()=>res(isReq(out)?out.result:out);
+t.onerror=()=>rej(t.error||new Error('事务失败'));
+t.onabort=()=>rej(t.error||new Error('事务中止'));
+try{out=fn(t);}catch(e){try{t.abort();}catch{}rej(e);}
+});
+},
+async run(names,mode,fn){return this._tx(await this.ready(),names,mode,fn);},
+mutate(fn){const p=this._q.then(fn);this._q=p.catch(()=>{});return p;},
+async _putImage(db,blob,meta,thumb){
+const id=await blobId(blob);
+const has=await this._tx(db,'bmeta','readonly',t=>t.objectStore('bmeta').count(id));
+if(!has){
+await this._tx(db,['blobs','bmeta','thumbs'],'readwrite',t=>{
+t.objectStore('blobs').put(blob,id);
+t.objectStore('bmeta').put({size:blob.size,type:blob.type||'',fmt:meta?.fmt||'',w:meta?.w||0,h:meta?.h||0,orig:meta?.origSize||blob.size,t:Date.now()},id);
+if(thumb)t.objectStore('thumbs').put(thumb,id);
+});
+}else if(thumb){
+await this._tx(db,'thumbs','readwrite',t=>t.objectStore('thumbs').count(id).onsuccess=e=>{if(!e.target.result)t.objectStore('thumbs').put(thumb,id);});
+}
+return id;
+},
+putImage(blob,meta,thumb){return this.mutate(async()=>this._putImage(await this.ready(),blob,meta,thumb));},
+blob(id){return this.run('blobs','readonly',t=>t.objectStore('blobs').get(id));},
+thumb(id){return this.run('thumbs','readonly',t=>t.objectStore('thumbs').get(id));},
+setThumb(id,b){
+return this.mutate(async()=>{
+const db=await this.ready();
+if(await this._tx(db,'bmeta','readonly',t=>t.objectStore('bmeta').count(id)))await this._tx(db,'thumbs','readwrite',t=>t.objectStore('thumbs').put(b,id));
+});
+},
+async metas(ids){
+const uniq=[...new Set(ids)];
+if(!uniq.length)return new Map();
+const rs=await this.run('bmeta','readonly',t=>uniq.map(id=>t.objectStore('bmeta').get(id)));
+return new Map(uniq.map((id,i)=>[id,rs[i].result]).filter(([,m])=>m));
+},
+async getMap(key){const r=await this.run('maps','readonly',t=>t.objectStore('maps').get(key));return r?.items||{};},
+async _putMap(db,key,items){await this._tx(db,'maps','readwrite',t=>t.objectStore('maps').put({items},key));},
+setMap(key,items){return this.mutate(async()=>{const db=await this.ready();await this._putMap(db,key,items);await this._gc(db);return items;});},
+editMap(key,fn){
+return this.mutate(async()=>{
+const db=await this.ready();
+const r=await this._tx(db,'maps','readonly',t=>t.objectStore('maps').get(key));
+const items=r?.items||{};
+await fn(items);
+await this._putMap(db,key,items);
+await this._gc(db);
+return items;
+});
+},
+commitImage(key,url,blob,meta,thumb){
+return this.mutate(async()=>{
+const db=await this.ready();
+const id=await this._putImage(db,blob,meta,thumb);
+const r=await this._tx(db,'maps','readonly',t=>t.objectStore('maps').get(key));
+const items=r?.items||{};
+items[url]={k:'blob',id};
+await this._putMap(db,key,items);
+await this._gc(db);
+return id;
+});
+},
+remapIds(m){
+return this.mutate(async()=>{
+const db=await this.ready(),hasP=db.objectStoreNames.contains('presets'),names=hasP?['maps','presets']:['maps'];
+const fix=items=>{let ch=false;for(const e of Object.values(items||{}))if(e?.k==='blob'&&m[e.id]){e.id=m[e.id];ch=true;}return ch;};
+const rs=await this._tx(db,names,'readonly',t=>[t.objectStore('maps').getAllKeys(),t.objectStore('maps').getAll(),hasP?t.objectStore('presets').getAllKeys():null,hasP?t.objectStore('presets').getAll():null]);
+const[mk,mv,pk,pv]=rs.map(r=>r?.result||[]);
+await this._tx(db,names,'readwrite',t=>{
+mk.forEach((k,i)=>{if(fix(mv[i]?.items))t.objectStore('maps').put(mv[i],k);});
+pk.forEach((k,i)=>{let ch=false;(pv[i]||[]).forEach(p=>{if(fix(p.items))ch=true;});if(ch)t.objectStore('presets').put(pv[i],k);});
+});
+await this._gc(db);
+});
+},
+async _gc(db){
+const hasPresets=db.objectStoreNames.contains('presets');
+const rs=await this._tx(db,hasPresets?['maps','presets','bmeta']:['maps','bmeta'],'readonly',t=>[
+t.objectStore('maps').getAll(),t.objectStore('bmeta').getAllKeys(),hasPresets?t.objectStore('presets').getAll():null,
+]);
+const used=new Set();
+const scan=items=>{for(const e of Object.values(items||{}))if(e?.k==='blob')used.add(e.id);};
+(rs[0].result||[]).forEach(m=>scan(m?.items));
+(rs[2]?.result||[]).forEach(list=>(list||[]).forEach(p=>scan(p.items)));
+const dead=(rs[1].result||[]).filter(k=>!used.has(k));
+if(!dead.length)return 0;
+await this._tx(db,['blobs','bmeta','thumbs'],'readwrite',t=>dead.forEach(id=>{t.objectStore('blobs').delete(id);t.objectStore('bmeta').delete(id);t.objectStore('thumbs').delete(id);}));
+return dead.length;
+},
+gc(){return this.mutate(async()=>this._gc(await this.ready()));},
+async stats(){
+const db=await this.ready();
+const hasPresets=db.objectStoreNames.contains('presets');
+const rs=await this._tx(db,hasPresets?['maps','presets','bmeta']:['maps','bmeta'],'readonly',t=>[
+t.objectStore('maps').getAllKeys(),t.objectStore('maps').getAll(),
+t.objectStore('bmeta').getAllKeys(),t.objectStore('bmeta').getAll(),
+hasPresets?t.objectStore('presets').getAllKeys():null,hasPresets?t.objectStore('presets').getAll():null,
+]);
+const R=i=>rs[i]?.result||[];
+return{
+maps:new Map(R(0).map((k,i)=>[k,R(1)[i]?.items||{}])),
+metas:new Map(R(2).map((k,i)=>[k,R(3)[i]])),
+presets:new Map(R(4).map((k,i)=>[k,R(5)[i]||[]])),
+};
+},
+deleteKey(key){
+return this.mutate(async()=>{
+const db=await this.ready();
+await this._tx(db,db.objectStoreNames.contains('presets')?['maps','presets']:['maps'],'readwrite',t=>{
+t.objectStore('maps').delete(key);
+if(db.objectStoreNames.contains('presets'))t.objectStore('presets').delete(key);
+});
+await this._gc(db);
+});
+},
+async clearAll(){
+isNuking=true;
+try{if(this._db){this._db.close();this._db=null;}this._ready=null;}catch{}
+return new Promise(res=>{
+dropLegacyDb();
+const req=indexedDB.deleteDatabase(DB_NEW);
+req.onsuccess=req.onerror=req.onblocked=()=>{isNuking=false;res();};
+});
+},
+};
+async function legacyToItems(db,old){
+const items={};
+for(const[url,val]of Object.entries(old||{})){
+if(typeof val==='string')items[url]={k:'link',url:val};
+else if(val&&val.type==='bgm-avatar'&&(val.role==='user'||val.role==='char'))items[url]={k:'avatar',role:val.role};
+else{
+const b=isBlob(val)?val:(val&&isBlob(val.data)?val.data:null);
+if(b){const m=val.meta||{};items[url]={k:'blob',id:await IDB._putImage(db,b,{fmt:m.fmt,origSize:m.origSize},null)};}
+}
+}
+return items;
+}
+async function recompressAll(mode='compact'){
+const st=await IDB.stats(),cap=OPT[mode][0],remap={};
+let saved=0,n=0;
+for(const[id,m]of st.metas){
+if(!m||NO_RESIZE.test(m.type||'')||(m.size<150*1024&&Math.max(m.w,m.h)<=cap))continue;
+const b=await IDB.blob(id);
+if(!isBlob(b))continue;
+const r=await ingestFile(b,mode);
+if(r.blob===b||r.blob.size>b.size*0.9)continue;
+remap[id]=await IDB.putImage(r.blob,{...r.meta,origSize:m.orig||b.size},r.thumb);
+saved+=b.size-r.blob.size;n++;
+}
+if(n)await IDB.remapIds(remap);
+return{n,saved};
+}
+const liveUrls=new Map();
+async function urlOfImage(id){
+if(liveUrls.has(id))return liveUrls.get(id);
+const b=await IDB.blob(id);
+if(!isBlob(b))return'';
+const u=URL.createObjectURL(b);
+liveUrls.set(id,u);
+return u;
+}
+function pruneUrls(keep){
+for(const[id,u]of liveUrls)if(!keep.has(id)){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+}
+const thumbUrls=new Map();
+async function thumbUrlOf(id){
+if(thumbUrls.has(id))return thumbUrls.get(id);
+let tb=await IDB.thumb(id);
+if(!isBlob(tb)){
+const full=await IDB.blob(id);
+tb=full?await thumbFromBlob(full):null;
+if(tb)IDB.setThumb(id,tb).catch(()=>{});
+else if(full)return urlOfImage(id);
+}
+if(!tb)return'';
+const u=URL.createObjectURL(tb);
+thumbUrls.set(id,u);
+return u;
+}
+function dropThumbUrls(){thumbUrls.forEach(u=>{try{URL.revokeObjectURL(u);}catch{}});thumbUrls.clear();}
+function onTavern(name,fn){
+try{
+const on=typeof eventOn==='function'?eventOn:W.eventOn,evs=typeof tavern_events!=='undefined'?tavern_events:W.tavern_events;
+if(on&&evs?.[name])on(evs[name],fn);
+}catch{}
+}
+const modalOpen=()=>!!ui?.ov?.classList.contains('open');
+let currentOverrides={};
+let urlMapping={};
+let boundAvatars=new Set();
+let lastAvSig='';
+let currentSource=store.raw('ST_WIS_Source')||'all';
+let searchQuery='';
+let filterMode='all';
+D.querySelectorAll(`[${TAG_ATTR}]`).forEach(e=>e.remove());
+async function migrateLegacy(db){
+if(await IDB._tx(db,'kv','readonly',t=>t.objectStore('kv').get('legacy_done')))return;
+const ldb=await openLegacyDb();
+if(!ldb)return;
+try{
+if(ldb.objectStoreNames.contains(STORE_NAME)){
+const old=await IDB._tx(ldb,STORE_NAME,'readonly',t=>t.objectStore(STORE_NAME).get('overrides'));
+if(old){
+const items=await legacyToItems(db,old);
+const cur=await IDB._tx(db,'maps','readonly',t=>t.objectStore('maps').get(MAP_KEY));
+await IDB._tx(db,'maps','readwrite',t=>t.objectStore('maps').put({items:{...items,...(cur?.items||{})}},MAP_KEY));
+}
+}
+if(ldb.objectStoreNames.contains('regex_sources')){
+const src=await IDB._tx(ldb,'regex_sources','readonly',t=>t.objectStore('regex_sources').get('sources'));
+const have=await IDB._tx(db,'regex_sources','readonly',t=>t.objectStore('regex_sources').get('sources'));
+if(Array.isArray(src)&&src.length&&!have)await IDB._tx(db,'regex_sources','readwrite',t=>t.objectStore('regex_sources').put(src,'sources'));
+}
+await IDB._tx(db,'kv','readwrite',t=>t.objectStore('kv').put(true,'legacy_done'));
+}finally{try{ldb.close();}catch{}}
+dropLegacyDb();
+}
+const DB={
+loadRegexSources:async()=>(await IDB.run('regex_sources','readonly',t=>t.objectStore('regex_sources').get('sources')))||[],
+saveRegexSources:a=>IDB.mutate(async()=>{const db=await IDB.ready();await IDB._tx(db,'regex_sources','readwrite',t=>t.objectStore('regex_sources').put(a,'sources'));}),
+nuke:()=>IDB.clearAll(),
+};
+const getScriptName=o=>o.script_name||o.scriptName||'未命名条目';
+const isRegexEnabled=o=>typeof o.enabled==='boolean'?o.enabled:true;
+const CMT_TOKEN=/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(?<![:\w\/])\/\/[^\r\n]*|\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/g;
+const CMT_EDGE_L=/^[\s=\-+#*·•|/\\_～~>《》【】\[\]]+/;
+const CMT_EDGE_R=/[\s=\-+#*·•|/\\_～~<《》【】\[\]]+$/;
+const CMT_NUM=/^(?:\d{1,2}|[①-⑳]|[一二三四五六七八九十]{1,3})\s*[.、)）:：\-]\s*(?!\d)/;
+const CMT_BAD=/^(?:@|https?:|www\.|author|version|ver\.?\s*\d|license|copyright|by\s|created|updated|date\b|作者|版本|更新|声明|请勿|禁止|转载|二改|三改|群号|qq)/i;
+function commentLines(raw){
+return raw.replace(/^\/\*+|\*+\/$/g,'').replace(/^<!--|-->$/g,'').replace(/^\/\/+/,'')
+.split(/\r?\n/)
+.map(l=>l.replace(CMT_EDGE_L,'').replace(CMT_EDGE_R,'').replace(CMT_NUM,'').replace(/\s+/g,' ').trim())
+.filter(Boolean);
+}
+const CMT_EMOJI=/^[\p{Extended_Pictographic}\uFE0F\u200D\u20E3\s→←↑↓⬆⬇➡⬅▶▷►◆◇●○■□★☆※]+/u;
+const CMT_HINT=/\s*[（(][^）)]*(?:换成|替换|改成|改为|填入|填写|填你|你的|自行|https?:|\.\.\.|…)[^）)]*[）)]\s*$/;
+function validLabel(l){
+const t=l.replace(CMT_EMOJI,'').replace(CMT_HINT,'').trim();
+if(t.length>=2&&/\p{L}/u.test(t))l=t;
+if(l.length<2||l.length>60)return'';
+if(/[{};]/.test(l)||/url\(|#[0-9a-f]{3,8}\b/i.test(l))return'';
+if(/^[\w-]+\s*:\s*\S/.test(l)||CMT_BAD.test(l)||!/\p{L}/u.test(l))return'';
+return l.length>36?l.slice(0,36)+'…':l;
+}
+const cmtCache={text:null,info:null};
+function analyzeText(text){
+if(cmtCache.text===text)return cmtCache.info;
+const cmts=[];
+const masked=text.replace(CMT_TOKEN,(m,off)=>{
+const c=m[0];
+if(c==='"'||c==="'")return m;
+if(c==='/'||c==='<')cmts.push({s:off,e:off+m.length,raw:m,label:undefined});
+return m.replace(/[^\r\n]/g,' ');
+});
+const info={cmts,masked,lines:null};
+return(cmtCache.text=text,cmtCache.info=info);
+}
+function buildLines(text,masked,cmts){
+const starts=[0];
+for(let i=text.indexOf('\n');i>=0;i=text.indexOf('\n',i+1))starts.push(i+1);
+const n=starts.length;
+const lineOf=pos=>{let lo=0,hi=n-1;while(lo<hi){const m=(lo+hi+1)>>1;if(starts[m]<=pos)lo=m;else hi=m-1;}return lo;};
+const inC=new Uint8Array(n);
+cmts.forEach(c=>{for(let i=lineOf(c.s),b=lineOf(Math.max(c.s,c.e-1));i<=b;i++)inC[i]=1;});
+const kind=new Array(n);
+for(let i=0;i<n;i++){
+const s=starts[i],e=i+1<n?starts[i+1]-1:text.length,t=text.slice(s,e),m=masked.slice(s,e);
+kind[i]=!/\S/.test(t)?'blank':/[{}]/.test(m)?'B':/\S/.test(m)?'D':inC[i]?'C':'D';
+}
+const runs=[],runOf=new Array(n).fill(-1);
+for(let i=0;i<n;){
+if(kind[i]!=='D'&&kind[i]!=='C'){i++;continue;}
+const items=[];
+for(;i<n&&(kind[i]==='D'||kind[i]==='C');i++){
+const last=items[items.length-1];
+if(kind[i]==='C'&&last&&last.t==='C')last.to=i;else items.push({t:kind[i],from:i,to:i});
+runOf[i]=runs.length;
+}
+runs.push({items,mode:''});
+}
+let head=0,tail=0;
+for(const r of runs){
+const sC=r.items[0].t==='C',eC=r.items[r.items.length-1].t==='C';
+if(sC&&!eC){r.mode='head';head++;}else if(!sC&&eC){r.mode='tail';tail++;}
+}
+const vote=tail>head?'tail':'head';
+runs.forEach(r=>{if(!r.mode)r.mode=vote;});
+return{starts,kind,runs,runOf,lineOf,n};
+}
+const cmtFirst=(cmts,pos)=>{let lo=0,hi=cmts.length;while(lo<hi){const m=(lo+hi)>>1;if(cmts[m].s<pos)lo=m+1;else hi=m;}return lo;};
+const cmtLabel=c=>(c.label===undefined?(c.label=commentLines(c.raw).map(validLabel).find(Boolean)||''):c.label);
+function runLabel(text,info,line){
+const L=info.lines||(info.lines=buildLines(text,info.masked,info.cmts));
+const rid=L.runOf[line];
+if(rid<0)return'';
+const{items,mode}=L.runs[rid];
+const idx=items.findIndex(it=>it.t==='D'&&it.from===line);
+if(idx<0)return'';
+const step=mode==='tail'?1:-1;
+for(let i=idx+step;i>=0&&i<items.length;i+=step){
+const it=items[i];
+if(it.t==='D'){
+const ls=L.starts[it.from],le=it.from+1<L.n?L.starts[it.from+1]:text.length;
+for(let k=cmtFirst(info.cmts,ls);k<info.cmts.length&&info.cmts[k].s<le;k++)if(/\S/.test(info.masked.slice(ls,info.cmts[k].s)))return'';
+continue;
+}
+const a=L.starts[it.from],b=it.to+1<L.n?L.starts[it.to+1]:text.length;
+const inGrp=info.cmts.filter(c=>c.s>=a&&c.s<b);
+if(step<0)inGrp.reverse();
+for(const c of inGrp){const l=cmtLabel(c);if(l)return l;}
+}
+return'';
+}
+function findLabel(text,info,pos,end,{near=1200,reach=1500,section=true}={}){
+const{cmts,masked}=info;
+const ls=text.lastIndexOf('\n',pos-1)+1;
+let le=text.indexOf('\n',end);if(le<0)le=text.length;
+let l;
+for(let i=cmtFirst(cmts,end);i<cmts.length&&cmts[i].s<=le;i++)if((l=cmtLabel(cmts[i])))return l;
+for(let i=cmtFirst(cmts,pos)-1;i>=0&&cmts[i].s>=ls;i--)if((l=cmtLabel(cmts[i])))return l;
+if((l=runLabel(text,info,(info.lines||(info.lines=buildLines(text,masked,cmts))).lineOf(pos))))return l;
+const isVar=/--[\w-]+\s*:\s*$/.test(masked.slice(ls,pos));
+const above=lineStart=>{
+let bound=lineStart;
+for(let i=cmtFirst(cmts,lineStart)-1;i>=0;i--){
+const c=cmts[i];
+if(/\S/.test(masked.slice(Math.min(c.e,bound),bound))||(masked.slice(Math.min(c.e,bound),bound).match(/\n/g)||[]).length>2)return'';
+if(pos-c.e>near)return'';
+if(/\S/.test(masked.slice(text.lastIndexOf('\n',c.s-1)+1,c.s)))return'';
+if((l=cmtLabel(c)))return l;
+bound=c.s;
+}
+return'';
+};
+if((l=above(ls)))return l;
+const open=masked.lastIndexOf('{',pos);
+if(!isVar&&open>=0&&masked.lastIndexOf('}',pos)<open){
+let ne=text.indexOf('\n',open);if(ne<0)ne=text.length;
+for(let i=cmtFirst(cmts,open);i<cmts.length&&cmts[i].s<=ne&&cmts[i].s<pos;i++)if((l=cmtLabel(cmts[i])))return l;
+const bnd=Math.max(masked.lastIndexOf('}',open),masked.lastIndexOf(';',open),masked.lastIndexOf('{',open-1))+1;
+let ss=bnd;while(ss<open&&/\s/.test(masked[ss]))ss++;
+const sl=text.lastIndexOf('\n',ss-1)+1;
+for(let i=cmtFirst(cmts,ss)-1;i>=0&&cmts[i].s>=sl;i--)if((l=cmtLabel(cmts[i])))return l;
+if((l=above(sl)))return l;
+}
+const banner=c=>{
+const ls0=text.lastIndexOf('\n',c.s-1)+1;
+if(/\S/.test(masked.slice(ls0,c.s)))return false;
+if(/[=\-*#~]{3,}/.test(c.raw))return true;
+const before=text.slice(0,ls0);
+const headStart=ls0===0||/\n[ \t]*\r?\n[ \t]*$/.test(before)||/\{[ \t]*\r?\n[ \t]*$/.test(before);
+return headStart&&(/^[ \t]*\r?\n[ \t]*\r?\n/.test(text.slice(c.e,c.e+40))||/^[^\n]*\n[ \t]*\r?\n/.test(text.slice(c.e,c.e+80)));
+};
+if(!section)return'';
+for(let i=cmtFirst(cmts,pos)-1;i>=0&&pos-cmts[i].e<=reach;i--)if(banner(cmts[i])&&(l=cmtLabel(cmts[i])))return l;
+return'';
+}
+function extractRegexHint(rs,matchIndex,tagSlice){
+const l=findLabel(rs,analyzeText(rs),matchIndex,matchIndex,{near:400,reach:260});
+if(l)return l;
+if(tagSlice){
+const attr=tagSlice.match(/(?:alt|title|aria-label|data-name|name)\s*=\s*["']([^"']+)["']/i)
+||tagSlice.match(/(?:id|class)\s*=\s*["']([^"']+)["']/i);
+const t=attr?.[1]?.trim();
+if(t)return t.slice(0,36);
+}
+return'';
+}
+function extractImagesFromRegex(obj){
+const rs=obj.replace_string||obj.replaceString;
+if(!rs)return[];
+const results=[],seen=new Set();
+const pats=[
+/(?:src|href)\s*=\s*["']\s*(https?:\/\/[^"'\s]+?)\s*["']/gi,
+/url\(\s*["']?\s*(https?:\/\/[^"')\s]+?)["']?\s*\)/gi
+];
+pats.forEach(p=>{
+let m;
+while((m=p.exec(rs))!==null){
+const u=m[1].trim();
+if(!u||u.length<10||/\.(woff2?|ttf|otf|eot|css|js)(\?|$)/i.test(u)||/fonts?(api|\.)|gstatic/i.test(u))continue;
+if(/@import\s*$/.test(rs.substring(0,m.index).trim())||seen.has(u))continue;
+seen.add(u);
+const ts=rs.lastIndexOf('<',m.index),te=rs.indexOf('>',m.index+u.length);
+const tagSlice=(ts>=0&&te>=0)?rs.substring(ts,te+1):'';
+results.push({url:u,hint:extractRegexHint(rs,m.index,tagSlice)});
+}
+});
+return results;
+}
+let _wbCachedEntries = [];
+async function _loadWorldbookEntries() {
+const out = [];
+const th = W.TavernHelper || window.TavernHelper;
+const names = new Set();
+try {
+if (typeof th?.getGlobalWorldbookNames === 'function') (th.getGlobalWorldbookNames() || []).forEach(n => n && names.add(n));
+if (typeof th?.getChatWorldbookName === 'function') { const cn = th.getChatWorldbookName('current'); if (cn) names.add(cn); }
+if (typeof th?.getCharWorldbookNames === 'function') {
+const cw = th.getCharWorldbookNames('current');
+if (cw?.primary) names.add(cw.primary);
+if (Array.isArray(cw?.additional)) cw.additional.forEach(n => n && names.add(n));
+}
+if (!names.size && typeof th?.getWorldbookNames === 'function') (th.getWorldbookNames() || []).slice(0, 20).forEach(n => n && names.add(n));
+} catch {}
+for (const wbName of names) {
+try {
+let entries = null;
+if (typeof th?.getWorldbook === 'function') entries = await th.getWorldbook(wbName);
+if (!Array.isArray(entries)) {
+const res = await fetch('/api/worldinfo/get', { method: 'POST', headers: getHeaders(), body: JSON.stringify({ name: wbName }) });
+if (res.ok) {
+const data = await res.json();
+const raw = data?.entries;
+entries = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.values(raw) : []);
+}
+}
+(entries || []).forEach((en, idx) => {
+if (!en || typeof en !== 'object' || !en.content) return;
+const title = en.name || en.comment || (Array.isArray(en.key) ? en.key.join(',') : en.key) || ('条目#' + idx);
+out.push({ id: wbName + '::' + (en.uid ?? idx), script_name: `[${wbName}] ${title}`, enabled: en.enabled !== false && en.disable !== true, replace_string: String(en.content), _source: '世界书' });
+});
+} catch {}
+}
+_wbCachedEntries = out;
+return out;
+}
+function fetchRegexesBySource(source,debugLog){
+debugLog.push(`✓ 世界书缓存条目: ${_wbCachedEntries.length} 条`);
+return _wbCachedEntries;
+}
+async function getAllImages(source){
+const debugLog=[`=== 读取来源: ${source} ===`];
+await _loadWorldbookEntries();const allRegex=fetchRegexesBySource(source,debugLog);
+if(source==='all'||source==='imported'){
+const imp=await DB.loadRegexSources();
+imp.forEach(r=>{if(r.replace_string||r.replaceString)allRegex.push({...r,_source:'导入'});});
+if(imp.length)debugLog.push(`✓ 手动导入: ${imp.length} 条`);
+}
+const seen=new Set(),unique=[];
+allRegex.forEach(r=>{
+const k=r.id||`${getScriptName(r)}||${r.find_regex || r.findRegex || ''}`;
+if(!seen.has(k)){seen.add(k);unique.push(r);}
+});
+const allImages=new Map();
+unique.forEach(r=>{
+extractImagesFromRegex(r).forEach(img=>{
+const name=getScriptName(r),src=r._source||'',enabled=isRegexEnabled(r);
+const ex=allImages.get(img.url);
+if(!ex)allImages.set(img.url,{url:img.url,names:[name],hint:img.hint,regexSource:src,enabled});
+else{
+if(name&&!ex.names.includes(name))ex.names.push(name);
+if(!ex.hint&&img.hint)ex.hint=img.hint;
+ex.enabled=ex.enabled||enabled;
+}
+});
+});
+debugLog.push(`=== 汇总: ${unique.length} 条正则 · ${allImages.size} 张图片 ===`);
+const images=Array.from(allImages.values(),it=>({...it,scriptName:it.names[0],fullNames:it.names.join('、')}));
+return{images,regexCount:unique.length,debugLog};
+}
+let applyVer=0;
+async function loadAndApply(){
+if(isNuking)return;
+const ver=++applyVer;
+let items;
+try{items=await IDB.getMap(MAP_KEY);}catch{return;}
+const mapping={},keep=new Set();
+for(const[u,e]of Object.entries(items)){
+let val='';
+if(e.k==='blob'){val=await urlOfImage(e.id);if(val)keep.add(e.id);}
+else if(e.k==='avatar')val=resolveAvatar({type:'bgm-avatar',role:e.role});
+else if(e.k==='link')val=e.url;
+if(val)mapping[u]=val;
+}
+if(ver!==applyVer||isNuking)return;
+currentOverrides=items;
+urlMapping=mapping;
+boundAvatars=new Set(Object.values(items).filter(e=>e?.k==='avatar').map(e=>e.role));
+lastAvSig=JSON.stringify([...boundAvatars].sort().map(r=>[r,resolveAvatar({type:'bgm-avatar',role:r})]));
+applyToDOM();
+injectCSS();
+pruneUrls(keep);
+}
+function applyToDOM(){
+const urls=Object.keys(urlMapping);
+const imgs=D.querySelectorAll('#chat img, .mes_text img, .mes_block img');
+if(!imgs.length)return;
+for(let i=0;i<imgs.length;i++){
+const img=imgs[i];
+const orig=img.dataset.wisOriginal||img.getAttribute('src')||'';if(!orig)continue;
+if(!urls.length){
+if(img.dataset.wisOriginal){img.src=img.dataset.wisOriginal;delete img.dataset.wisOriginal;}
+continue;
+}
+if(urlMapping[orig]){
+const target=urlMapping[orig];
+if(img.getAttribute('src')!==target){img.dataset.wisOriginal=orig;img.setAttribute('src',target);}
+}else if(!img.dataset.wisOriginal){
+for(let j=0;j<urls.length;j++){
+const ou=urls[j];
+if(orig===ou||orig.includes(ou)||ou.includes(orig)){
+const target=urlMapping[ou];
+if(img.getAttribute('src')!==target){img.dataset.wisOriginal=orig;img.setAttribute('src',target);}
+break;
+}
+}
+}else if(!urlMapping[img.dataset.wisOriginal]){
+img.src=img.dataset.wisOriginal;delete img.dataset.wisOriginal;
+}
+}
+}
+function injectCSS(){
+D.getElementById(OVERRIDE_CSS_ID)?.remove();
+const urls=Object.keys(urlMapping);
+if(!urls.length)return;
+const s=D.createElement('style');
+s.id=OVERRIDE_CSS_ID;
+const q=x=>String(x).replace(/["\\\n]/g,m=>'\\'+(m==='\n'?'a ':m));
+s.textContent=urls.map(u=>`img[src="${q(u)}"]{content:url("${q(urlMapping[u])}")!important}`).join('\n');
+D.head.appendChild(s);
+}
+setInterval(()=>{
+if(isNuking||!boundAvatars.size)return;
+const sig=JSON.stringify([...boundAvatars].sort().map(r=>[r,resolveAvatar({type:'bgm-avatar',role:r})]));
+if(sig!==lastAvSig)loadAndApply();
+},1000);
+let refreshHook=null,lastRegexSig='',regexSyncVersion=0;
+const regexSig=async()=>{
+try{
+const live=fetchRegexesBySource('all',[]).map(r=>({
+id:r.id,name:getScriptName(r),enabled:isRegexEnabled(r),
+find:r.find_regex??r.findRegex??'',replace:r.replace_string??r.replaceString??'',
+data:r
+}));
+const imported=await DB.loadRegexSources();
+return JSON.stringify([live,imported]);
+}catch{return'';}
+};
+const syncRegex=async()=>{
+const version=++regexSyncVersion;
+const sig=await regexSig();
+if(version!==regexSyncVersion||!sig||sig===lastRegexSig)return;
+lastRegexSig=sig;
+await loadAndApply();
+if(modalOpen())await refreshHook?.();
+};
+const scheduleSync=(()=>{let t=0;return()=>{clearTimeout(t);t=setTimeout(syncRegex,250);};})();
+['CHAT_CHANGED','SETTINGS_UPDATED','CHARACTER_PAGE_LOADED','PRESET_CHANGED','EXTENSION_SETTINGS_LOADED'].forEach(ev=>onTavern(ev,scheduleSync));
+(function watchRegexList(n){
+const els=['#saved_regex_scripts','#saved_scoped_scripts','#saved_preset_scripts'].map(s=>D.querySelector(s)).filter(Boolean);
+if(els.length){
+const mo=new W.MutationObserver(scheduleSync);
+els.forEach(el=>mo.observe(el,{childList:true,subtree:true,attributes:true,characterData:true}));
+els.forEach(el=>el.addEventListener('change',scheduleSync,true));
+}
+else if(n<30)setTimeout(()=>watchRegexList(n+1),1000);
+})(0);
+setInterval(scheduleSync,800);
+let rafPending=false;
+const observer=new MutationObserver(()=>{
+if(!Object.keys(urlMapping).length||rafPending)return;
+rafPending=true;
+requestAnimationFrame(()=>{rafPending=false;applyToDOM();});
+});
+function startObserver(){
+const c=D.getElementById('chat');
+if(c)observer.observe(c,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});
+else setTimeout(startObserver,1000);
+}
+async function exportBackupPack(toast){
+const map=await IDB.getMap(MAP_KEY),srcs=await DB.loadRegexSources();
+const entries=Object.entries(map);
+if(!entries.length&&!srcs.length)return toast('暂无可导出的替换配置',1);
+const metas=await IDB.metas(entries.filter(([,e])=>e.k==='blob').map(([,e])=>e.id));
+const items=[],blobs=[];
+for(const[url,e]of entries){
+if(e.k==='avatar')items.push({url,kind:'avatar',role:e.role});
+else if(e.k==='link')items.push({url,kind:'link',link:e.url});
+else if(e.k==='blob'){
+const b=await IDB.blob(e.id),m=metas.get(e.id)||{};
+if(isBlob(b)){
+items.push({url,kind:'blob',size:b.size,type:b.type||m.type||'image/webp',meta:{fmt:m.fmt||'PACK',finalSize:b.size,origSize:m.orig||b.size}});
+blobs.push(b);
+}
+}
+}
+const enc=new TextEncoder(),hb=enc.encode(JSON.stringify({v:1,items,sources:srcs})),head=new Uint8Array(12);
+head.set(enc.encode(MAGIC));
+new DataView(head.buffer).setUint32(8,hb.length,true);
+const a=D.createElement('a');
+a.href=URL.createObjectURL(new Blob([head,hb,...blobs],{type:'application/octet-stream'}));
+a.download=`regex-img-pack-${new Date().toISOString().slice(0, 10)}.rispack`;
+D.body.appendChild(a);a.click();a.remove();
+setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+toast(`已导出 ${items.length} 项替换与 ${srcs.length} 条导入正则`);
+}
+async function importBackupPack(file,toast,refresh){
+try{
+const head=new Uint8Array(await file.slice(0,12).arrayBuffer());
+if(head.length<12||String.fromCharCode(...head.slice(0,8))!==MAGIC)return toast('无效的正则换图备份包',1);
+const hl=new DataView(head.buffer).getUint32(8,true);
+const meta=JSON.parse(await file.slice(12,12+hl).text());
+const add={};
+let off=12+hl,ok=0;
+for(const it of meta.items||[]){
+if(it.kind==='avatar'){add[it.url]={k:'avatar',role:it.role};ok++;continue;}
+if(it.kind==='link'&&it.link){add[it.url]={k:'link',url:it.link};ok++;continue;}
+const blob=file.slice(off,off+it.size,it.type||'image/webp');
+off+=it.size;
+if(blob.size!==it.size||!it.url)continue;
+const m=it.meta||{};
+add[it.url]={k:'blob',id:await IDB.putImage(blob,{fmt:m.fmt||'PACK',origSize:m.origSize||blob.size},null)};
+ok++;
+}
+await IDB.editMap(MAP_KEY,d=>Object.assign(d,add));
+if(Array.isArray(meta.sources)&&meta.sources.length){
+const curSrcs=await DB.loadRegexSources();
+const ids=new Set(curSrcs.map(s=>s.id||getScriptName(s)));
+meta.sources.forEach(r=>{const k=r.id||getScriptName(r);if(!ids.has(k)){curSrcs.push(r);ids.add(k);}});
+await DB.saveRegexSources(curSrcs);
+}
+await loadAndApply();
+toast(`已恢复 ${ok} 项替换配置`);
+refresh();
+}catch{toast('备份包解析失败',1);}
+}
+let ui=null;
+const TABS=['main','import','clean','look'];
+const RATIOS=[['自由','free'],['原图比例','orig'],['1:1 头像','1'],['4:3','1.3333'],['16:9 横幅','1.7778'],['5:2 状态栏','2.5'],['9:16 立绘','0.5625']];
+const EXTRA_CSS=`.src-bar{flex:none;display:flex;gap:5px;padding:0 16px 8px;overflow-x:auto;scrollbar-width:none}.src-bar::-webkit-scrollbar{display:none}.src-pill{flex:none;height:28px;padding:0 11px;border-radius:999px;background:var(--fs);color:var(--mut);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px}.src-pill b{font-size:11px;padding:0 5px;border-radius:999px;background:var(--badge);color:inherit}.src-pill.on{background:var(--acc);color:var(--accfg)}.src-pill.on b{background:rgba(255,255,255,.22);color:inherit}.dbg{background:var(--field);border-radius:14px;padding:11px;font:12px/1.55 ui-monospace,Menlo,monospace;color:var(--mut);max-height:220px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}`;
+async function openModal(){
+try{
+if(ui&&ui.host&&ui.host.isConnected){
+ui.ov.classList.add('open');
+syncViewport(ui);
+requestAnimationFrame(()=>syncViewport(ui));
+loadAndApply().then(()=>refreshAll()).catch(()=>{});
+return;
+}
+if(ui?.host){try{ui.host.remove();}catch{}ui=null;}
+const host=D.createElement('div');
+host.setAttribute(TAG_ATTR,'1');
+const root=host.attachShadow({mode:'open'});
+root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div>${swapHub.switcherHtml('worldbook')}<div class="seg" id="seg"><button data-t="main" class="on">世界书图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索世界书名、条目名或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .rispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".rispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
+const $=id=>root.getElementById(id);
+ui={
+host,ov:root.querySelector('.ov'),sheet:root.querySelector('.sheet'),toastEl:$('toast'),
+seg:$('seg'),themeBtn:$('themeBtn'),subTtl:$('subTtl'),srcBar:$('srcBar'),qInp:$('qInp'),
+chips:root.querySelectorAll('#chips [data-f]'),resetAllBtn:$('resetAllBtn'),list:$('list'),
+impList:$('impList'),dbgBox:$('dbgBox'),cleanCard:$('cleanCard'),optList:$('optList'),
+modeSeg:$('modeSeg'),tiles:$('tiles'),picks:root.querySelectorAll('#picks input'),palReset:$('palReset'),
+imgFile:$('imgFile'),rxFile:$('rxFile'),packFile:$('packFile'),
+};
+D.body.appendChild(host);
+swapHub.bindSwitcher(root);
+paintUI(ui);
+renderLookSection(ui);
+let toastT=0;
+const toast=(m,err)=>{
+ui.toastEl.textContent=m;
+ui.toastEl.className='toast show'+(err?' err':'');
+clearTimeout(toastT);
+toastT=setTimeout(()=>ui.toastEl.classList.remove('show'),2800);
+};
+const switchTab=t=>{
+ui.seg.style.setProperty('--i',TABS.indexOf(t));
+ui.seg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+root.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
+if(t==='import')renderImportedSources();
+if(t==='clean')renderCleanPanel();
+if(t==='look')renderLookSection(ui);
+};
+let cachedImages=[],cachedOverrides={},cachedMetas=new Map(),io=null;
+function renderMainList(){
+const q=searchQuery.trim().toLowerCase();
+const repCnt=cachedImages.filter(i=>cachedOverrides[i.url]!==undefined).length;
+const cnt={all:cachedImages.length,replaced:repCnt,unreplaced:cachedImages.length-repCnt};
+ui.chips.forEach(c=>{c.classList.toggle('on',c.dataset.f===filterMode);c.querySelector('i').textContent=cnt[c.dataset.f];});
+ui.resetAllBtn.disabled=Object.keys(cachedOverrides).length===0;
+const shown=cachedImages.filter(item=>{
+const isOv=cachedOverrides[item.url]!==undefined;
+if(filterMode==='replaced'&&!isOv)return false;
+if(filterMode==='unreplaced'&&isOv)return false;
+if(q&&!`${item.fullNames || item.scriptName} ${item.hint} ${item.url}`.toLowerCase().includes(q))return false;
+return true;
+});
+if(!shown.length){
+ui.list.innerHTML=`<div class="empty"><span>当前筛选条件下暂无图片</span><small>可切换上方来源标签或清空搜索词</small></div>`;
+return;
+}
+ui.list.innerHTML=shown.map(item=>{
+const ov=cachedOverrides[item.url];
+const isOv=ov!==undefined;
+const bind=ov?.k==='avatar'?ov:null;
+const tid=ov?.k==='blob'?ov.id:'';
+const pvSrc=tid?'':bind?(resolveAvatar({type:'bgm-avatar',role:bind.role})||''):ov?.k==='link'?ov.url:item.url;
+const meta=tid?cachedMetas.get(tid):null;
+let desc=item.url;
+if(bind)desc=`实时绑定 ${bind.role} 头像`;
+else if(ov?.k==='link')desc=`[外链] ${ov.url}`;
+else if(meta)desc=`[${meta.fmt || '图片'}${meta.w ? ` · ${meta.w}×${meta.h}` : ''} · ${fmtBytes(meta.size)}] 原 ${fmtBytes(meta.orig)}`;
+else if(tid)desc='[本地文件]';
+return`<div class="it${isOv ? ' on' : ''}" data-u="${esc(item.url)}"><div class="it-top"><div class="pv" data-act="zoom" data-src="${esc(pvSrc)}"${tid ? ` data-zid="${esc(tid)}"` : ''} title="点击查看大图"><img decoding="async"${tid ? ` data-tid="${esc(tid)}"` : ` loading="lazy" src="${esc(pvSrc)}"`} onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='block'">${ICON.img}</div><div class="mid"><div class="nm"><span class="nmt" title="${esc(item.fullNames || item.scriptName)}">${esc(item.scriptName)}</span>${item.names?.length > 1 ? `<button class="tag nx" data-act="names" aria-expanded="false" title="共 ${item.names.length} 条正则使用此图">+${item.names.length - 1}<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>` : ''}<span class="tag ${item.enabled ? 'ok' : ''}">${item.enabled ? '启用' : '禁用'}</span>${item.regexSource ? `<span class="tag">${esc(item.regexSource)}</span>` : ''}${isOv ? `<span class="tag cur">${bind ? `跟随 ${bind.role}` : '已替换'}</span>` : ''}<div class="av-box"><button class="sb" style="flex:none;height:28px;padding:0 9px" data-act="avMenu" title="绑定 user 或 char 头像">${ICON.user}</button><div class="av-pop"><button data-act="bindAv" data-role="user">跟随 user 头像</button><button data-act="bindAv" data-role="char">跟随 char 头像</button></div></div>${item.names?.length > 1 ? `<div class="nlist">${item.names.map(n => `<span>${esc(n)}</span>`).join('')}</div>` : ''}</div>${item.hint ? `<div class="sub">${esc(item.hint)}</div>` : ''}<div class="sub" title="${esc(item.url)}">${esc(desc)}</div></div></div><div class="acts">${isOv ? `<button class="sb dg" data-act="reset">${ICON.reset}重置</button>` : ''}${tid ? `<button class="sb" data-act="crop">${ICON.crop}裁剪</button>` : ''}<button class="sb" data-act="url" title="输入外链替换">${ICON.link}链接</button><button class="sb pri" data-act="pick">${ICON.img}${isOv ? '换图' : '选图'}</button></div></div>`;
+}).join('');
+hydrateThumbs();
+}
+function hydrateThumbs(){
+io?.disconnect();io=null;
+const imgs=ui.list.querySelectorAll('img[data-tid]');
+if(!imgs.length)return;
+io=new W.IntersectionObserver(es=>es.forEach(en=>{
+if(!en.isIntersecting)return;
+const im=en.target;io.unobserve(im);
+thumbUrlOf(im.dataset.tid).then(u=>{if(u&&im.isConnected)im.src=u;}).catch(()=>{});
+}),{root:ui.list,rootMargin:'240px'});
+imgs.forEach(im=>io.observe(im));
+}
+async function renderImportedSources(){
+const srcs=await DB.loadRegexSources();
+ui.impList.innerHTML=srcs.length
+?srcs.map((r,i)=>`<div class="ps-row"><span>${esc(getScriptName(r))} (${extractImagesFromRegex(r).length}图)</span><button class="sb dg" style="flex:none;padding:0 10px" data-del-src="${i}">${ICON.trash}</button></div>`).join('')
+:`<div class="hint" style="text-align:center;padding:8px">暂无手动导入的正则</div>`;
+}
+async function renderCleanPanel(){
+const{maps,metas}=await IDB.stats();
+const d=maps.get(MAP_KEY)||{};
+const{images:allImgs}=await getAllImages('all');
+const activeSet=new Set(allImgs.map(i=>i.url));
+const zKeys=Object.keys(d).filter(k=>!activeSet.has(k));
+const idsOf=keys=>new Set(keys.map(k=>d[k]).filter(e=>e?.k==='blob').map(e=>e.id));
+const sizeOf=ids=>{let n=0;ids.forEach(id=>{n+=metas.get(id)?.size||0;});return n;};
+const keepIds=idsOf(Object.keys(d).filter(k=>activeSet.has(k)));
+const zBytes=sizeOf([...idsOf(zKeys)].filter(i=>!keepIds.has(i)));
+const total=sizeOf(new Set(metas.keys()));
+ui.cleanCard.innerHTML=`<h3>存储空间与冗余清理</h3><div class="stat"><span>总占用 (${metas.size} 张独立图片 · ${Object.keys(d).length} 项替换)</span><span>${fmtBytes(total)}</span></div><div class="stat"><span>失效正则残留 (${zKeys.length} 项)</span><span>${fmtBytes(zBytes)}</span></div><p class="hint">相同图片只存一份，多个槽位共用同一份数据，不重复占用空间。</p><button class="btn wide" id="cleanZBtn" ${zKeys.length ? '' : 'disabled'}>一键清理失效缓存</button><button class="btn wide" id="zipBtn" ${metas.size ? '' : 'disabled'}>压缩已存图片（极致省空间）</button><button class="btn nuke wide" id="nukeDbBtn">清空全部数据库</button>`;
+$('cleanZBtn').onclick=async()=>{
+await IDB.editMap(MAP_KEY,m=>{zKeys.forEach(k=>delete m[k]);});
+toast(`已释放 ${fmtBytes(zBytes)}`);
+renderCleanPanel();refreshAll();
+};
+$('zipBtn').onclick=async e=>{
+const b=e.currentTarget;b.disabled=true;b.textContent='压缩中…';
+try{const{n,saved}=await recompressAll();await loadAndApply();toast(n?`已压缩 ${n} 张，释放 ${fmtBytes(saved)}`:'没有可进一步压缩的图片');}
+catch(err){toast('压缩失败：'+(err?.message||err),1);}
+renderCleanPanel();refreshAll();
+};
+$('nukeDbBtn').onclick=async()=>{
+if(!W.confirm('确定清空全部替换图片与导入正则？'))return;
+await DB.nuke();dropThumbUrls();pruneUrls(new Set());currentOverrides={};urlMapping={};boundAvatars.clear();
+D.getElementById(OVERRIDE_CSS_ID)?.remove();
+D.querySelectorAll('img[data-wis-original]').forEach(im=>{im.src=im.dataset.wisOriginal;delete im.dataset.wisOriginal;});
+toast('数据库已清空');refreshAll();renderCleanPanel();
+};
+}
+async function refreshAll(){
+const[ov,impList,{images,regexCount,debugLog}]=await Promise.all([
+IDB.getMap(MAP_KEY),
+DB.loadRegexSources(),
+getAllImages(currentSource)
+]);
+cachedOverrides=ov;
+cachedMetas=await IDB.metas(Object.values(ov).filter(e=>e?.k==='blob').map(e=>e.id));
+const hasImgRx=arr=>(arr||[]).filter(r=>(r.replace_string||r.replaceString)&&extractImagesFromRegex(r).length).length;
+const getter=W.getTavernRegexes||window.getTavernRegexes;
+let cG=0,cP=0,cC=0;
+if(typeof getter==='function'){
+try{cG=hasImgRx(getter({type:'global'}));}catch{}
+try{cP=hasImgRx(getter({type:'preset',name:'in_use'}));}catch{}
+try{cC=hasImgRx(getter({type:'character',name:'current'}));}catch{}
+}
+const cI=hasImgRx(impList);
+const tabs=[['all','全部',cG+cP+cC+cI],['global','全局',cG],['preset','预设',cP],['character','角色',cC],['imported','导入',cI]];
+ui.srcBar.innerHTML=tabs.map(([id,lb,cnt])=>`<button class="src-pill${currentSource === id ? ' on' : ''}" data-src="${id}">${lb}<b>${cnt}</b></button>`).join('');
+Object.keys(cachedOverrides).forEach(u=>{
+if(!images.find(i=>i.url===u))images.push({url:u,scriptName:'(已移除正则)',hint:'',regexSource:'',enabled:true});
+});
+images.sort((a,b)=>(b.enabled!==false)-(a.enabled!==false)||(cachedOverrides[b.url]!==undefined)-(cachedOverrides[a.url]!==undefined));
+cachedImages=images;
+const repCnt=images.filter(i=>cachedOverrides[i.url]!==undefined).length;
+ui.subTtl.textContent=`${regexCount} 条正则 · ${images.length} 张图 · 已换 ${repCnt} 张`;
+ui.dbgBox.textContent=debugLog.join('\n');
+renderMainList();
+const curTab=ui.seg.querySelector('button.on')?.dataset.t;
+if(curTab==='import')renderImportedSources();
+else if(curTab==='clean')renderCleanPanel();
+}
+refreshHook=()=>refreshAll();
+async function saveImageForUrl(targetUrl,src){
+try{
+toast('正在保存…');
+const r=isBlob(src)?await ingestFile(src,optMode):src;
+await IDB.commitImage(MAP_KEY,targetUrl,r.blob,r.meta,r.thumb);
+await loadAndApply();
+toast(`已保存 (${r.meta.fmt} · ${fmtBytes(r.meta.finalSize)})`);
+refreshAll();
+}catch(err){toast('保存失败：'+(err?.message||err),1);}
+}
+let pickTargetUrl='';
+ui.list.onclick=async e=>{
+if(!e.target.closest('.av-box'))ui.list.querySelectorAll('.av-pop.on').forEach(p=>p.classList.remove('on'));
+const actEl=e.target.closest('[data-act]');
+if(!actEl)return;
+const act=actEl.dataset.act;
+if(act==='names'){
+const open=actEl.getAttribute('aria-expanded')!=='true';
+actEl.setAttribute('aria-expanded',open);
+actEl.closest('.it').querySelector('.nlist')?.classList.toggle('open',open);
+return;
+}
+if(act==='zoom'){
+let src=actEl.dataset.src,tmp='';
+if(actEl.dataset.zid){const b=await IDB.blob(actEl.dataset.zid);if(isBlob(b))src=tmp=URL.createObjectURL(b);}
+if(!src)return;
+ui.sheet.querySelector('.lb')?.remove();
+const lb=D.createElement('div');lb.className='lb';
+lb.innerHTML=`<img src="${esc(src)}"><button>关闭预览</button>`;
+lb.onclick=()=>{lb.remove();if(tmp)URL.revokeObjectURL(tmp);};
+ui.sheet.appendChild(lb);
+return;
+}
+const u=actEl.closest('.it')?.dataset.u;
+if(!u)return;
+if(act==='avMenu'){
+const pop=actEl.nextElementSibling;
+const opening=!pop.classList.contains('on');
+ui.list.querySelectorAll('.av-pop.on').forEach(p=>p.classList.remove('on'));
+if(opening)pop.classList.add('on');
+}else if(act==='bindAv'){
+const role=actEl.dataset.role;
+try{
+getLiveAvatarUrl(role);
+await IDB.editMap(MAP_KEY,d=>{d[u]={k:'avatar',role};});
+await loadAndApply();
+toast(`已绑定 ${role} 头像`);refreshAll();
+}catch(err){toast(err.message,1);}
+}else if(act==='pick'){pickTargetUrl=u;ui.imgFile.click();}
+else if(act==='url'){
+const nu=W.prompt('输入新的图片直链 (https://...)：',cachedOverrides[u]?.k==='link'?cachedOverrides[u].url:'');
+if(nu&&nu.trim()){
+await IDB.editMap(MAP_KEY,d=>{d[u]={k:'link',url:nu.trim()};});await loadAndApply();toast('已替换为外链');refreshAll();
+}
+}else if(act==='crop'){
+const e0=cachedOverrides[u];
+if(e0?.k!=='blob')return;
+const existing=await IDB.blob(e0.id);
+if(!isBlob(existing))return;
+const res=await openCropper(ui.sheet,existing,{ratios:RATIOS,mode:optMode});
+if(res.cancelled)return;
+if(res.keep)return toast('未做修改');
+await saveImageForUrl(u,res);
+}else if(act==='reset'){
+await IDB.editMap(MAP_KEY,d=>{delete d[u];});await loadAndApply();
+D.querySelectorAll('img[data-wis-original]').forEach(im=>{if(im.dataset.wisOriginal===u){im.src=u;delete im.dataset.wisOriginal;}});
+toast('已恢复原图');refreshAll();
+}
+};
+ui.imgFile.onchange=async()=>{
+const f=ui.imgFile.files[0];ui.imgFile.value='';
+if(!f)return;
+const target=pickTargetUrl;
+const res=await openCropper(ui.sheet,f,{ratios:RATIOS,mode:optMode});
+if(res.cancelled)return;
+await saveImageForUrl(target,res.keep?f:res);
+};
+const closeModal=()=>{ui.ov.classList.remove('open');io?.disconnect();io=null;dropThumbUrls();};
+$('closeBtn').onclick=closeModal;
+ui.ov.onclick=e=>{if(e.target===ui.ov)closeModal();};
+$('refreshBtn').onclick=async()=>{await loadAndApply();await refreshAll();toast('已刷新');};
+ui.themeBtn.onclick=()=>{dark=!dark;store.setRaw(themeKey,dark?'dark':'light');paintUI(ui);renderLookSection(ui);};
+ui.seg.onclick=e=>{const b=e.target.closest('[data-t]');if(b)switchTab(b.dataset.t);};
+ui.srcBar.onclick=e=>{
+const b=e.target.closest('[data-src]');if(!b)return;
+currentSource=b.dataset.src;store.setRaw('ST_WIS_Source',currentSource);refreshAll();
+};
+ui.qInp.oninput=()=>{searchQuery=ui.qInp.value;renderMainList();};
+ui.chips.forEach(c=>c.onclick=()=>{filterMode=c.dataset.f;renderMainList();});
+ui.resetAllBtn.onclick=async()=>{
+if(!W.confirm('确定清空全部替换图片？'))return;
+await IDB.setMap(MAP_KEY,{});pruneUrls(new Set());currentOverrides={};urlMapping={};boundAvatars.clear();
+D.getElementById(OVERRIDE_CSS_ID)?.remove();
+D.querySelectorAll('img[data-wis-original]').forEach(im=>{im.src=im.dataset.wisOriginal;delete im.dataset.wisOriginal;});
+toast('已全部重置');refreshAll();
+};
+const handleJsonFiles=async files=>{
+const srcs=await DB.loadRegexSources();
+const ids=new Set(srcs.map(s=>s.id||getScriptName(s)));
+let added=0;
+for(const f of Array.from(files)){
+try{
+const j=JSON.parse(await f.text());
+(Array.isArray(j)?j:[j]).forEach(r=>{
+if(!r?.replace_string&&!r?.replaceString)return;
+const k=r.id||getScriptName(r);
+const idx=srcs.findIndex(s=>(s.id||getScriptName(s))===k);
+if(idx>=0)srcs[idx]=r;else{srcs.push(r);ids.add(k);}
+added++;
+});
+}catch{toast(`${f.name} 解析失败`,1);}
+}
+await DB.saveRegexSources(srcs);
+toast(`成功导入 ${added} 条正则`);
+renderImportedSources();refreshAll();
+};
+ui.rxFile.onchange=()=>{if(ui.rxFile.files.length)handleJsonFiles(ui.rxFile.files);ui.rxFile.value='';};
+const dz=$('dropZone');
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('over');};
+dz.ondragleave=dz.ondrop=e=>{
+e.preventDefault();dz.classList.remove('over');
+if(e.type==='drop'&&e.dataTransfer.files.length)handleJsonFiles(e.dataTransfer.files);
+};
+ui.impList.onclick=async e=>{
+const b=e.target.closest('[data-del-src]');if(!b)return;
+const srcs=await DB.loadRegexSources();
+srcs.splice(Number(b.dataset.delSrc),1);
+await DB.saveRegexSources(srcs);renderImportedSources();refreshAll();
+};
+$('expPackBtn').onclick=()=>exportBackupPack(toast);
+$('impPackBtn').onclick=()=>ui.packFile.click();
+ui.packFile.onchange=()=>{const f=ui.packFile.files[0];ui.packFile.value='';if(f)importBackupPack(f,toast,refreshAll);};
+ui.optList.onclick=e=>{
+const b=e.target.closest('[data-opt]');if(!b)return;
+optMode=b.dataset.opt;store.setRaw(optKey,optMode);renderLookSection(ui);
+};
+ui.modeSeg.onclick=e=>{const b=e.target.closest('[data-m]');if(b){dark=b.dataset.m==='d';store.setRaw(themeKey,dark?'dark':'light');paintUI(ui);renderLookSection(ui);}};
+ui.tiles.onclick=e=>{
+const b=e.target.closest('[data-id]');if(!b)return;
+b.dataset.id==='custom'?startCustomPal():pal={preset:b.dataset.id};
+savePal();paintUI(ui);renderLookSection(ui);
+};
+ui.picks.forEach(inp=>inp.oninput=()=>{
+startCustomPal();
+pal.custom[modeKey()][inp.dataset.i]=inp.value;
+inp.parentNode.querySelector('code').textContent=inp.value;
+savePal();paintUI(ui);renderLookSection(ui);
+});
+ui.palReset.onclick=()=>{pal={preset:pal.custom?.base||'rose'};savePal();paintUI(ui);renderLookSection(ui);toast('已放弃自定义配色');};
+ui.ov.classList.add('open');
+syncViewport(ui);
+requestAnimationFrame(()=>syncViewport(ui));
+W.addEventListener('resize',()=>syncViewport(ui),{passive:true});
+W.visualViewport?.addEventListener('resize',()=>syncViewport(ui),{passive:true});
+W.visualViewport?.addEventListener('scroll',()=>syncViewport(ui),{passive:true});
+await loadAndApply();
+await refreshAll();
+}catch(err){
+if(ui?.host){try{ui.host.remove();}catch{}}
+ui=null;
+const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
+try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
+}
+}
+function injectMenu(){swapHub.handlers['worldbook']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
+}
+}
+setTimeout(loadAndApply,1200);
+setTimeout(startObserver,1200);
+setInterval(injectMenu,2000);
+injectMenu();
+
+                })();
+            }
+if (!scriptStarted) {
                 scriptStarted = true;
                 (() => {
 
@@ -7814,7 +9588,7 @@ if(ui?.host){try{ui.host.remove();}catch{}ui=null;}
 const host=D.createElement('div');
 host.setAttribute(TAG_ATTR,'1');
 const root=host.attachShadow({mode:'open'});
-root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div><div class="seg" id="seg"><button data-t="main" class="on">脚本图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索脚本名、备注或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .rispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".rispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
+root.innerHTML=`<style>${SHARED_CSS}${EXTRA_CSS}</style><div class="ov"><div class="sheet"><div class="hd"><div class="hl"><button class="ib" id="themeBtn" title="切换深浅色">${ICON.moon}</button><button class="ib" id="refreshBtn" title="刷新检测">${ICON.refresh}</button></div><div class="ttl"><b>${SCRIPT_NAME}</b><small id="subTtl">加载中…</small></div><div class="hr"><button class="ib" id="resetAllBtn" title="一键重置全部替换">${ICON.reset}</button><button class="ib" id="closeBtn" title="关闭">${ICON.x}</button></div></div>${swapHub.switcherHtml('script')}<div class="seg" id="seg"><button data-t="main" class="on">脚本图库</button><button data-t="import">导入/调试</button><button data-t="clean">清理/备份</button><button data-t="look">外观设置</button></div><div class="pane on" id="p-main"><div class="src-bar" id="srcBar"></div><div class="tools"><div class="sf">${ICON.search}<input class="inp" id="qInp" placeholder="搜索脚本名、备注或链接…" autocomplete="off"></div></div><div class="chips" id="chips"><button data-f="all" class="on">全部<i>0</i></button><button data-f="replaced">已替换<i>0</i></button><button data-f="unreplaced">未替换<i>0</i></button></div><div class="list" id="list"></div></div><div class="pane" id="p-import"><section class="card"><h3>手动导入正则 JSON</h3><p class="hint">自动读取遗漏时，可拖入或选择导出的正则 JSON 文件（支持多选）。</p><label class="drop" id="dropZone"><input type="file" id="rxFile" accept=".json" multiple hidden><b>点击或拖拽 JSON 文件至此</b><small>自动合并去重</small></label><div id="impList" style="display:flex;flex-direction:column;gap:7px"></div></section><section class="card"><h3>读取调试日志</h3><pre class="dbg" id="dbgBox"></pre></section></div><div class="pane" id="p-clean"><section class="card"><h3>备份与迁移</h3><p class="hint">将当前所有替换图片、外链、头像绑定与导入正则打包为单个 .rispack 文件。</p><div class="row"><button class="btn ghost" style="flex:1" id="expPackBtn">${ICON.up}导出备份包</button><button class="btn ghost" style="flex:1" id="impPackBtn">${ICON.down}导入备份包</button></div><input type="file" id="packFile" accept=".rispack" hidden></section><section class="card" id="cleanCard"></section></div><div class="pane" id="p-look"><section class="card"><h3>图片保存优化</h3><div class="opt-list" id="optList"></div></section><section class="card"><div class="row"><h3>配色方案</h3><div class="seg mini" id="modeSeg"><button data-m="l">浅色</button><button data-m="d">深色</button></div></div><div class="tiles" id="tiles"></div></section><section class="card"><div class="row"><h3>自定义颜色</h3><button class="sb" style="flex:none;padding:0 12px" id="palReset">放弃自定义</button></div><div class="picks" id="picks">${PICKS.map((n, i) => `<label class="cp"><input type="color" data-i="${i}"><div><b>${n}</b><code></code></div></label>`).join('')}</div></section></div><input type="file" id="imgFile" accept="image/*" hidden><div class="toast" id="toast"></div></div></div>`;
 const $=id=>root.getElementById(id);
 ui={
 host,ov:root.querySelector('.ov'),sheet:root.querySelector('.sheet'),toastEl:$('toast'),
@@ -7825,6 +9599,7 @@ modeSeg:$('modeSeg'),tiles:$('tiles'),picks:root.querySelectorAll('#picks input'
 imgFile:$('imgFile'),rxFile:$('rxFile'),packFile:$('packFile'),
 };
 D.body.appendChild(host);
+swapHub.bindSwitcher(root);
 paintUI(ui);
 renderLookSection(ui);
 let toastT=0;
@@ -8121,38 +9896,29 @@ const msg=`${SCRIPT_NAME}打开失败：${err?.message || err}`;
 try{(W.toastr||window.toastr)?.error?(W.toastr||window.toastr).error(msg):W.alert(msg);}catch{}
 }
 }
-function injectMenu(){
-const docs=[D];
-if(document!==D)docs.push(document);
-for(const doc of docs){
-const m=doc.getElementById('extensionsMenu')||doc.getElementById('extensions_menu');
-if(m&&!doc.getElementById(MENU_BTN_ID)){
-const b=doc.createElement('div');
-b.id=MENU_BTN_ID;
-b.setAttribute(TAG_ATTR,'1');
-b.className='list-group-item flex-container flexGap5 interactable';
-b.title=SCRIPT_NAME;
-b.innerHTML=`<i class="fa-solid fa-scroll"></i><span>${SCRIPT_NAME}</span>`;
-b.addEventListener('click',e=>{e.stopPropagation();openModal();});
-m.appendChild(b);
-}
+function injectMenu(){swapHub.handlers['script']={open:openModal,close:()=>{if(ui?.ov)ui.ov.classList.remove('open');}};}
 }
 }
 setTimeout(loadAndApply,1200);
 setTimeout(startObserver,1200);
 setInterval(injectMenu,2000);
-setTimeout(injectMenu,400);
+injectMenu();
 
                 })();
             }
+            injectUnifiedSwapMenu();
+            if (!unifiedMenuTimer) unifiedMenuTimer = setInterval(injectUnifiedSwapMenu, 2000);
         };
 
         unmountImgSwap = () => {
+            if (unifiedMenuTimer) { clearInterval(unifiedMenuTimer); unifiedMenuTimer = null; }
+            document.getElementById('lmmw-unified-imgswap-btn')?.remove();
             try { window.__ST_BGM_CLEANUP__?.(); } catch {}
-            document.querySelectorAll('#st-bgm-ext-btn-v9, #ris-btn-v4, #sis-btn-v1, #native-bgm-injected-overrides, #ris-override-css, #sis-override-css, [data-bgm-ui], [data-ris-ui], [data-sis-ui]').forEach((el) => el.remove());
+            document.querySelectorAll('#st-bgm-ext-btn-v9, #ris-btn-v4, #sis-btn-v1, #native-bgm-injected-overrides, #ris-override-css, #sis-override-css, #wis-override-css, [data-bgm-ui], [data-ris-ui], [data-sis-ui], [data-wis-ui]').forEach((el) => el.remove());
             themeStarted = false;
             regexStarted = false;
             scriptStarted = false;
+            wbStarted = false;
         };
     })();
 
@@ -17119,6 +18885,21 @@ async function it() {
       }).stop,
     ),
     ee(),
+
+    const REPO_MENU_ID = 'lmmw-wand-repo-btn';
+    const injectRepoMenu = () => {
+        const menu = d.getElementById('extensionsMenu') || d.getElementById('extensions_menu');
+        if (!menu || d.getElementById(REPO_MENU_ID)) return;
+        const btn = d.createElement('div');
+        btn.id = REPO_MENU_ID;
+        btn.className = 'list-group-item flex-container flexGap5 interactable';
+        btn.innerHTML = '<i class="fa-solid fa-highlighter fa-fw"></i><span>repo打码</span>';
+        btn.addEventListener('click', (ev) => { ev.stopPropagation(); ee().openSettings(); });
+        menu.appendChild(btn);
+    };
+    injectRepoMenu();
+    const repoMenuTimer = c.setInterval(injectRepoMenu, 2000);
+    Q.push(() => { c.clearInterval(repoMenuTimer); d.getElementById(REPO_MENU_ID)?.remove(); });
     Q.push(
       eventMakeLast(tavern_events.USER_MESSAGE_RENDERED, (e) => {
         X(e);
@@ -17243,6 +19024,10 @@ async function it() {
                 if (!pluginSettings.avatarFocusEnabled) { unmountAvatarFocus(); return; }
                 if (stopFn) return;
                 stopFn = (() => {
+const stCtx = getStContext();
+const extension_settings = stCtx?.extensionSettings || (window.extension_settings = window.extension_settings || {});
+const saveSettingsDebounced = () => triggerSaveSettings();
+const getRequestHeaders = (opts) => (typeof stCtx?.getRequestHeaders === 'function' ? stCtx.getRequestHeaders(opts) : getHeaders());
 // Host-independent rules. Host event provenance and live gates: DEVELOPMENT.md.
 function adjustmentKey(owner, activeId) {
     return activeId ? owner + '::library::' + activeId : owner;
@@ -17660,21 +19445,9 @@ function isImageFile(file) {
 }
 
 async function loadOwnTemplate(name) {
-    if (templateCache.has(name)) {
-        return templateCache.get(name);
-    }
-
-    const templateUrl = new URL(`./${name}.html`, import.meta.url);
-    const response = await fetch(templateUrl);
-    if (!response.ok) {
-        throw new Error(`Unable to load ${name}.html (${response.status})`);
-    }
-
-    const html = await response.text();
-    if (!html.trim()) {
-        throw new Error(`${name}.html is empty`);
-    }
-
+    if (templateCache.has(name)) return templateCache.get(name);
+    const html = LMMW_AF_TPL[name + '.html'] || LMMW_AF_TPL[name] || '';
+    if (!html.trim()) throw new Error(`${name}.html is empty`);
     templateCache.set(name, html);
     return html;
 }
@@ -35772,7 +37545,7 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
                         <input type="checkbox" id="lmmw-toggle-css-ed" ${pluginSettings.cssEditorEnabled ? 'checked' : ''} />
                     </label>
                     <label class="lmmw-setting-row">
-                        <span>一键换图（主题 / 正则 / 脚本）</span>
+                        <span>一键换图（主题 / 正则 / 世界书 / 脚本）</span>
                         <input type="checkbox" id="lmmw-toggle-img-swap" ${pluginSettings.imgSwapEnabled ? 'checked' : ''} />
                     </label>
                     <label class="lmmw-setting-row">
