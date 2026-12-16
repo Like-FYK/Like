@@ -802,22 +802,194 @@
         return window.prompt(title, defaultValue);
     }
 
+    let internalThemeApiDepth = 0;
+    let themeSelectObserver = null;
+    let themeSelectSyncTimer = 0;
+    let themeApiHooksInstalled = false;
+
     async function apiSaveTheme(themeObj) {
-        const response = await fetch('/api/themes/save', {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify(themeObj),
-        });
-        if (!response.ok) throw new Error(`保存失败 (${response.status})`);
+        internalThemeApiDepth++;
+        try {
+            const response = await fetch('/api/themes/save', {
+                method: 'POST',
+                headers: getHeaders(),
+                body: JSON.stringify(themeObj),
+            });
+            if (!response.ok) throw new Error(`保存失败 (${response.status})`);
+        } finally {
+            internalThemeApiDepth = Math.max(0, internalThemeApiDepth - 1);
+        }
     }
 
     async function apiDeleteTheme(themeName) {
-        const response = await fetch('/api/themes/delete', {
-            method: 'POST',
-            headers: getHeaders(),
-            body: JSON.stringify({ name: themeName }),
-        });
-        if (!response.ok) throw new Error(`删除失败 (${response.status})`);
+        internalThemeApiDepth++;
+        try {
+            const response = await fetch('/api/themes/delete', {
+                method: 'POST',
+                headers: getHeaders(),
+                body: JSON.stringify({ name: themeName }),
+            });
+            if (!response.ok) throw new Error(`删除失败 (${response.status})`);
+        } finally {
+            internalThemeApiDepth = Math.max(0, internalThemeApiDepth - 1);
+        }
+    }
+
+    function upsertThemeInCacheFast(themeObj) {
+        if (!themeObj || typeof themeObj !== 'object' || !themeObj.name) return false;
+        const name = String(themeObj.name).trim();
+        if (!name) return false;
+        const entry = { ...themeObj, name };
+        const idx = cachedThemes.findIndex((t) => t && t.name === name);
+        if (idx >= 0) cachedThemes[idx] = entry;
+        else cachedThemes.push(entry);
+        touchThemeTime(name);
+        if (powerUserMod && Array.isArray(powerUserMod.themes)) {
+            const pIdx = powerUserMod.themes.findIndex((t) => t && t.name === name);
+            if (pIdx >= 0) powerUserMod.themes[pIdx] = entry;
+            else powerUserMod.themes.push(entry);
+        }
+        syncNativeSelectOptionsSilently();
+        refreshUI();
+        return true;
+    }
+
+    function removeThemeFromCacheFast(themeName) {
+        const name = String(themeName || '').trim();
+        if (!name) return false;
+        const before = cachedThemes.length;
+        cachedThemes = cachedThemes.filter((t) => t && t.name !== name);
+        if (powerUserMod && Array.isArray(powerUserMod.themes)) {
+            const pIdx = powerUserMod.themes.findIndex((t) => t && t.name === name);
+            if (pIdx >= 0) powerUserMod.themes.splice(pIdx, 1);
+        }
+        if (cachedThemes.length === before) return false;
+        syncNativeSelectOptionsSilently();
+        refreshUI();
+        return true;
+    }
+
+    function syncThemesFromMemoryFast(allowFallbackRescan = false) {
+        if (isBusy || isApplyingTheme) return false;
+        let changed = false;
+        const memThemes = Array.isArray(powerUserMod?.themes)
+            ? powerUserMod.themes.filter((t) => t && typeof t === 'object' && t.name)
+            : [];
+
+        if (memThemes.length > 0) {
+            const cachedMap = new Map(cachedThemes.map((t) => [t.name, t]));
+            if (memThemes.length !== cachedThemes.length) {
+                changed = true;
+            } else {
+                for (let i = 0; i < memThemes.length; i++) {
+                    const mt = memThemes[i];
+                    const ct = cachedMap.get(mt.name);
+                    if (!ct || (ct.custom_css || '') !== (mt.custom_css || '')) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (changed) {
+                setThemesInMemory(memThemes, true);
+                syncNativeSelectOptionsSilently();
+                refreshUI();
+            }
+        }
+
+        const selectEl = document.getElementById('themes');
+        if (selectEl) {
+            const cachedSet = new Set(cachedThemes.map((t) => t.name));
+            let hasUnknownOption = false;
+            for (const opt of Array.from(selectEl.options)) {
+                const v = String(opt.value || '').trim();
+                if (v && !cachedSet.has(v)) {
+                    hasUnknownOption = true;
+                    break;
+                }
+            }
+            if (hasUnknownOption && allowFallbackRescan && !isBusy) {
+                void handleRescanLocal(true, false);
+            }
+        }
+        return changed;
+    }
+
+    function scheduleFastThemeSync(allowFallbackRescan = false, delay = 50) {
+        if (themeSelectSyncTimer) clearTimeout(themeSelectSyncTimer);
+        themeSelectSyncTimer = setTimeout(() => {
+            themeSelectSyncTimer = 0;
+            syncThemesFromMemoryFast(allowFallbackRescan);
+        }, delay);
+    }
+
+    function parseThemeApiPayload(rawBody) {
+        if (!rawBody) return null;
+        if (typeof rawBody === 'string') {
+            try { return JSON.parse(rawBody); } catch { return null; }
+        }
+        if (typeof rawBody === 'object' && !(rawBody instanceof FormData) && !(rawBody instanceof Blob)) {
+            return rawBody;
+        }
+        return null;
+    }
+
+    function handleExternalThemeApi(urlStr, rawBody) {
+        if (!pluginSettings.themeManagerEnabled || internalThemeApiDepth > 0) return;
+        const isSave = /\/api\/themes\/save(?:\?|$)/i.test(urlStr);
+        const isDel = /\/api\/themes\/delete(?:\?|$)/i.test(urlStr);
+        if (!isSave && !isDel) return;
+        const payload = parseThemeApiPayload(rawBody);
+        if (isSave) {
+            if (payload && payload.name) {
+                upsertThemeInCacheFast(payload);
+                scheduleFastThemeSync(false, 80);
+            } else {
+                scheduleFastThemeSync(true, 100);
+            }
+        } else if (isDel) {
+            if (payload && payload.name) {
+                removeThemeFromCacheFast(payload.name);
+            } else {
+                scheduleFastThemeSync(true, 100);
+            }
+        }
+    }
+
+    function installThemeApiHooks() {
+        if (themeApiHooksInstalled) return;
+        themeApiHooksInstalled = true;
+
+        if (typeof window.fetch === 'function' && !window.fetch.__lmmwThemeHooked) {
+            const origFetch = window.fetch.bind(window);
+            const wrappedFetch = function (input, init) {
+                const urlStr = typeof input === 'string'
+                    ? input
+                    : (input && typeof input.url === 'string' ? input.url : '');
+                const isThemeApi = /\/api\/themes\/(?:save|delete)(?:\?|$)/i.test(urlStr);
+                const reqBody = isThemeApi ? init?.body : null;
+                const promise = origFetch(input, init);
+                if (isThemeApi && promise && typeof promise.then === 'function') {
+                    promise.then((resp) => {
+                        if (resp && resp.ok) {
+                            setTimeout(() => handleExternalThemeApi(urlStr, reqBody), 0);
+                        }
+                    }).catch(() => {});
+                }
+                return promise;
+            };
+            wrappedFetch.__lmmwThemeHooked = true;
+            try { window.fetch = wrappedFetch; } catch {}
+        }
+
+        if (window.jQuery) {
+            window.jQuery(document).off('ajaxSuccess.lmmwTheme').on('ajaxSuccess.lmmwTheme', (_e, _xhr, settings) => {
+                const urlStr = String(settings?.url || '');
+                if (/\/api\/themes\/(?:save|delete)(?:\?|$)/i.test(urlStr)) {
+                    setTimeout(() => handleExternalThemeApi(urlStr, settings?.data), 0);
+                }
+            });
+        }
     }
 
     async function apiFetchLocalThemes() {
@@ -2459,10 +2631,15 @@
         }
         style.textContent = newCss;
         document.head.appendChild(style);
+        const bgmOverrideEl = document.getElementById('native-bgm-injected-overrides');
+        if (bgmOverrideEl && bgmOverrideEl.parentNode === document.head) {
+            document.head.appendChild(bgmOverrideEl);
+        }
 
         const cssArea = document.getElementById('customCSS');
         if (cssArea && cssArea.value !== newCss) cssArea.value = newCss;
         syncCssEditorFromNative(newCss);
+        lmmwImgSwapScheduleSync?.();
     }
 
     function forceChromeRepaint() {
@@ -3292,7 +3469,6 @@
             titleEl.textContent = name || '未选择美化';
             titleEl.title = name || '美化管理';
         }
-        updateThemeBgToolbarBtn();
 
         if (!isListRendered) return;
         const listEl = rootEl.querySelector('.ltm-list');
@@ -3627,7 +3803,10 @@
             const rootEl = $root[0];
             const contentEl = rootEl.querySelector('.ltm-drawer-content');
             const willOpen = !rootEl.classList.contains('ltm-open');
-            if (willOpen && !isListRendered) renderList();
+            if (willOpen) {
+                const synced = syncThemesFromMemoryFast(false);
+                if (!synced && !isListRendered) renderList();
+            }
             if (contentEl) {
                 $(contentEl).stop(true, true);
                 contentEl.style.display = willOpen ? 'block' : 'none';
@@ -3851,13 +4030,31 @@
         });
 
         $('#themes').off('change.lmmw').on('change.lmmw', () => {
-            if (!isApplyingTheme) updateActiveItemUI();
+            if (!isApplyingTheme) {
+                syncThemesFromMemoryFast(true);
+                updateActiveItemUI();
+            }
         });
+
+        installThemeApiHooks();
+        const selectEl = document.getElementById('themes');
+        if (selectEl) {
+            try { themeSelectObserver?.disconnect(); } catch {}
+            themeSelectObserver = new MutationObserver(() => {
+                if (!isApplyingTheme && !isBusy) {
+                    scheduleFastThemeSync(true, 60);
+                }
+            });
+            themeSelectObserver.observe(selectEl, { childList: true });
+        }
     }
 
     function unmountThemeManager() {
         closePopover();
         unmountNativeBgManager();
+        if (themeSelectSyncTimer) { clearTimeout(themeSelectSyncTimer); themeSelectSyncTimer = 0; }
+        try { themeSelectObserver?.disconnect(); } catch {}
+        themeSelectObserver = null;
         document.querySelector('.ltm-modal-mask')?.remove();
         $('#themes').off('change.lmmw');
         document.getElementById(ROOT_ID)?.remove();
@@ -3886,7 +4083,6 @@
         } else {
             await handleRescanLocal(true, false);
         }
-        updateThemeBgToolbarBtn();
         mountNativeBgManager();
     }
 
@@ -4749,6 +4945,10 @@
         }
         style.textContent = cssText;
         document.head.appendChild(style);
+        const bgmOverrideEl = document.getElementById('native-bgm-injected-overrides');
+        if (bgmOverrideEl && bgmOverrideEl.parentNode === document.head) {
+            document.head.appendChild(bgmOverrideEl);
+        }
     }
 
     function applyEditedCss(newCss) {
@@ -5219,6 +5419,8 @@
 
     // ==================== 一键换图（主题换图 + 正则换图 + 脚本换图，各自独立不冲突） ====================
     let lmmwImgSwapScheduleSync = null;
+    let lmmwFixCssUrls = (css) => css;
+    let lmmwFixSingleUrl = (url) => url;
     let unmountImgSwap = () => {};
     let mountImgSwap = () => {};
 
@@ -5362,7 +5564,7 @@ bmp.close();
 const thumb=await makeThumb(c,w,h);
 const{blob,fmt}=await encodeCanvas(c,mode,/png|gif|webp/.test(file.type));
 freeCanvas(c);
-if(!blob||(k===1&&blob.size>=orig))return keep(w,h,thumb);
+if(!blob||!blob.size||(k===1&&blob.size>=orig))return keep(w,h,thumb);
 return{blob,meta:{fmt,w,h,origSize:orig,finalSize:blob.size},thumb};
 }catch{return keep();}
 }
@@ -6386,7 +6588,10 @@ if(n)await IDB.remapIds(remap);
 return{n,saved};
 }
 const liveUrls=new Map();
+const revokeTimers=new Map();
 async function urlOfImage(id){
+const rt=revokeTimers.get(id);
+if(rt){clearTimeout(rt);revokeTimers.delete(id);}
 if(liveUrls.has(id))return liveUrls.get(id);
 let b=await IDB.blob(id);
 if(!isBlob(b)){await new Promise(r=>setTimeout(r,80));b=await IDB.blob(id);}
@@ -6395,8 +6600,26 @@ const u=URL.createObjectURL(b);
 liveUrls.set(id,u);
 return u;
 }
-function pruneUrls(keep){
-for(const[id,u]of liveUrls)if(!keep.has(id)){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+function pruneUrls(keep,immediate=false){
+for(const[id,u]of liveUrls){
+if(keep.has(id)){
+const rt=revokeTimers.get(id);
+if(rt){clearTimeout(rt);revokeTimers.delete(id);}
+continue;
+}
+if(immediate){
+const rt=revokeTimers.get(id);
+if(rt){clearTimeout(rt);revokeTimers.delete(id);}
+try{URL.revokeObjectURL(u);}catch{}
+liveUrls.delete(id);
+}else if(!revokeTimers.has(id)){
+revokeTimers.set(id,setTimeout(()=>{
+revokeTimers.delete(id);
+const cur=liveUrls.get(id);
+if(cur===u){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+},15000));
+}
+}
 }
 const thumbUrls=new Map();
 async function thumbUrlOf(id){
@@ -6512,10 +6735,16 @@ const HINTS=[
 const inComment=(info,pos)=>{const i=cmtFirst(info.cmts,pos+1)-1;return i>=0&&pos>=info.cmts[i].s&&pos<info.cmts[i].e;};
 const extractCssComment=(cssText,matchIndex,matchEnd)=>findLabel(cssText,analyzeText(cssText),matchIndex,matchEnd,{near:3000,section:false});
 const extractCssSection=(cssText,pos)=>findLabel(cssText,analyzeText(cssText),pos,pos,{near:0,reach:1500});
-function extractCSSUrls(){
+function getActiveThemeCssText(){
 const ta=getCssTextarea();
-if(!ta)return[];
-const cssText=ta.value||'';
+if(ta&&ta.value)return ta.value;
+const puCss=powerUserMod?.power_user?.custom_css||W.power_user?.custom_css||'';
+if(typeof puCss==='string'&&puCss)return puCss;
+return ta?(ta.value||''):'';
+}
+function extractCSSUrls(){
+const cssText=getActiveThemeCssText();
+if(!cssText)return[];
 const map=new Map();
 const info=analyzeText(cssText);
 const re=/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s][^)]*?))\s*\)/gi;
@@ -6577,12 +6806,18 @@ let items;
 try{items=await IDB.getMap(theme);}catch{return;}
 if(ver!==overrideApplyVersion||isNuking||getCurrentThemeName()!==theme)return;
 boundAvatarRoles=new Set(Object.values(items).filter(e=>e?.k==='avatar').map(e=>e.role));
-const ta=getCssTextarea();
-if(!ta)return;
-const origCss=ta.value||'';
-let cloned=origCss,vars=':root{\n',idx=0,changed=false;
+const origCss=getActiveThemeCssText();
+if(!origCss.trim()){
+if(!Object.keys(items).length){
+D.getElementById(INJECT_STYLE_ID)?.remove();
+lastAppliedCss=theme+'\u0000';
+}
+return;
+}
+let cloned=origCss,changed=false;
 const keep=new Set();
-for(const oldUrl of Object.keys(items)){
+const sortedOldUrls=Object.keys(items).sort((a,b)=>b.length-a.length);
+for(const oldUrl of sortedOldUrls){
 if(!origCss.includes(oldUrl))continue;
 const e=items[oldUrl];
 let val='';
@@ -6591,18 +6826,23 @@ else if(e.k==='avatar')val=resolveAvatar({type:'bgm-avatar',role:e.role});
 else if(e.k==='link')val=e.url;
 if(ver!==overrideApplyVersion)return;
 if(!val)continue;
+const safeVal=String(val).replace(/[\r\n]/g,'').replace(/\\/g,'\\\\').replace(/'/g,'%27');
+const re=new RegExp(`url\\(\\s*['"]?${escapeRegExp(oldUrl)}['"]?\\s*\\)`,'g');
+const nextCloned=cloned.replace(re,`url('${safeVal}')`);
+if(nextCloned!==cloned){
+cloned=nextCloned;
 changed=true;
-const vn=`--bgm-v10-img-${idx++}`;
-vars+=`  ${vn}:url('${String(val).replace(/'/g, '%27')}')!important;\n`;
-cloned=cloned.replace(new RegExp(`url\\(\\s*['"]?${escapeRegExp(oldUrl)}['"]?\\s*\\)`,'g'),`var(${vn})`);
 }
-vars+='}\n';
-const css=changed?(vars+cloned):'';
-const key=theme+'\u0000'+css;
+}
+const finalCss=changed?lmmwFixCssUrls(cloned):'';
+const key=theme+'\u0000'+(pluginSettings.imgFixEnabled?'1':'0')+'\u0000'+cloned;
 let st=D.getElementById(INJECT_STYLE_ID);
-if(changed){
+if(changed&&finalCss){
 if(!st){st=D.createElement('style');st.id=INJECT_STYLE_ID;}
-if(!css){st.remove();lastAppliedCss=key;return;}if(st.textContent!==css)st.textContent=css;
+if(st.dataset.lmmwRawSig!==key||!st.textContent){
+st.dataset.lmmwRawSig=key;
+st.textContent=finalCss;
+}
 if(D.head.lastElementChild!==st)D.head.appendChild(st);
 lastAppliedCss=key;
 }else{
@@ -6615,7 +6855,7 @@ lastAvatarSignature=JSON.stringify([...boundAvatarRoles].sort().map(r=>[r,resolv
 }
 }
 let refreshHook=null,syncTimers=[],lastThemeSig='',lastThemeName=getCurrentThemeName(),syncSeq=0;
-const getThemeSig=()=>`${getCurrentThemeName()}\u0000${getCssTextarea()?.value || ''}`;
+const getThemeSig=()=>`${getCurrentThemeName()}\u0000${getActiveThemeCssText()}`;
 async function runSyncNow(seq){
 if(isNuking||seq!==syncSeq)return;
 lastThemeName=getCurrentThemeName();
@@ -6645,7 +6885,11 @@ getDocs().forEach(doc=>{
 const st=doc.getElementById('custom-style'),ta=getCssTextarea();
 if(st&&!watchedNodes.has(st)){
 watchedNodes.add(st);
-const mo=new W.MutationObserver(forceSync);
+const mo=new W.MutationObserver(()=>{
+const fixAt=Number(st.dataset?.lmmwImgFixAt||0);
+if(fixAt&&Date.now()-fixAt<250)return;
+forceSync();
+});
 mo.observe(st,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['href']});
 observers.push(mo);
 }
@@ -6870,7 +7114,7 @@ if(W.confirm(`删除残留主题 "${t}" 的全部数据？`)){await IDB.deleteKe
 });
 $('nukeDbBtn').onclick=async()=>{
 if(!W.confirm('确定清空全部主题替换数据与预设？'))return;
-await IDB.clearAll();dropThumbUrls();pruneUrls(new Set());lastAppliedCss=null;
+await IDB.clearAll();dropThumbUrls();pruneUrls(new Set(),true);lastAppliedCss=null;
 D.getElementById(INJECT_STYLE_ID)?.remove();
 toast('数据库已清空');refreshAll();renderStoragePanel();
 };
@@ -7332,6 +7576,7 @@ return{n,saved};
 }
 const liveUrls=new Map();
 async function urlOfImage(id){
+const rt=revokeTimers.get(id);if(rt){clearTimeout(rt);revokeTimers.delete(id);}
 if(liveUrls.has(id))return liveUrls.get(id);
 const b=await IDB.blob(id);
 if(!isBlob(b))return'';
@@ -7339,8 +7584,13 @@ const u=URL.createObjectURL(b);
 liveUrls.set(id,u);
 return u;
 }
-function pruneUrls(keep){
-for(const[id,u]of liveUrls)if(!keep.has(id)){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+const revokeTimers=new Map();
+function pruneUrls(keep,immediate=false){
+for(const[id,u]of liveUrls){
+if(keep.has(id)){const rt=revokeTimers.get(id);if(rt){clearTimeout(rt);revokeTimers.delete(id);}continue;}
+if(immediate){const rt=revokeTimers.get(id);if(rt){clearTimeout(rt);revokeTimers.delete(id);}try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+else if(!revokeTimers.has(id)){revokeTimers.set(id,setTimeout(()=>{revokeTimers.delete(id);const cur=liveUrls.get(id);if(cur===u){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}},15000));}
+}
 }
 const thumbUrls=new Map();
 async function thumbUrlOf(id){
@@ -7539,7 +7789,7 @@ for(const[u,e]of Object.entries(items)){
 let val='';
 if(e.k==='blob'){val=await urlOfImage(e.id);if(val)keep.add(e.id);}
 else if(e.k==='avatar')val=resolveAvatar({type:'bgm-avatar',role:e.role});
-else if(e.k==='link')val=e.url;
+else if(e.k==='link')val=lmmwFixSingleUrl(e.url);
 if(val)mapping[u]=val;
 }
 if(ver!==applyVer||isNuking)return;
@@ -7556,7 +7806,7 @@ const urls=Object.keys(urlMapping);
 const imgs=D.querySelectorAll('#chat img, .mes_text img, .mes_block img');
 for(let i=0;i<imgs.length;i++){
 const img=imgs[i];
-const orig=img.dataset.risOriginal||img.getAttribute('src')||'';if(!orig)continue;
+const orig=img.dataset.risOriginal||img.dataset.imgFixOrig||img.getAttribute('src')||'';if(!orig)continue;
 if(!urls.length){
 if(img.dataset.risOriginal){img.src=img.dataset.risOriginal;delete img.dataset.risOriginal;}
 continue;
@@ -7606,7 +7856,7 @@ if(!urls.length)return;
 const s=D.createElement('style');
 s.id=OVERRIDE_CSS_ID;
 const q=x=>String(x).replace(/["\\\n]/g,m=>'\\'+(m==='\n'?'a ':m));
-s.textContent=urls.map(u=>`img[src="${q(u)}"]{content:url("${q(urlMapping[u])}")!important}`).join('\n');
+s.textContent=urls.map(u=>{const pu=lmmwFixSingleUrl(u);const sel=pu&&pu!==u?`img[src="${q(u)}"],img[src="${q(pu)}"]`:`img[src="${q(u)}"]`;return`${sel}{content:url("${q(urlMapping[u])}")!important}`;}).join('\n');
 D.head.appendChild(s);
 }
 const avPollTimer=setInterval(()=>{
@@ -8311,6 +8561,7 @@ return{n,saved};
 }
 const liveUrls=new Map();
 async function urlOfImage(id){
+const rt=revokeTimers.get(id);if(rt){clearTimeout(rt);revokeTimers.delete(id);}
 if(liveUrls.has(id))return liveUrls.get(id);
 const b=await IDB.blob(id);
 if(!isBlob(b))return'';
@@ -8318,8 +8569,13 @@ const u=URL.createObjectURL(b);
 liveUrls.set(id,u);
 return u;
 }
-function pruneUrls(keep){
-for(const[id,u]of liveUrls)if(!keep.has(id)){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+const revokeTimers=new Map();
+function pruneUrls(keep,immediate=false){
+for(const[id,u]of liveUrls){
+if(keep.has(id)){const rt=revokeTimers.get(id);if(rt){clearTimeout(rt);revokeTimers.delete(id);}continue;}
+if(immediate){const rt=revokeTimers.get(id);if(rt){clearTimeout(rt);revokeTimers.delete(id);}try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}
+else if(!revokeTimers.has(id)){revokeTimers.set(id,setTimeout(()=>{revokeTimers.delete(id);const cur=liveUrls.get(id);if(cur===u){try{URL.revokeObjectURL(u);}catch{}liveUrls.delete(id);}},15000));}
+}
 }
 const thumbUrls=new Map();
 async function thumbUrlOf(id){
@@ -8481,7 +8737,7 @@ for(const[u,e]of Object.entries(items)){
 let val='';
 if(e.k==='blob'){val=await urlOfImage(e.id);if(val)keep.add(e.id);}
 else if(e.k==='avatar')val=resolveAvatar({type:'bgm-avatar',role:e.role});
-else if(e.k==='link')val=e.url;
+else if(e.k==='link')val=lmmwFixSingleUrl(e.url);
 if(val)mapping[u]=val;
 }
 if(ver!==applyVer||isNuking)return;
@@ -8498,7 +8754,7 @@ const urls=Object.keys(urlMapping);
 const imgs=D.querySelectorAll('#chat img, .mes_text img, .mes_block img');
 for(let i=0;i<imgs.length;i++){
 const img=imgs[i];
-const orig=img.dataset.sisOriginal||img.getAttribute('src')||'';if(!orig)continue;
+const orig=img.dataset.sisOriginal||img.dataset.imgFixOrig||img.getAttribute('src')||'';if(!orig)continue;
 if(!urls.length){
 if(img.dataset.sisOriginal){img.src=img.dataset.sisOriginal;delete img.dataset.sisOriginal;}
 continue;
@@ -8548,7 +8804,7 @@ if(!urls.length)return;
 const s=D.createElement('style');
 s.id=OVERRIDE_CSS_ID;
 const q=x=>String(x).replace(/["\\\n]/g,m=>'\\'+(m==='\n'?'a ':m));
-s.textContent=urls.map(u=>`img[src="${q(u)}"]{content:url("${q(urlMapping[u])}")!important}`).join('\n');
+s.textContent=urls.map(u=>{const pu=lmmwFixSingleUrl(u);const sel=pu&&pu!==u?`img[src="${q(u)}"],img[src="${q(pu)}"]`:`img[src="${q(u)}"]`;return`${sel}{content:url("${q(urlMapping[u])}")!important}`;}).join('\n');
 D.head.appendChild(s);
 }
 const avPollTimer=setInterval(()=>{
@@ -9250,6 +9506,7 @@ pruneUrls(new Set());dropThumbUrls();
         } else if (tag === 'STYLE') {
             const nextCss = replaceEmbeddedUrls(node.textContent);
             if (nextCss !== null) {
+                node.dataset.lmmwImgFixAt = String(Date.now());
                 node.textContent = nextCss;
                 stats.style++;
             }
@@ -9381,12 +9638,21 @@ pruneUrls(new Set());dropThumbUrls();
         activeObservers.add(observer);
     }
 
+    lmmwFixCssUrls = (cssText) => {
+        const next = replaceEmbeddedUrls(cssText);
+        return next !== null ? next : cssText;
+    };
+    lmmwFixSingleUrl = (u) => toProxyUrl(u, true) || u;
+
     console.log('[图床修复] 启动');
     scanDoc(rootDoc);
     attachObserver(rootDoc);
+    lmmwImgSwapScheduleSync?.();
 
     return () => {
         destroyed = true;
+        lmmwFixCssUrls = (cssText) => cssText;
+        lmmwFixSingleUrl = (u) => u;
         clearTimeout(batchTimer);
         pendingNodes.clear();
         activeObservers.forEach(obs => { try { obs.disconnect(); } catch (e) {} });
@@ -9398,6 +9664,9 @@ pruneUrls(new Set());dropThumbUrls();
             };
             unmountImgFix = () => {
                 if (stopFn) { try { stopFn(); } catch {} stopFn = null; }
+                lmmwFixCssUrls = (cssText) => cssText;
+                lmmwFixSingleUrl = (u) => u;
+                lmmwImgSwapScheduleSync?.();
             };
         })();
 
@@ -37567,6 +37836,13 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
         const ctx = getStContext();
         if (ctx?.eventSource && ctx?.event_types?.APP_READY) {
             ctx.eventSource.on(ctx.event_types.APP_READY, tryMount);
+        }
+        if (ctx?.eventSource && ctx?.event_types?.SETTINGS_UPDATED) {
+            ctx.eventSource.on(ctx.event_types.SETTINGS_UPDATED, () => {
+                if (pluginSettings.themeManagerEnabled && document.getElementById(ROOT_ID)) {
+                    scheduleFastThemeSync(false, 80);
+                }
+            });
         }
 
         setTimeout(tryMount, 300);
