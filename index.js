@@ -1121,8 +1121,9 @@
         (document.documentElement || document.body).appendChild(mask);
     }
 
-    // ==================== 美化绑定壁纸 & 原生壁纸批量编辑联动 ====================
+    // ==================== 美化绑定壁纸 & 原生壁纸卡片菜单增强 ====================
     const BG_MGR_ID = 'lmmw-bg-mgr';
+    const BG_TILE_BTN_CLS = 'lmmw-bg-tile-menu-btn';
     let bgBatchMode = false;
     let bgNativeClickHint = false;
     let bgProgrammaticClick = false;
@@ -1165,6 +1166,11 @@
 
     function formatBgDisplayName(file) {
         return String(file || '').replace(/\.[^.]+$/, '');
+    }
+
+    function getBgExtension(file) {
+        const m = String(file || '').match(/(\.[^.]+)$/);
+        return m ? m[1] : '.png';
     }
 
     function encodeBgSegment(file) {
@@ -1250,7 +1256,16 @@
         return '';
     }
 
-    // ---- 严格探测酒馆原生壁纸批量编辑铅笔按钮，绝不在未点击时误判 ----
+    function getThemesUsingBg(bgFile) {
+        if (!bgFile) return [];
+        const names = [];
+        for (const [tName, f] of Object.entries(bgBindings)) {
+            if (f === bgFile) names.push(tName);
+        }
+        return names;
+    }
+
+    // ---- 严格探测酒馆原生壁纸批量编辑铅笔按钮 ----
     function findNativeBgBatchToggle(drawer) {
         if (!drawer) return null;
         if (bgNativeToggleEl && bgNativeToggleEl.isConnected && drawer.contains(bgNativeToggleEl)) {
@@ -1299,17 +1314,13 @@
 
     function isNativeBatchActive(drawer, toggleBtn) {
         if (!drawer || !toggleBtn || !isBgDrawerOpen(drawer)) return false;
-        // 1. 最可靠特征：铅笔旁出现 (N) 计数
         if (parseNativeBatchCount(toggleBtn) !== null) return true;
-        // 2. 明确的激活 class / aria / data 属性
         const cls = String(toggleBtn.className || '');
         if (/\b(active|toggled|is-active|editing|batch-active|bulk-active|selecting)\b/i.test(cls)) return true;
         if (toggleBtn.getAttribute('aria-pressed') === 'true' || toggleBtn.dataset?.active === 'true' || toggleBtn.dataset?.editing === 'true') return true;
-        // 3. 抽屉自身带批量模式 class / data
         const drawerCls = `${drawer.className || ''} ${drawer.querySelector('#bg_menu_content')?.className || ''} ${drawer.querySelector('#bg_system')?.className || ''}`;
         if (/\b(batch|bulk|multi|select|selecting|edit)[-_]?(mode|active|selecting|on)\b/i.test(drawerCls)) return true;
         if (drawer.dataset?.batchMode === 'true' || drawer.dataset?.selectMode === 'true') return true;
-        // 4. 仅当用户主动点击了铅笔时才启用兜底标记
         return bgNativeClickHint;
     }
 
@@ -1423,9 +1434,10 @@
         if (!resp.ok) throw new Error(`删除壁纸失败 (${resp.status})`);
     }
 
-    async function apiUploadNativeWallpaper(file) {
+    async function apiUploadNativeWallpaper(file, customFilename = '') {
         const fd = new FormData();
-        fd.append('avatar', file, file.name || `bg_${Date.now()}.png`);
+        const fname = customFilename || file.name || `bg_${Date.now()}.png`;
+        fd.append('avatar', file, fname);
         const resp = await fetch('/api/backgrounds/upload', {
             method: 'POST',
             headers: getMultipartHeaders(),
@@ -1435,12 +1447,43 @@
         return resp;
     }
 
+    async function apiRenameNativeWallpaper(oldFile, newBaseName) {
+        const cleanBase = sanitizeThemeName(newBaseName);
+        if (!cleanBase) throw new Error('壁纸名称不能为空');
+        const ext = getBgExtension(oldFile);
+        const newFile = `${cleanBase}${ext}`;
+        if (newFile === oldFile) return oldFile;
+
+        const resp = await fetch(getBgFullUrl(oldFile));
+        if (!resp.ok) throw new Error(`读取原图失败 (${resp.status})`);
+        const blob = await resp.blob();
+        const fileObj = new File([blob], newFile, { type: blob.type || 'image/png' });
+        await apiUploadNativeWallpaper(fileObj, newFile);
+        await apiDeleteNativeWallpaper(oldFile);
+
+        let bindDirty = false;
+        for (const [tName, f] of Object.entries(bgBindings)) {
+            if (f === oldFile) {
+                bgBindings[tName] = newFile;
+                bindDirty = true;
+            }
+        }
+        if (bindDirty) {
+            saveBgBindings();
+            refreshUI();
+        }
+        return newFile;
+    }
+
     async function refreshNativeBgList() {
         const mod = await loadBackgroundsModule();
         if (typeof mod?.getBackgrounds === 'function') {
             try { await mod.getBackgrounds(); } catch {}
         }
-        setTimeout(() => syncBgManagerState(), 120);
+        setTimeout(() => {
+            syncBgManagerState();
+            syncBgTileMenuButtons();
+        }, 120);
     }
 
     async function applyNativeWallpaper(bgFile) {
@@ -1488,17 +1531,6 @@
         } catch (err) {
             console.warn(`[${MODULE_NAME}] Apply bound wallpaper failed:`, err);
         }
-    }
-
-    function updateThemeBgToolbarBtn() {
-        const btn = document.querySelector(`#${ROOT_ID} .ltm-bg-bind-btn`);
-        if (!btn) return;
-        const activeName = getActiveThemeName();
-        const boundBg = activeName ? (bgBindings[activeName] || '') : '';
-        btn.classList.toggle('ltm-btn-active', Boolean(boundBg));
-        btn.title = boundBg
-            ? `当前美化已绑定壁纸：${formatBgDisplayName(boundBg)}（点击更换或解绑）`
-            : '为当前美化绑定原生壁纸';
     }
 
     async function openBgBindingModal(themeName) {
@@ -1624,7 +1656,6 @@
             saveBgBindings();
             close();
             refreshUI();
-            updateThemeBgToolbarBtn();
             if (selectedBg && themeName === getActiveThemeName()) {
                 await applyNativeWallpaper(selectedBg);
             }
@@ -1642,6 +1673,204 @@
             });
         }
         renderGrid(searchEl.value);
+    }
+
+    // ---- 壁纸卡片右上角「...」增强菜单（预览大图 / 设为壁纸 / 绑定当前美化 / 重命名 / 下载 / 删除） ----
+    function openBgPreviewModal(bgFile) {
+        if (!bgFile) return;
+        document.querySelector('.ltm-modal-mask')?.remove();
+        const usedBy = getThemesUsingBg(bgFile);
+        const mask = document.createElement('div');
+        mask.className = 'ltm-modal-mask';
+        mask.innerHTML =
+            `<div class="ltm-modal ltm-bg-pv-modal">` +
+                `<div class="ltm-modal-head">` +
+                    `<span class="ltm-modal-title">${escapeHtml(formatBgDisplayName(bgFile))}</span>` +
+                    `<button type="button" class="ltm-modal-close" title="关闭"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>` +
+                `<div class="ltm-modal-body ltm-bg-pv-body">` +
+                    `<img class="ltm-bg-pv-img" src="${escapeHtml(getBgFullUrl(bgFile))}" alt="" />` +
+                    `<div class="ltm-bg-pv-meta">${escapeHtml(bgFile)}${usedBy.length ? ` · 已绑定：${escapeHtml(usedBy.join('、'))}` : ''}</div>` +
+                `</div>` +
+                `<div class="ltm-modal-foot">` +
+                    `<button type="button" class="menu_button ltm-bg-pv-apply">设为壁纸</button>` +
+                `</div>` +
+            `</div>`;
+
+        isolateOverlayEvents(mask);
+        const close = () => {
+            document.removeEventListener('keydown', onKey, true);
+            mask.remove();
+        };
+        const onKey = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+        };
+        document.addEventListener('keydown', onKey, true);
+        mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
+        mask.querySelector('.ltm-modal-close').addEventListener('click', close);
+        mask.querySelector('.ltm-bg-pv-apply').addEventListener('click', async () => {
+            close();
+            await applyNativeWallpaper(bgFile);
+            notify('success', `已切换壁纸「${formatBgDisplayName(bgFile)}」`);
+        });
+        (document.documentElement || document.body).appendChild(mask);
+    }
+
+    async function handleSingleBgDownload(bgFile) {
+        try {
+            const resp = await fetch(getBgFullUrl(bgFile));
+            if (!resp.ok) throw new Error(String(resp.status));
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = bgFile;
+            a.addEventListener('click', (e) => e.stopPropagation(), { once: true });
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            notify('success', `已下载「${formatBgDisplayName(bgFile)}」`);
+        } catch {
+            notify('error', '下载失败');
+        }
+    }
+
+    function openBgTileMenu(bgFile, anchorEl) {
+        if (!bgFile || !anchorEl) return;
+        const activeTheme = getActiveThemeName();
+        const isBoundCur = Boolean(activeTheme && bgBindings[activeTheme] === bgFile);
+        const boundCount = getThemesUsingBg(bgFile).length;
+
+        const items = [
+            {
+                label: '预览大图',
+                icon: 'fa-expand',
+                onClick: () => openBgPreviewModal(bgFile),
+            },
+            {
+                label: '设为当前壁纸',
+                icon: 'fa-check',
+                onClick: async () => {
+                    await applyNativeWallpaper(bgFile);
+                    notify('success', `已切换为「${formatBgDisplayName(bgFile)}」`);
+                },
+            },
+        ];
+
+        if (activeTheme) {
+            items.push({
+                label: isBoundCur ? '取消绑定当前美化' : '绑定到当前美化',
+                icon: 'fa-palette',
+                active: isBoundCur,
+                rightText: boundCount > 1 ? `${boundCount}个` : '',
+                onClick: () => {
+                    if (isBoundCur) {
+                        delete bgBindings[activeTheme];
+                        saveBgBindings();
+                        refreshUI();
+                        notify('success', `已解除「${activeTheme}」的壁纸绑定`);
+                    } else {
+                        bgBindings[activeTheme] = bgFile;
+                        saveBgBindings();
+                        refreshUI();
+                        notify('success', `已将壁纸绑定到「${activeTheme}」`);
+                    }
+                },
+            });
+        }
+
+        items.push({ divider: true });
+        items.push({
+            label: '重命名',
+            icon: 'fa-pen',
+            onClick: async () => {
+                const input = await ltmPrompt('重命名壁纸：', formatBgDisplayName(bgFile));
+                if (input === null) return;
+                const clean = sanitizeThemeName(input);
+                if (!clean || clean === formatBgDisplayName(bgFile)) return;
+                try {
+                    await apiRenameNativeWallpaper(bgFile, clean);
+                    await refreshNativeBgList();
+                    notify('success', `已重命名为「${clean}」`);
+                } catch (err) {
+                    notify('error', err?.message || '重命名失败');
+                }
+            },
+        });
+        items.push({
+            label: '下载原图',
+            icon: 'fa-download',
+            onClick: () => { void handleSingleBgDownload(bgFile); },
+        });
+        items.push({ divider: true });
+        items.push({
+            label: '删除壁纸',
+            icon: 'fa-trash-can',
+            danger: true,
+            onClick: async () => {
+                if (!(await ltmConfirm(`确定永久删除壁纸「${formatBgDisplayName(bgFile)}」？`))) return;
+                try {
+                    await apiDeleteNativeWallpaper(bgFile);
+                    let dirty = false;
+                    for (const [tName, f] of Object.entries(bgBindings)) {
+                        if (f === bgFile) {
+                            delete bgBindings[tName];
+                            dirty = true;
+                        }
+                    }
+                    if (dirty) {
+                        saveBgBindings();
+                        refreshUI();
+                    }
+                    for (const tile of getNativeBgTiles(false)) {
+                        if (getBgFileFromTile(tile) === bgFile) tile.remove();
+                    }
+                    await refreshNativeBgList();
+                    notify('success', '已删除壁纸');
+                } catch {
+                    notify('error', '删除失败（系统内置壁纸可能不可删除）');
+                }
+            },
+        });
+
+        openPopover(anchorEl, items, true);
+    }
+
+    function syncBgTileMenuButtons() {
+        const drawer = getBgDrawerEl();
+        if (!drawer || !isBgDrawerOpen(drawer)) return;
+        for (const tile of getNativeBgTiles(false)) {
+            const file = getBgFileFromTile(tile);
+            if (!file) continue;
+            let btn = tile.querySelector(`:scope > .${BG_TILE_BTN_CLS}`);
+            if (!btn) {
+                btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = BG_TILE_BTN_CLS;
+                btn.title = '壁纸操作';
+                btn.setAttribute('aria-label', '壁纸操作');
+                btn.innerHTML = '<i class="fa-solid fa-ellipsis-vertical"></i>';
+                btn.addEventListener('pointerdown', (e) => {
+                    e.stopPropagation();
+                });
+                btn.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    const curFile = getBgFileFromTile(tile);
+                    if (curFile) openBgTileMenu(curFile, this);
+                });
+                tile.appendChild(btn);
+            }
+            const boundThemes = getThemesUsingBg(file);
+            btn.classList.toggle('has-bind', boundThemes.length > 0);
+            if (boundThemes.length) {
+                btn.title = `壁纸操作（已绑定美化：${boundThemes.join('、')}）`;
+            } else {
+                btn.title = '壁纸操作';
+            }
+        }
     }
 
     function updateBgBatchBarUI() {
@@ -1676,6 +1905,8 @@
             updateBgBatchBarUI();
             return;
         }
+
+        syncBgTileMenuButtons();
 
         if (!toggleBtn) {
             bgBatchMode = false;
@@ -1740,6 +1971,8 @@
         const drawer = getBgDrawerEl();
         if (!drawer) return;
 
+        if (e.target?.closest?.(`.${BG_TILE_BTN_CLS}`)) return;
+
         const toggleBtn = findNativeBgBatchToggle(drawer);
         bgNativeToggleEl = toggleBtn;
         if (toggleBtn && (e.target === toggleBtn || toggleBtn.contains(e.target))) {
@@ -1755,7 +1988,7 @@
 
         const tile = e.target?.closest?.('.bg_example');
         if (!tile) {
-            if (bgBatchMode) scheduleBgManagerSync(60);
+            scheduleBgManagerSync(60);
             return;
         }
         const file = getBgFileFromTile(tile);
@@ -1897,7 +2130,6 @@
                 if (bindDirty) {
                     saveBgBindings();
                     refreshUI();
-                    updateThemeBgToolbarBtn();
                 }
                 for (const tile of getNativeBgTiles(false)) {
                     if (deletedSet.has(getBgFileFromTile(tile))) tile.remove();
@@ -1929,6 +2161,7 @@
             bgCaptureBoundEl.removeEventListener('click', onBgDrawerCaptureClick, true);
             bgCaptureBoundEl = null;
         }
+        document.querySelectorAll(`.${BG_TILE_BTN_CLS}`).forEach((el) => el.remove());
         document.getElementById(BG_MGR_ID)?.remove();
     }
 
@@ -1967,11 +2200,9 @@
             `<div class="lmmw-bg-batch-btns">` +
                 `<button type="button" class="lmmw-bg-mini lmmw-bg-all">全选</button>` +
                 `<button type="button" class="lmmw-bg-mini lmmw-bg-inv">反选</button>` +
-                `<button type="button" class="lmmw-bg-mini lmmw-bg-upload" title="批量上传壁纸"><i class="fa-solid fa-cloud-arrow-up"></i><span>上传</span></button>` +
                 `<button type="button" class="lmmw-bg-mini lmmw-bg-batch-dl" disabled title="批量下载所选壁纸"><i class="fa-solid fa-download"></i><span>下载</span></button>` +
                 `<button type="button" class="lmmw-bg-mini lmmw-bg-batch-del ltm-batch-danger" disabled title="批量删除所选壁纸"><i class="fa-solid fa-trash-can"></i><span>删除</span></button>` +
-            `</div>` +
-            `<input type="file" class="lmmw-bg-file-input" accept="image/*" multiple hidden />`;
+            `</div>`;
 
         const bgTabs = drawer.querySelector('#bg_tabs, .bg_tabs');
         if (bgTabs && bgTabs.parentElement && (bgTabs.closest('#bg_menu_content') === gridAnchor || bgTabs.parentElement === gridAnchor.parentElement)) {
@@ -1991,7 +2222,9 @@
             bgDrawerObservedEl = drawer;
             bgDrawerObserver = new MutationObserver((mutations) => {
                 for (const m of mutations) {
-                    if (m.target?.closest?.(`#${BG_MGR_ID}`)) continue;
+                    const target = m.target;
+                    if (target?.closest?.(`#${BG_MGR_ID}`)) continue;
+                    if (target?.classList?.contains(BG_TILE_BTN_CLS) || target?.closest?.(`.${BG_TILE_BTN_CLS}`)) continue;
                     scheduleBgManagerSync(40);
                     break;
                 }
@@ -2004,8 +2237,6 @@
             });
         }
 
-        const fileInp = barWrap.querySelector('.lmmw-bg-file-input');
-        fileInp.addEventListener('click', (e) => e.stopPropagation());
         barWrap.querySelector('.lmmw-bg-all').addEventListener('click', (e) => {
             e.stopPropagation();
             handleBgSelectAll();
@@ -2013,14 +2244,6 @@
         barWrap.querySelector('.lmmw-bg-inv').addEventListener('click', (e) => {
             e.stopPropagation();
             handleBgInvertSelection();
-        });
-        barWrap.querySelector('.lmmw-bg-upload').addEventListener('click', (e) => {
-            e.stopPropagation();
-            fileInp.value = '';
-            fileInp.click();
-        });
-        fileInp.addEventListener('change', (e) => {
-            void handleBgBatchUpload(e.target.files);
         });
         barWrap.querySelector('.lmmw-bg-batch-dl').addEventListener('click', (e) => {
             e.stopPropagation();
@@ -3362,9 +3585,6 @@
                         <button type="button" class="ltm-action-btn ltm-save-btn" title="覆盖保存当前美化" aria-label="保存">
                             <i class="fa-solid fa-floppy-disk"></i><span>保存</span>
                         </button>
-                        <button type="button" class="ltm-action-btn ltm-bg-bind-btn" title="为当前美化绑定原生壁纸" aria-label="绑定壁纸">
-                            <i class="fa-solid fa-image"></i><span>壁纸</span>
-                        </button>
                         <button type="button" class="ltm-action-btn ltm-scrollbar-btn${sbHidden ? ' ltm-btn-active' : ''}" aria-pressed="${sbHidden ? 'true' : 'false'}" data-state="${sbHidden ? 'on' : 'off'}" title="${sbHidden ? '滚动条已隐藏（点击恢复显示）' : '一键隐藏页面滚动条（当前：显示中）'}" aria-label="隐藏滚动条">
                             ${getScrollbarIconSvg(sbHidden)}<span>滚条</span>
                         </button>
@@ -3439,10 +3659,6 @@
             handleSaveCurrentChanges();
         });
 
-        $root.on('click.lmmw', '.ltm-bg-bind-btn', () => {
-            closePopover();
-            void openBgBindingModal(getActiveThemeName());
-        });
 
         $root.on('click.lmmw', '.ltm-add-group-btn', () => {
             closePopover();
