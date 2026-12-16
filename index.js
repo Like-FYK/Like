@@ -9513,8 +9513,65 @@ pruneUrls(new Set());dropThumbUrls();
 
   // -------------------- Modal Manager --------------------
   let ui = null;
+  let drawerGuardUntil = 0;
+  let lastDrawerRestoreAt = 0;
+  let drawerGuardObserver = null;
+  let drawerGuardTarget = null;
   const TABS = ['patches', 'library', 'preview', 'settings'];
   const LEVELS = ['persona', 'entity', 'chat'];
+
+  function getPersonaDrawerInfo() {
+    const content =
+      hostDoc.getElementById('PersonaManagement') ||
+      hostDoc.getElementById('persona_description')?.closest('.drawer-content') ||
+      null;
+    const wrap =
+      hostDoc.getElementById('persona-management-button') ||
+      content?.closest('.drawer') ||
+      content?.parentElement ||
+      null;
+    const toggle = wrap?.querySelector('.drawer-toggle, .drawer-icon') || null;
+    const isOpen = Boolean(
+      content &&
+      (content.classList.contains('openDrawer') ||
+        (!content.classList.contains('closedDrawer') && content.offsetParent !== null))
+    );
+    return { content, wrap, toggle, isOpen };
+  }
+
+  function ensurePersonaDrawerOpen(force = false) {
+    const { content, toggle, isOpen } = getPersonaDrawerInfo();
+    if (!content || isOpen) return;
+    const now = Date.now();
+    if (!force && now - lastDrawerRestoreAt < 150) return;
+    lastDrawerRestoreAt = now;
+    if (toggle) {
+      try { toggle.click(); } catch {}
+    } else {
+      content.classList.remove('closedDrawer');
+      content.classList.add('openDrawer');
+    }
+  }
+
+  function attachPersonaDrawerGuard() {
+    const { content } = getPersonaDrawerInfo();
+    if (!content) return;
+    if (drawerGuardObserver && drawerGuardTarget === content) return;
+    try { drawerGuardObserver?.disconnect(); } catch {}
+    drawerGuardTarget = content;
+    drawerGuardObserver = new (hostWin.MutationObserver || MutationObserver)(() => {
+      const active = Boolean(ui?.ov?.classList.contains('open')) || Date.now() < drawerGuardUntil;
+      if (!active) return;
+      if (!content.classList.contains('openDrawer')) {
+        setTimeout(() => {
+          if (Boolean(ui?.ov?.classList.contains('open')) || Date.now() < drawerGuardUntil) {
+            ensurePersonaDrawerOpen(false);
+          }
+        }, 0);
+      }
+    });
+    drawerGuardObserver.observe(content, { attributes: true, attributeFilter: ['class'] });
+  }
 
   function syncViewport(force = false) {
     if (!ui || (!force && !ui.ov.classList.contains('open'))) return;
@@ -9542,6 +9599,8 @@ pruneUrls(new Set());dropThumbUrls();
 
   function openModal(initialTab = 'patches', initialLevel = 'entity') {
     refreshContext(true);
+    ensurePersonaDrawerOpen(true);
+    attachPersonaDrawerGuard();
 
     const vs = {
       tab: LEVELS.includes(initialTab) ? 'patches' : initialTab,
@@ -10820,6 +10879,7 @@ pruneUrls(new Set());dropThumbUrls();
         const a = hostDoc.createElement('a');
         a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
         a.download = fn;
+        a.addEventListener('click', (e) => e.stopPropagation(), { once: true });
         hostDoc.body.appendChild(a);
         a.click();
         a.remove();
@@ -10937,8 +10997,20 @@ pruneUrls(new Set());dropThumbUrls();
       else if (t === 'settings') renderSettingsPane($('p-settings'));
     }
 
-    $('closeBtn').onclick = () => ov.classList.remove('open');
-    ov.onclick = (e) => { if (e.target === ov) ov.classList.remove('open'); };
+    const stopHostBubble = (e) => e.stopPropagation();
+    for (const evName of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu']) {
+      host.addEventListener(evName, stopHostBubble);
+    }
+
+    const closeModal = (e) => {
+      e?.stopPropagation?.();
+      drawerGuardUntil = Date.now() + 260;
+      ov.classList.remove('open');
+      setTimeout(() => ensurePersonaDrawerOpen(false), 0);
+    };
+
+    $('closeBtn').onclick = (e) => closeModal(e);
+    ov.onclick = (e) => { if (e.target === ov) closeModal(e); };
     $('themeBtn').onclick = () => {
       dark = !dark;
       localStore.setRaw(THEME_KEY, dark ? 'dark' : 'light');
@@ -10957,6 +11029,16 @@ pruneUrls(new Set());dropThumbUrls();
       if (b) switchTab(b.dataset.t);
     };
 
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && ov.classList.contains('open')) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        closeModal();
+      }
+    };
+    hostDoc.addEventListener('keydown', onKeyDown, true);
+
     hostDoc.body.appendChild(host);
     ui = {
       host,
@@ -10964,7 +11046,17 @@ pruneUrls(new Set());dropThumbUrls();
       sheet,
       switchTab,
       refresh: () => { if (ov.classList.contains('open')) renderActivePane(); },
-      destroy: () => { host.remove(); ui = null; },
+      destroy: () => {
+        hostDoc.removeEventListener('keydown', onKeyDown, true);
+        hostWin.removeEventListener('resize', syncViewport);
+        hostWin.visualViewport?.removeEventListener('resize', syncViewport);
+        hostWin.visualViewport?.removeEventListener('scroll', syncViewport);
+        try { drawerGuardObserver?.disconnect(); } catch {}
+        drawerGuardObserver = null;
+        drawerGuardTarget = null;
+        host.remove();
+        ui = null;
+      },
     };
 
     paintAll();
@@ -11023,9 +11115,9 @@ pruneUrls(new Set());dropThumbUrls();
       btnPv.disabled = false;
     }
 
-    root.getElementById('openArea').onclick = () => openModal('patches', state.entity ? 'entity' : 'persona');
-    btnMgr.onclick = () => openModal('patches', state.entity ? 'entity' : 'persona');
-    btnPv.onclick = () => openModal('preview');
+    root.getElementById('openArea').onclick = (e) => { e.stopPropagation(); openModal('patches', state.entity ? 'entity' : 'persona'); };
+    btnMgr.onclick = (e) => { e.stopPropagation(); openModal('patches', state.entity ? 'entity' : 'persona'); };
+    btnPv.onclick = (e) => { e.stopPropagation(); openModal('preview'); };
     swBtn.onclick = (e) => {
       e.stopPropagation();
       state.config.enabled = !state.config.enabled;
