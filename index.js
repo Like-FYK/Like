@@ -13360,15 +13360,16 @@ injectMenu();
         || (typeof window.TavernHelper?.z?.z?.object === 'function' && window.TavernHelper.z.z)
         || LMMW_ZOD;
     const z = { z: __zodCore };
-    const SillyTavern = new Proxy(window.SillyTavern || {}, {
-        get(target, prop) {
-            const c = window.SillyTavern?.getContext?.();
+    const SillyTavern = new Proxy({}, {
+        get(_target, prop) {
+            const st = window.SillyTavern || {};
+            const c = typeof st.getContext === 'function' ? st.getContext() : null;
             if (c && prop in c) {
                 const v = c[prop];
                 return typeof v === 'function' ? v.bind(c) : v;
             }
-            const v = target[prop];
-            return typeof v === 'function' ? v.bind(target) : v;
+            const v = st[prop];
+            return typeof v === 'function' ? v.bind(st) : v;
         },
     });
 function thCreateOwnedSelection({ enabled, resolveRoot, getIndex, rectangles, getPending, onPreview, onDone, onCancel }) {
@@ -14522,7 +14523,8 @@ function thCreateSettingsStore() {
       try { file = await thReadSettingsFile(); } catch (err) { console.warn('[名称替换] 读取配置文件失败，使用默认配置:', err); }
       if (file) { extensions[TH_STORAGE_KEY] = file; filePersisted = true; }
       const previous = stored();
-      const legacy = previous ? null : await thFindLegacySettings(extensions);
+      let legacy = { settings: {}, scriptId: getScriptId() };
+      if (!previous) { try { legacy = await thFindLegacySettings(extensions); } catch (err) { console.warn('[名称替换] 读取旧配置失败，使用默认配置:', err); } }
       initial = normalize(previous?.user_name_replace ?? legacy.settings);
       current = initial;
       if (!filePersisted || !previous || JSON.stringify(previous.user_name_replace) !== JSON.stringify(initial) || thImageFields(initial).some(([object, key]) => /^data:/i.test(object[key]))) {
@@ -18971,21 +18973,6 @@ async function it() {
     ),
     ee(),
 
-    const REPO_MENU_ID = 'lmmw-wand-repo-btn';
-    const injectRepoMenu = () => {
-        const menu = d.getElementById('extensionsMenu') || d.getElementById('extensions_menu');
-        if (!menu || d.getElementById(REPO_MENU_ID)) return;
-        const btn = d.createElement('div');
-        btn.id = REPO_MENU_ID;
-        btn.className = 'list-group-item flex-container flexGap5 interactable';
-        btn.title = 'repo打码设置与开关';
-        btn.innerHTML = '<i class="fa-solid fa-highlighter fa-fw"></i><span>repo打码</span>';
-        btn.addEventListener('click', (ev) => { ev.stopPropagation(); ee().openSettings(); });
-        menu.appendChild(btn);
-    };
-    injectRepoMenu();
-    const repoMenuTimer = c.setInterval(injectRepoMenu, 2000);
-    Q.push(() => { c.clearInterval(repoMenuTimer); d.getElementById(REPO_MENU_ID)?.remove(); });
     Q.push(
       eventMakeLast(tavern_events.USER_MESSAGE_RENDERED, (e) => {
         X(e);
@@ -19054,6 +19041,21 @@ async function it() {
     J().catch((e) => {
       console.error(`${l} 初始化同步失败`, e);
     }));
+  const REPO_MENU_ID = 'lmmw-wand-repo-btn';
+  const injectRepoMenu = () => {
+    const menu = d.getElementById('extensionsMenu') || d.getElementById('extensions_menu');
+    if (!menu || d.getElementById(REPO_MENU_ID)) return;
+    const btn = d.createElement('div');
+    btn.id = REPO_MENU_ID;
+    btn.className = 'list-group-item flex-container flexGap5 interactable';
+    btn.title = 'repo打码设置与开关';
+    btn.innerHTML = '<i class="fa-solid fa-highlighter fa-fw"></i><span>repo打码</span>';
+    btn.addEventListener('click', (ev) => { ev.stopPropagation(); ee().openSettings(); });
+    menu.appendChild(btn);
+  };
+  injectRepoMenu();
+  const repoMenuTimer = c.setInterval(injectRepoMenu, 2000);
+  Q.push(() => { c.clearInterval(repoMenuTimer); d.getElementById(REPO_MENU_ID)?.remove(); });
   $(window).on(`pagehide${Z}`, () => {
     if (!s) {
       (te('卸载脚本'), (s = !0));
