@@ -144,6 +144,10 @@
         syncCharManagerMenu: null,
         openAvatarTools: null,
         syncAvatarMenu: null,
+        getAvatarLongPress: null,
+        setAvatarLongPress: null,
+        getAvatarTripleEnabled: null,
+        setAvatarTripleEnabled: null,
         getAvatarTripleMove: null,
         setAvatarTripleMove: null,
         setAvatarWandPref: null,
@@ -156,6 +160,31 @@
         refreshSettingsUI: null,
         syncEntries: () => {},
     };
+
+    function closeWandMenu() {
+        const docs = [document];
+        try {
+            if (window.parent && window.parent !== window && window.parent.document) {
+                docs.push(window.parent.document);
+            }
+        } catch {}
+        for (const doc of docs) {
+            const menu = doc.getElementById('extensionsMenu') || doc.getElementById('extensions_menu');
+            const btn = doc.getElementById('extensionsMenuButton');
+            if (menu) {
+                const jq = doc.defaultView?.jQuery || window.jQuery;
+                if (jq) {
+                    try { jq(menu).stop(true, true).hide(); } catch {}
+                }
+                menu.style.display = 'none';
+                menu.classList.remove('open', 'visible', 'active', 'show');
+            }
+            if (btn) {
+                btn.classList.remove('open', 'active', 'selected');
+                btn.setAttribute('aria-expanded', 'false');
+            }
+        }
+    }
 
     function getEntryPref(id) {
         if (!pluginSettings.entries || typeof pluginSettings.entries !== 'object') {
@@ -3880,6 +3909,7 @@
             active: localStorage.getItem('lmmw_swap_last_mode') || 'theme',
             handlers: {},
             open(modeId) {
+                closeWandMenu();
                 const target = this.handlers[modeId] ? modeId : 'theme';
                 this.active = target;
                 try { localStorage.setItem('lmmw_swap_last_mode', target); } catch {}
@@ -3920,7 +3950,7 @@
             b.className = 'list-group-item flex-container flexGap5 interactable';
             b.title = '一键换图（主题 / 正则 / 脚本）';
             b.innerHTML = '<i class="fa-solid fa-images fa-fw"></i><span>一键换图</span>';
-            b.addEventListener('click', (e) => { e.stopPropagation(); swapHub.open(swapHub.active); });
+            b.addEventListener('click', (e) => { e.stopPropagation(); closeWandMenu(); swapHub.open(swapHub.active); });
             m.appendChild(b);
         };
         lmmwRegistry.openImgSwap = () => swapHub.open(swapHub.active);
@@ -4202,7 +4232,7 @@ const SHARED_CSS=`
 *::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--mut,#888) 30%,transparent)}
 *::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--acc,#666) 55%,transparent)}
 :host{all:initial}*{box-sizing:border-box;margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
-.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:100020;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
 .ov.open{display:flex}
 .sheet{position:relative;width:min(540px,calc(100vw - 28px));height:min(80dvh,760px);overflow:hidden;display:flex;flex-direction:column;background:var(--sheet);border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.26),0 0 0 1px var(--hair);will-change:auto}
 @keyframes popIn{from{opacity:0;transform:scale(.95) translateY(8px)}}
@@ -5971,7 +6001,7 @@ const SHARED_CSS=`
 *::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--mut,#888) 30%,transparent)}
 *::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--acc,#666) 55%,transparent)}
 :host{all:initial}*{box-sizing:border-box;margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
-.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:100020;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
 .ov.open{display:flex}
 .sheet{position:relative;width:min(540px,calc(100vw - 28px));height:min(80dvh,760px);overflow:hidden;display:flex;flex-direction:column;background:var(--sheet);border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.26),0 0 0 1px var(--hair);will-change:auto}
 @keyframes popIn{from{opacity:0;transform:scale(.95) translateY(8px)}}
@@ -7765,7 +7795,7 @@ const SHARED_CSS=`
 *::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--mut,#888) 30%,transparent)}
 *::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--acc,#666) 55%,transparent)}
 :host{all:initial}*{box-sizing:border-box;margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}
-.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+.ov{--sheet:#f1eaed;--card:#fbf9fa;--text:#2b282a;--acc:#4a4a4f;--accfg:#fff;--red:#d6454a;--field:color-mix(in srgb,var(--text) 7%,var(--card));--fs:color-mix(in srgb,var(--text) 7%,var(--sheet));--hair:color-mix(in srgb,var(--text) 10%,var(--card));--mut:color-mix(in srgb,var(--text) 52%,var(--card));--badge:color-mix(in srgb,var(--text) 12%,var(--card));--btn:linear-gradient(color-mix(in srgb,var(--acc) 86%,#fff),var(--acc));--shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent);--sh:0 1px 3px color-mix(in srgb,var(--text) 9%,transparent);position:fixed;left:0;top:0;width:100vw;height:100dvh;z-index:100020;display:none;align-items:center;justify-content:center;background:rgba(15,18,24,.42);color:var(--text);font:14.5px/1.4 system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
 .ov.open{display:flex}
 .sheet{position:relative;width:min(540px,calc(100vw - 28px));height:min(80dvh,760px);overflow:hidden;display:flex;flex-direction:column;background:var(--sheet);border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.26),0 0 0 1px var(--hair);will-change:auto}
 @keyframes popIn{from{opacity:0;transform:scale(.95) translateY(8px)}}
@@ -18381,7 +18411,7 @@ async function it() {
     btn.className = 'list-group-item flex-container flexGap5 interactable';
     btn.title = 'repo打码设置与开关';
     btn.innerHTML = '<i class="fa-solid fa-highlighter fa-fw"></i><span>repo打码</span>';
-    btn.addEventListener('click', (ev) => { ev.stopPropagation(); ee().openSettings(); });
+    btn.addEventListener('click', (ev) => { ev.stopPropagation(); closeWandMenu(); ee().openSettings(); });
     menu.appendChild(btn);
   };
   const toggleFabDock = () => {
@@ -18843,7 +18873,7 @@ const DEFAULTS = Object.freeze({
     libraryActive: {},
 });
 const TRIPLE_CLICK_WINDOW_MS = 420;
-const LMMW_AF_TPL = {"editor.html": "<div id=\"stafe_editor\" class=\"stafe-editor\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-action=\"cancel\"></div>\n  <section class=\"stafe-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_editor_title\">\n    <header class=\"stafe-dialog-header\">\n      <div>\n        <h2 id=\"stafe_editor_title\">调整头像取景与颜色</h2>\n        <p id=\"stafe_avatar_name\">当前头像</p>\n      </div>\n      <button class=\"stafe-icon-button\" data-stafe-action=\"cancel\" type=\"button\" aria-label=\"关闭\">\n        <i class=\"fa-solid fa-xmark\"></i>\n      </button>\n    </header>\n\n    <div class=\"stafe-dialog-content\">\n      <div class=\"stafe-preview-area\">\n        <div id=\"stafe_preview_frame\" class=\"stafe-preview-frame\">\n          <img id=\"stafe_preview_image\" alt=\"\">\n          <span class=\"stafe-grid stafe-grid-x\"></span>\n          <span class=\"stafe-grid stafe-grid-y\"></span>\n        </div>\n        <p class=\"stafe-drag-hint\"><i class=\"fa-solid fa-up-down-left-right\"></i> 按住图片拖动，调整到合适位置</p>\n      </div>\n\n      <div class=\"stafe-controls\">\n        <label>\n          <span>缩放 <output id=\"stafe_zoom_value\">100%</output></span>\n          <input id=\"stafe_zoom\" type=\"range\" min=\"50\" max=\"300\" step=\"5\" value=\"100\">\n        </label>\n        <label>\n          <span>\n            <span>饱和度 <output id=\"stafe_saturation_value\">100%</output></span>\n            <button class=\"stafe-inline-reset\" data-stafe-action=\"natural-color\" type=\"button\">原色 100%</button>\n          </span>\n          <input id=\"stafe_saturation\" type=\"range\" min=\"0\" max=\"300\" step=\"5\" value=\"100\">\n          <small>0% 为黑白，100% 为图片原色，继续提高可增强显色。</small>\n        </label>\n        <label>\n          <span>旋转 <output id=\"stafe_rotation_value\">0°</output></span>\n          <input id=\"stafe_rotation\" type=\"range\" min=\"0\" max=\"360\" step=\"1\" value=\"0\">\n        </label>\n        <button class=\"stafe-inline-reset\" data-stafe-action=\"reset-rotation\" type=\"button\">恢复角度 0°</button>\n        <label>\n          <span>取景：左 <output id=\"stafe_x_value\">50%</output> 右</span>\n          <input id=\"stafe_x_position\" type=\"range\" min=\"0\" max=\"100\" step=\"1\" value=\"50\">\n        </label>\n        <label>\n          <span>取景：上 <output id=\"stafe_y_value\">50%</output> 下</span>\n          <input id=\"stafe_y_position\" type=\"range\" min=\"0\" max=\"100\" step=\"1\" value=\"50\">\n        </label>\n      </div>\n    </div>\n\n    <footer class=\"stafe-dialog-actions\">\n      <button class=\"menu_button menu_button_icon\" data-stafe-action=\"center\" type=\"button\">\n        <i class=\"fa-solid fa-crosshairs\"></i>\n        <span>恢复居中</span>\n      </button>\n      <span class=\"stafe-action-spacer\"></span>\n      <button class=\"menu_button\" data-stafe-action=\"cancel\" type=\"button\">取消</button>\n      <button class=\"menu_button menu_button_icon stafe-save\" data-stafe-action=\"save\" type=\"button\">\n        <i class=\"fa-solid fa-check\"></i>\n        <span>保存</span>\n      </button>\n    </footer>\n  </section>\n</div>\n<input id=\"stafe_replace_input\" type=\"file\" accept=\"image/*\" multiple hidden aria-hidden=\"true\">\n", "gallery.html": "<div id=\"stafe_gallery\" class=\"stafe-editor stafe-gallery\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-gallery-action=\"close\"></div>\n  <section class=\"stafe-dialog stafe-gallery-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_gallery_title\">\n    <header class=\"stafe-dialog-header\">\n      <div>\n        <h2 id=\"stafe_gallery_title\">头像库</h2>\n        <p id=\"stafe_gallery_avatar_name\">当前头像</p>\n      </div>\n      <button class=\"stafe-icon-button\" data-stafe-gallery-action=\"close\" type=\"button\" aria-label=\"关闭\">\n        <i class=\"fa-solid fa-xmark\"></i>\n      </button>\n    </header>\n\n    <div class=\"stafe-gallery-content\">\n      <div class=\"stafe-gallery-toolbar\">\n        <button class=\"menu_button menu_button_icon\" data-stafe-gallery-action=\"import\" type=\"button\">\n          <i class=\"fa-solid fa-images\"></i>\n          <span>批量导入图片</span>\n        </button>\n        <button class=\"menu_button menu_button_icon\" data-stafe-gallery-action=\"delete\" type=\"button\">\n          <i class=\"fa-solid fa-trash\"></i>\n          <span>删除当前图片</span>\n        </button>\n      </div>\n      <p class=\"stafe-gallery-note\">用左右箭头翻看，找到后点“使用这张”。图片保存在这个浏览器里。</p>\n      <details id=\"stafe_cycle_settings\" class=\"stafe-cycle-settings\" hidden>\n        <summary>此角色的自动轮换</summary>\n        <label class=\"stafe-cycle-toggle\"><input id=\"stafe_cycle_enabled\" type=\"checkbox\"> 开启此角色的头像轮换</label>\n        <label class=\"stafe-cycle-row\" for=\"stafe_cycle_every\">每收到 <input id=\"stafe_cycle_every\" type=\"number\" min=\"1\" step=\"1\" value=\"3\" inputmode=\"numeric\"> 条角色新回复切换一次</label>\n        <label class=\"stafe-cycle-row\" for=\"stafe_cycle_mode\">轮换方式\n          <select id=\"stafe_cycle_mode\"><option value=\"sequence\">顺序循环</option><option value=\"random\">随机不重复</option></select>\n        </label>\n        <p id=\"stafe_cycle_status\" class=\"stafe-gallery-note\" role=\"status\"></p>\n        <p class=\"stafe-gallery-note\">修改立即保存并重新计数。重新生成、左右切换回复、续写不计数。调整面板打开时，轮换会等到关闭后再执行。</p>\n      </details>\n      <div id=\"stafe_gallery_carousel\" class=\"stafe-gallery-carousel\" aria-live=\"polite\">\n        <button class=\"stafe-gallery-arrow\" data-stafe-gallery-action=\"previous\" type=\"button\" aria-label=\"上一张\">\n          <i class=\"fa-solid fa-chevron-left\"></i>\n        </button>\n        <figure class=\"stafe-gallery-figure\">\n          <img id=\"stafe_gallery_preview\" alt=\"\">\n          <figcaption>\n            <span id=\"stafe_gallery_name\">头像图片</span>\n            <span id=\"stafe_gallery_count\" class=\"stafe-gallery-count\">0 / 0</span>\n          </figcaption>\n          <span id=\"stafe_gallery_active\" class=\"stafe-gallery-current-mark\" hidden>\n            <i class=\"fa-solid fa-check\"></i> 当前使用\n          </span>\n        </figure>\n        <button class=\"stafe-gallery-arrow\" data-stafe-gallery-action=\"next\" type=\"button\" aria-label=\"下一张\">\n          <i class=\"fa-solid fa-chevron-right\"></i>\n        </button>\n      </div>\n      <div id=\"stafe_gallery_empty\" class=\"stafe-gallery-empty\" hidden>\n        <i class=\"fa-regular fa-images\"></i>\n        <span>头像库还是空的，可以一次选择多张图片导入。</span>\n      </div>\n    </div>\n\n    <footer class=\"stafe-dialog-actions\">\n      <span class=\"stafe-action-spacer\"></span>\n      <button class=\"menu_button menu_button_icon stafe-save\" data-stafe-gallery-action=\"select\" type=\"button\">\n        <i class=\"fa-solid fa-check\"></i>\n        <span>使用这张</span>\n      </button>\n      <button class=\"menu_button\" data-stafe-gallery-action=\"close\" type=\"button\">完成</button>\n    </footer>\n  </section>\n</div>\n", "settings.html": "<div id=\"stafe_settings\" class=\"stafe-settings\">\n  <div class=\"inline-drawer\">\n    <div class=\"inline-drawer-toggle inline-drawer-header\">\n      <b>头像取景与头像库</b>\n      <div class=\"inline-drawer-icon fa-solid fa-circle-chevron-down down\"></div>\n    </div>\n    <div class=\"inline-drawer-content\">\n      <p class=\"stafe-note\">\n        长按聊天区或角色列表里的头像，打开大图后可调整取景、缩放、旋转和饱和度。\n        颜色调整按具体图片分别保存，不会修改图片文件或影响其它图片。\n      </p>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_enabled\" type=\"checkbox\">\n        <span>启用长按调整</span>\n      </label>\n      <small class=\"stafe-setting-help\">控制长按打开取景、缩放、旋转和颜色调整面板。关闭后已保存的头像效果继续生效。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_triple_click_enabled\" type=\"checkbox\">\n        <span>启用三击头像库</span>\n      </label>\n      <small class=\"stafe-setting-help\">独立控制三击打开头像库，可批量导入图片并左右切换；不受长按开关影响。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_triple_move_enabled\" type=\"checkbox\">\n        <span>三击头像快捷开启头像移动</span>\n      </label>\n      <small class=\"stafe-setting-help\">可选开启：三击头像直接打开头像移动/取景窗口，开启时优先于三击头像库。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_show_in_wand_menu\" type=\"checkbox\" checked>\n        <span>在魔法棒菜单显示头像工具</span>\n      </label>\n      <small class=\"stafe-setting-help\">默认开启。取消勾选仅隐藏菜单入口，不影响长按、三击和已保存的头像效果。</small>\n\n      <label class=\"stafe-field\" for=\"stafe_long_press\">\n        <span>长按时间</span>\n        <select id=\"stafe_long_press\" class=\"text_pole\">\n          <option value=\"350\">较快（0.35 秒）</option>\n          <option value=\"450\">标准（0.45 秒）</option>\n          <option value=\"600\">较慢（0.6 秒）</option>\n        </select>\n      </label>\n\n      <div class=\"stafe-record-row\">\n        <span>已保存 <strong id=\"stafe_saved_count\">0</strong> 个头像设置</span>\n        <button id=\"stafe_clear_all\" class=\"menu_button menu_button_icon\" type=\"button\">\n          <i class=\"fa-solid fa-rotate-left\"></i>\n          <span>全部恢复默认</span>\n        </button>\n      </div>\n\n      <div class=\"stafe-all-controls\">\n        <b>全部图库备份</b>\n        <div class=\"stafe-gallery-toolbar\">\n          <button id=\"stafe_all_export\" class=\"menu_button\" type=\"button\">导出全部 ZIP</button>\n          <button id=\"stafe_all_import\" class=\"menu_button\" type=\"button\">导入全部 ZIP</button>\n          <button id=\"stafe_all_pending\" class=\"menu_button\" type=\"button\">管理待关联图库</button>\n        </div>\n        <input id=\"stafe_all_file\" type=\"file\" accept=\".zip,application/zip\" hidden>\n        <p id=\"stafe_all_status\" class=\"stafe-note\" role=\"status\">一次备份所有角色和用户图库。导入前可核对匹配、选择保留或跳过。</p>\n      </div>\n      <small>图库保存在当前浏览器中。备份只含本扩展数据，不含聊天正文或角色卡。</small>\n    </div>\n  </div>\n</div>\n", "tools.html": "<div id=\"stafe_tools\" class=\"stafe-editor\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-tools=\"close\"></div>\n  <section class=\"stafe-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_tools_title\">\n    <header class=\"stafe-dialog-header\">\n      <div><h2 id=\"stafe_tools_title\">头像工具</h2><p>选择当前聊天中的头像或切换快捷方式</p></div>\n      <button class=\"stafe-icon-button\" data-stafe-tools=\"close\" type=\"button\" aria-label=\"关闭\">×</button>\n    </header>\n    <div class=\"stafe-dialog-content\">\n      <div class=\"stafe-controls\">\n        <label for=\"stafe_tools_target\">要操作的头像</label>\n        <select id=\"stafe_tools_target\" class=\"text_pole\"></select>\n        <button class=\"menu_button\" data-stafe-tools=\"adjust\" type=\"button\">调整头像</button>\n        <button class=\"menu_button\" data-stafe-tools=\"gallery\" type=\"button\">头像库</button>\n        <div class=\"stafe-tools-divider\"></div>\n        <label class=\"checkbox_label stafe-tools-option\">\n          <input id=\"stafe_tools_triple_move\" type=\"checkbox\">\n          <span>三击头像快捷开启头像移动</span>\n        </label>\n        <small>可选开启：三击头像直接打开头像移动/取景窗口（开启时优先于三击头像库）。关闭长按或三击开关后，上方按钮仍可使用。</small>\n      </div>\n    </div>\n  </section>\n</div>\n"};
+const LMMW_AF_TPL = {"editor.html": "<div id=\"stafe_editor\" class=\"stafe-editor\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-action=\"cancel\"></div>\n  <section class=\"stafe-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_editor_title\">\n    <header class=\"stafe-dialog-header\">\n      <div>\n        <h2 id=\"stafe_editor_title\">调整头像取景与颜色</h2>\n        <p id=\"stafe_avatar_name\">当前头像</p>\n      </div>\n      <button class=\"stafe-icon-button\" data-stafe-action=\"cancel\" type=\"button\" aria-label=\"关闭\">\n        <i class=\"fa-solid fa-xmark\"></i>\n      </button>\n    </header>\n\n    <div class=\"stafe-dialog-content\">\n      <div class=\"stafe-preview-area\">\n        <div id=\"stafe_preview_frame\" class=\"stafe-preview-frame\">\n          <img id=\"stafe_preview_image\" alt=\"\">\n          <span class=\"stafe-grid stafe-grid-x\"></span>\n          <span class=\"stafe-grid stafe-grid-y\"></span>\n        </div>\n        <p class=\"stafe-drag-hint\"><i class=\"fa-solid fa-up-down-left-right\"></i> 按住图片拖动，调整到合适位置</p>\n      </div>\n\n      <div class=\"stafe-controls\">\n        <label>\n          <span>缩放 <output id=\"stafe_zoom_value\">100%</output></span>\n          <input id=\"stafe_zoom\" type=\"range\" min=\"50\" max=\"300\" step=\"5\" value=\"100\">\n        </label>\n        <label>\n          <span>\n            <span>饱和度 <output id=\"stafe_saturation_value\">100%</output></span>\n            <button class=\"stafe-inline-reset\" data-stafe-action=\"natural-color\" type=\"button\">原色 100%</button>\n          </span>\n          <input id=\"stafe_saturation\" type=\"range\" min=\"0\" max=\"300\" step=\"5\" value=\"100\">\n          <small>0% 为黑白，100% 为图片原色，继续提高可增强显色。</small>\n        </label>\n        <label>\n          <span>旋转 <output id=\"stafe_rotation_value\">0°</output></span>\n          <input id=\"stafe_rotation\" type=\"range\" min=\"0\" max=\"360\" step=\"1\" value=\"0\">\n        </label>\n        <button class=\"stafe-inline-reset\" data-stafe-action=\"reset-rotation\" type=\"button\">恢复角度 0°</button>\n        <label>\n          <span>取景：左 <output id=\"stafe_x_value\">50%</output> 右</span>\n          <input id=\"stafe_x_position\" type=\"range\" min=\"0\" max=\"100\" step=\"1\" value=\"50\">\n        </label>\n        <label>\n          <span>取景：上 <output id=\"stafe_y_value\">50%</output> 下</span>\n          <input id=\"stafe_y_position\" type=\"range\" min=\"0\" max=\"100\" step=\"1\" value=\"50\">\n        </label>\n      </div>\n    </div>\n\n    <footer class=\"stafe-dialog-actions\">\n      <button class=\"menu_button menu_button_icon\" data-stafe-action=\"center\" type=\"button\">\n        <i class=\"fa-solid fa-crosshairs\"></i>\n        <span>恢复居中</span>\n      </button>\n      <span class=\"stafe-action-spacer\"></span>\n      <button class=\"menu_button\" data-stafe-action=\"cancel\" type=\"button\">取消</button>\n      <button class=\"menu_button menu_button_icon stafe-save\" data-stafe-action=\"save\" type=\"button\">\n        <i class=\"fa-solid fa-check\"></i>\n        <span>保存</span>\n      </button>\n    </footer>\n  </section>\n</div>\n<input id=\"stafe_replace_input\" type=\"file\" accept=\"image/*\" multiple hidden aria-hidden=\"true\">\n", "gallery.html": "<div id=\"stafe_gallery\" class=\"stafe-editor stafe-gallery\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-gallery-action=\"close\"></div>\n  <section class=\"stafe-dialog stafe-gallery-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_gallery_title\">\n    <header class=\"stafe-dialog-header\">\n      <div>\n        <h2 id=\"stafe_gallery_title\">头像库</h2>\n        <p id=\"stafe_gallery_avatar_name\">当前头像</p>\n      </div>\n      <button class=\"stafe-icon-button\" data-stafe-gallery-action=\"close\" type=\"button\" aria-label=\"关闭\">\n        <i class=\"fa-solid fa-xmark\"></i>\n      </button>\n    </header>\n\n    <div class=\"stafe-gallery-content\">\n      <div class=\"stafe-gallery-toolbar\">\n        <button class=\"menu_button menu_button_icon\" data-stafe-gallery-action=\"import\" type=\"button\">\n          <i class=\"fa-solid fa-images\"></i>\n          <span>批量导入图片</span>\n        </button>\n        <button class=\"menu_button menu_button_icon\" data-stafe-gallery-action=\"delete\" type=\"button\">\n          <i class=\"fa-solid fa-trash\"></i>\n          <span>删除当前图片</span>\n        </button>\n      </div>\n      <p class=\"stafe-gallery-note\">用左右箭头翻看，找到后点“使用这张”。图片保存在这个浏览器里。</p>\n      <details id=\"stafe_cycle_settings\" class=\"stafe-cycle-settings\" hidden>\n        <summary>此角色的自动轮换</summary>\n        <label class=\"stafe-cycle-toggle\"><input id=\"stafe_cycle_enabled\" type=\"checkbox\"> 开启此角色的头像轮换</label>\n        <label class=\"stafe-cycle-row\" for=\"stafe_cycle_every\">每收到 <input id=\"stafe_cycle_every\" type=\"number\" min=\"1\" step=\"1\" value=\"3\" inputmode=\"numeric\"> 条角色新回复切换一次</label>\n        <label class=\"stafe-cycle-row\" for=\"stafe_cycle_mode\">轮换方式\n          <select id=\"stafe_cycle_mode\"><option value=\"sequence\">顺序循环</option><option value=\"random\">随机不重复</option></select>\n        </label>\n        <p id=\"stafe_cycle_status\" class=\"stafe-gallery-note\" role=\"status\"></p>\n        <p class=\"stafe-gallery-note\">修改立即保存并重新计数。重新生成、左右切换回复、续写不计数。调整面板打开时，轮换会等到关闭后再执行。</p>\n      </details>\n      <div id=\"stafe_gallery_carousel\" class=\"stafe-gallery-carousel\" aria-live=\"polite\">\n        <button class=\"stafe-gallery-arrow\" data-stafe-gallery-action=\"previous\" type=\"button\" aria-label=\"上一张\">\n          <i class=\"fa-solid fa-chevron-left\"></i>\n        </button>\n        <figure class=\"stafe-gallery-figure\">\n          <img id=\"stafe_gallery_preview\" alt=\"\">\n          <figcaption>\n            <span id=\"stafe_gallery_name\">头像图片</span>\n            <span id=\"stafe_gallery_count\" class=\"stafe-gallery-count\">0 / 0</span>\n          </figcaption>\n          <span id=\"stafe_gallery_active\" class=\"stafe-gallery-current-mark\" hidden>\n            <i class=\"fa-solid fa-check\"></i> 当前使用\n          </span>\n        </figure>\n        <button class=\"stafe-gallery-arrow\" data-stafe-gallery-action=\"next\" type=\"button\" aria-label=\"下一张\">\n          <i class=\"fa-solid fa-chevron-right\"></i>\n        </button>\n      </div>\n      <div id=\"stafe_gallery_empty\" class=\"stafe-gallery-empty\" hidden>\n        <i class=\"fa-regular fa-images\"></i>\n        <span>头像库还是空的，可以一次选择多张图片导入。</span>\n      </div>\n    </div>\n\n    <footer class=\"stafe-dialog-actions\">\n      <span class=\"stafe-action-spacer\"></span>\n      <button class=\"menu_button menu_button_icon stafe-save\" data-stafe-gallery-action=\"select\" type=\"button\">\n        <i class=\"fa-solid fa-check\"></i>\n        <span>使用这张</span>\n      </button>\n      <button class=\"menu_button\" data-stafe-gallery-action=\"close\" type=\"button\">完成</button>\n    </footer>\n  </section>\n</div>\n", "settings.html": "<div id=\"stafe_settings\" class=\"stafe-settings\">\n  <div class=\"inline-drawer\">\n    <div class=\"inline-drawer-toggle inline-drawer-header\">\n      <b>头像取景与头像库</b>\n      <div class=\"inline-drawer-icon fa-solid fa-circle-chevron-down down\"></div>\n    </div>\n    <div class=\"inline-drawer-content\">\n      <p class=\"stafe-note\">\n        长按聊天区或角色列表里的头像，打开大图后可调整取景、缩放、旋转和饱和度。\n        颜色调整按具体图片分别保存，不会修改图片文件或影响其它图片。\n      </p>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_enabled\" type=\"checkbox\">\n        <span>启用长按调整</span>\n      </label>\n      <small class=\"stafe-setting-help\">控制长按打开取景、缩放、旋转和颜色调整面板。关闭后已保存的头像效果继续生效。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_triple_click_enabled\" type=\"checkbox\">\n        <span>启用三击头像库</span>\n      </label>\n      <small class=\"stafe-setting-help\">独立控制三击打开头像库，可批量导入图片并左右切换；不受长按开关影响。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_triple_move_enabled\" type=\"checkbox\">\n        <span>三击头像快捷开启头像移动</span>\n      </label>\n      <small class=\"stafe-setting-help\">可选开启：三击头像直接打开头像移动/取景窗口，开启时优先于三击头像库。</small>\n\n      <label class=\"checkbox_label\">\n        <input id=\"stafe_show_in_wand_menu\" type=\"checkbox\" checked>\n        <span>在魔法棒菜单显示头像工具</span>\n      </label>\n      <small class=\"stafe-setting-help\">默认开启。取消勾选仅隐藏菜单入口，不影响长按、三击和已保存的头像效果。</small>\n\n      <label class=\"stafe-field\" for=\"stafe_long_press\">\n        <span>长按时间</span>\n        <select id=\"stafe_long_press\" class=\"text_pole\">\n          <option value=\"350\">较快（0.35 秒）</option>\n          <option value=\"450\">标准（0.45 秒）</option>\n          <option value=\"600\">较慢（0.6 秒）</option>\n        </select>\n      </label>\n\n      <div class=\"stafe-record-row\">\n        <span>已保存 <strong id=\"stafe_saved_count\">0</strong> 个头像设置</span>\n        <button id=\"stafe_clear_all\" class=\"menu_button menu_button_icon\" type=\"button\">\n          <i class=\"fa-solid fa-rotate-left\"></i>\n          <span>全部恢复默认</span>\n        </button>\n      </div>\n\n      <div class=\"stafe-all-controls\">\n        <b>全部图库备份</b>\n        <div class=\"stafe-gallery-toolbar\">\n          <button id=\"stafe_all_export\" class=\"menu_button\" type=\"button\">导出全部 ZIP</button>\n          <button id=\"stafe_all_import\" class=\"menu_button\" type=\"button\">导入全部 ZIP</button>\n          <button id=\"stafe_all_pending\" class=\"menu_button\" type=\"button\">管理待关联图库</button>\n        </div>\n        <input id=\"stafe_all_file\" type=\"file\" accept=\".zip,application/zip\" hidden>\n        <p id=\"stafe_all_status\" class=\"stafe-note\" role=\"status\">一次备份所有角色和用户图库。导入前可核对匹配、选择保留或跳过。</p>\n      </div>\n      <small>图库保存在当前浏览器中。备份只含本扩展数据，不含聊天正文或角色卡。</small>\n    </div>\n  </div>\n</div>\n", "tools.html": "<div id=\"stafe_tools\" class=\"stafe-editor\" hidden aria-hidden=\"true\">\n  <div class=\"stafe-backdrop\" data-stafe-tools=\"close\"></div>\n  <section class=\"stafe-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"stafe_tools_title\">\n    <header class=\"stafe-dialog-header\">\n      <div><h2 id=\"stafe_tools_title\">头像工具</h2><p>选择当前聊天中的头像</p></div>\n      <button class=\"stafe-icon-button\" data-stafe-tools=\"close\" type=\"button\" aria-label=\"关闭\">×</button>\n    </header>\n    <div class=\"stafe-dialog-content\">\n      <div class=\"stafe-controls\">\n        <label for=\"stafe_tools_target\">要操作的头像</label>\n        <select id=\"stafe_tools_target\" class=\"text_pole\"></select>\n        <button class=\"menu_button\" data-stafe-tools=\"adjust\" type=\"button\">调整头像</button>\n        <button class=\"menu_button\" data-stafe-tools=\"gallery\" type=\"button\">头像库</button>\n      </div>\n    </div>\n  </section>\n</div>\n"};
 const MIN_ZOOM = 50;
 const MAX_ZOOM = 300;
 const DEFAULT_ZOOM = 100;
@@ -20446,11 +20476,14 @@ function finishClickSequence(replay = true) {
 }
 
 function handleAvatarClickSequence(event) {
+    if (!pluginSettings.avatarFocusEnabled) {
+        return;
+    }
     const settings = getSettings();
-    const moveMode = Boolean(settings.tripleClickMoveEnabled);
-    const galleryMode = Boolean(settings.tripleClickEnabled);
+    const tripleMaster = Boolean(settings.tripleClickEnabled);
+    const moveMode = tripleMaster && Boolean(settings.tripleClickMoveEnabled);
     if (replayedClicks.has(event)
-        || (!moveMode && !galleryMode)
+        || !tripleMaster
         || editorState) {
         return;
     }
@@ -20889,7 +20922,7 @@ function clearPendingPress() {
 }
 
 function beginLongPress(event) {
-    if (!getSettings().enabled || editorState || event.isPrimary === false) {
+    if (!pluginSettings.avatarFocusEnabled || !getSettings().enabled || editorState || event.isPrimary === false) {
         return;
     }
     if (event.pointerType === 'mouse' && event.button !== 0) {
@@ -21239,6 +21272,7 @@ async function installSettingsPanel() {
         const tripleMoveEnabled = document.getElementById('stafe_triple_move_enabled');
         if (tripleMoveEnabled) {
             tripleMoveEnabled.checked = Boolean(getSettings().tripleClickMoveEnabled);
+            tripleMoveEnabled.disabled = !getSettings().tripleClickEnabled;
             tripleMoveEnabled.addEventListener('change', () => {
                 setTripleClickMoveEnabled(tripleMoveEnabled.checked);
             });
@@ -21258,27 +21292,10 @@ async function installSettingsPanel() {
         tripleClickEnabled.checked = getSettings().tripleClickEnabled;
         longPress.value = String(getSettings().longPressMs);
         enabled.addEventListener('change', () => {
-            getSettings().enabled = enabled.checked;
-            if (enabled.checked) {
-                notify('success', '长按调整已启用。');
-            } else {
-                clearPendingPress();
-                suppressClickUntil = 0;
-                suppressClickKey = '';
-                if (editorState) {
-                    closeEditor(false);
-                }
-                notify('success', '长按调整已关闭，已保存的头像效果保持不变。');
-            }
-            saveSettingsDebounced();
+            setLongPressEnabled(enabled.checked, false);
         });
         tripleClickEnabled.addEventListener('change', () => {
-            getSettings().tripleClickEnabled = tripleClickEnabled.checked;
-            if (!tripleClickEnabled.checked) {
-                finishClickSequence(true);
-                closeAvatarGallery();
-            }
-            saveSettingsDebounced();
+            setTripleClickMasterEnabled(tripleClickEnabled.checked);
         });
         longPress.addEventListener('change', () => {
             getSettings().longPressMs = Number(longPress.value);
@@ -21443,24 +21460,57 @@ function closeToolsPanel(restoreFocus = true) {
     if (restoreFocus) toolsReturnFocus?.focus();
 }
 
-function syncTripleMoveCheckboxes(checked) {
-    const val = Boolean(checked);
-    const tEl = document.getElementById('stafe_tools_triple_move');
-    if (tEl && tEl.checked !== val) tEl.checked = val;
-    const sEl = document.getElementById('stafe_triple_move_enabled');
-    if (sEl && sEl.checked !== val) sEl.checked = val;
+function syncAvatarGestureCheckboxes() {
+    const s = getSettings();
+    const lpEl = document.getElementById('stafe_enabled');
+    if (lpEl && lpEl.checked !== Boolean(s.enabled)) lpEl.checked = Boolean(s.enabled);
+    const tcEl = document.getElementById('stafe_triple_click_enabled');
+    if (tcEl && tcEl.checked !== Boolean(s.tripleClickEnabled)) tcEl.checked = Boolean(s.tripleClickEnabled);
+    const tmEl = document.getElementById('stafe_triple_move_enabled');
+    if (tmEl) {
+        if (tmEl.checked !== Boolean(s.tripleClickMoveEnabled)) tmEl.checked = Boolean(s.tripleClickMoveEnabled);
+        tmEl.disabled = !s.tripleClickEnabled;
+    }
+}
+
+function setLongPressEnabled(val, silent = false) {
+    const next = Boolean(val);
+    getSettings().enabled = next;
+    if (!next) {
+        clearPendingPress();
+        suppressClickUntil = 0;
+        suppressClickKey = '';
+        if (editorState) closeEditor(false);
+    }
+    syncAvatarGestureCheckboxes();
+    saveSettingsDebounced();
+    lmmwRegistry.refreshSettingsUI?.();
+    if (!silent) notify('success', next ? '长按调整已启用。' : '长按调整已关闭，已保存的头像效果保持不变。');
+}
+
+function setTripleClickMasterEnabled(val) {
+    const next = Boolean(val);
+    getSettings().tripleClickEnabled = next;
+    if (!next) {
+        finishClickSequence(true);
+        closeAvatarGallery();
+    }
+    syncAvatarGestureCheckboxes();
+    saveSettingsDebounced();
+    lmmwRegistry.refreshSettingsUI?.();
 }
 
 function setTripleClickMoveEnabled(val) {
     const next = Boolean(val);
     getSettings().tripleClickMoveEnabled = next;
     if (!next) finishClickSequence(true);
-    syncTripleMoveCheckboxes(next);
+    syncAvatarGestureCheckboxes();
     saveSettingsDebounced();
     lmmwRegistry.refreshSettingsUI?.();
 }
 
 async function openToolsPanel() {
+    closeWandMenu();
     if (toolsOpening || galleryBusy) return;
     toolsOpening = true;
     try {
@@ -21485,11 +21535,6 @@ async function openToolsPanel() {
                 closeToolsPanel(false);
                 if (action === 'adjust') openEditor(image);
                 if (action === 'gallery') chooseAvatarReplacement(image);
-            });
-            panel.addEventListener('change', (event) => {
-                if (event.target?.id === 'stafe_tools_triple_move') {
-                    setTripleClickMoveEnabled(event.target.checked);
-                }
             });
             panel.addEventListener('keydown', (event) => {
                 if (event.key === 'Escape') {
@@ -21529,13 +21574,12 @@ async function openToolsPanel() {
                 select.append(option);
             }
         }
-        syncTripleMoveCheckboxes(getSettings().tripleClickMoveEnabled);
         toolsReturnFocus = document.getElementById('extensionsMenuButton');
         panel.hidden = false;
         panel.setAttribute('aria-hidden', 'false');
         document.body.classList.add('stafe-modal-open');
         if (!select.disabled) select.focus();
-        else document.getElementById('stafe_tools_triple_move')?.focus();
+        else panel.querySelector('[data-stafe-tools="close"]')?.focus();
     } finally {
         toolsOpening = false;
     }
@@ -21555,11 +21599,15 @@ function installToolsMenuEntry() {
     button.className = 'list-group-item flex-container flexGap5 interactable';
     button.title = '头像取景与头像库';
     button.innerHTML = '<i class="fa-solid fa-crop-simple fa-fw"></i><span>头像工具</span>';
-    button.addEventListener('click', (e) => { e.stopPropagation(); void openToolsPanel(); });
+    button.addEventListener('click', (e) => { e.stopPropagation(); closeWandMenu(); void openToolsPanel(); });
     menu.append(button);
 }
 lmmwRegistry.openAvatarTools = () => void openToolsPanel();
 lmmwRegistry.syncAvatarMenu = () => installToolsMenuEntry();
+lmmwRegistry.getAvatarLongPress = () => Boolean(getSettings().enabled);
+lmmwRegistry.setAvatarLongPress = (val) => setLongPressEnabled(val, true);
+lmmwRegistry.getAvatarTripleEnabled = () => Boolean(getSettings().tripleClickEnabled);
+lmmwRegistry.setAvatarTripleEnabled = (val) => setTripleClickMasterEnabled(val);
 lmmwRegistry.getAvatarTripleMove = () => Boolean(getSettings().tripleClickMoveEnabled);
 lmmwRegistry.setAvatarTripleMove = (val) => setTripleClickMoveEnabled(val);
 lmmwRegistry.setAvatarWandPref = (val) => {
@@ -21603,6 +21651,10 @@ stafeMenuTimer = setInterval(() => {
 return () => {
     lmmwRegistry.openAvatarTools = null;
     lmmwRegistry.syncAvatarMenu = null;
+    lmmwRegistry.getAvatarLongPress = null;
+    lmmwRegistry.setAvatarLongPress = null;
+    lmmwRegistry.getAvatarTripleEnabled = null;
+    lmmwRegistry.setAvatarTripleEnabled = null;
     lmmwRegistry.getAvatarTripleMove = null;
     lmmwRegistry.setAvatarTripleMove = null;
     lmmwRegistry.setAvatarWandPref = null;
@@ -36531,10 +36583,7 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
             createModal();
             const modal = doc.getElementById(MODAL_ID);
             if (!modal) return;
-            const extMenu = doc.getElementById('extensionsMenu') || doc.getElementById('extensions_menu');
-            if (extMenu && extMenu.style.display !== 'none' && extMenu.offsetParent !== null) {
-                try { extMenu.style.display = 'none'; } catch (e) {}
-            }
+            closeWandMenu();
             applyTheme();
             loadTags();
             if (!state._layoutInitialized) {
@@ -37478,15 +37527,31 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
         let extraBlocks = '';
 
         if (meta.id === 'avatarFocus') {
+            const longPressOn = lmmwRegistry.getAvatarLongPress ? Boolean(lmmwRegistry.getAvatarLongPress()) : true;
+            const tripleOn = lmmwRegistry.getAvatarTripleEnabled ? Boolean(lmmwRegistry.getAvatarTripleEnabled()) : true;
             const tripleMoveOn = Boolean(lmmwRegistry.getAvatarTripleMove?.());
             extraBlocks +=
                 `<div class="lmmw-tab-section">` +
+                    `<div class="lmmw-sec-label">手势开关</div>` +
                     `<div class="lmmw-setting-item">` +
                         `<label class="checkbox_label">` +
-                            `<input type="checkbox" data-extra-opt="avatarTripleMove" ${tripleMoveOn ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
-                            `<span>三击头像快捷开启头像移动</span>` +
+                            `<input type="checkbox" data-extra-opt="avatarLongPress" ${longPressOn ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
+                            `<span>长按头像总开关</span>` +
                         `</label>` +
-                        `<span class="lmmw-setting-hint">开启后三击头像直接打开头像移动窗口</span>` +
+                        `<span class="lmmw-setting-hint">长按头像打开取景、缩放与调色</span>` +
+                    `</div>` +
+                    `<div class="lmmw-setting-item">` +
+                        `<label class="checkbox_label">` +
+                            `<input type="checkbox" data-extra-opt="avatarTripleEnabled" ${tripleOn ? 'checked' : ''} ${enabled ? '' : 'disabled'} />` +
+                            `<span>三击头像总开关</span>` +
+                        `</label>` +
+                        `<span class="lmmw-setting-hint">默认三击打开头像库，关闭后停用所有三击手势</span>` +
+                    `</div>` +
+                    `<div class="lmmw-sub-setting">` +
+                        `<label class="checkbox_label">` +
+                            `<input type="checkbox" data-extra-opt="avatarTripleMove" ${tripleMoveOn ? 'checked' : ''} ${(enabled && tripleOn) ? '' : 'disabled'} />` +
+                            `<span>三击改为打开头像移动</span>` +
+                        `</label>` +
                     `</div>` +
                 `</div>`;
         }
@@ -37673,8 +37738,14 @@ input:checked + .slider:before { transform: translateX(20px); background-color: 
 
         $panel.on('change.lmmw', '[data-extra-opt]', function (e) {
             e.stopPropagation();
-            if (this.dataset.extraOpt === 'avatarTripleMove') {
-                lmmwRegistry.setAvatarTripleMove?.(Boolean(this.checked));
+            const opt = this.dataset.extraOpt;
+            const checked = Boolean(this.checked);
+            if (opt === 'avatarLongPress') {
+                lmmwRegistry.setAvatarLongPress?.(checked);
+            } else if (opt === 'avatarTripleEnabled') {
+                lmmwRegistry.setAvatarTripleEnabled?.(checked);
+            } else if (opt === 'avatarTripleMove') {
+                lmmwRegistry.setAvatarTripleMove?.(checked);
             }
         });
 

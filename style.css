@@ -1903,6 +1903,20 @@ html.stafe-compact-viewport .stafe-gallery-dialog {
     border-left: 2px solid color-mix(in srgb, var(--SmartThemeQuoteColor, #4f8ef7) 45%, transparent);
 }
 
+#lmmw-ext-settings .lmmw-sub-setting > .checkbox_label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.82em;
+    cursor: pointer;
+    margin: 0;
+}
+
+#lmmw-ext-settings .lmmw-sub-setting > .checkbox_label input[type="checkbox"] {
+    margin: 0;
+    flex-shrink: 0;
+}
+
 #lmmw-ext-settings .lmmw-sub-title {
     font-size: 0.75em;
     opacity: 0.7;
