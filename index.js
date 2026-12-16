@@ -1501,11 +1501,12 @@
             .split(/\s+/)
             .filter((c) => c && !c.startsWith('lmmw-'))
             .join(' ');
-        const menuEl = tile.querySelector('.fa-ellipsis-vertical, .fa-ellipsis-v, [class*="menu"], [class*="more"]');
+        const menuEl = Array.from(tile.querySelectorAll('.fa-ellipsis-vertical, .fa-ellipsis-v, [class*="menu"], [class*="more"]'))
+            .find((el) => !el.closest(`.${BG_TILE_BTN_CLS}`)) || null;
         const menuHost = menuEl?.closest('button, .menu_button, .interactable, div') || menuEl;
         const menuCls = menuHost ? String(menuHost.className || '') : '';
         const checks = tile.querySelectorAll('.fa-check, .fa-square-check, .fa-circle-check, [class*="check"], input[type="checkbox"]:checked').length;
-        const ownChildren = tile.querySelectorAll('*').length;
+        const ownChildren = Array.from(tile.querySelectorAll('*')).filter((el) => !el.closest(`.${BG_TILE_BTN_CLS}`)).length;
         return {
             cls: cleanCls,
             menuCls,
@@ -1864,9 +1865,6 @@
                     `<img class="ltm-bg-pv-img" src="${escapeHtml(getBgFullUrl(bgFile))}" alt="" />` +
                     `<div class="ltm-bg-pv-meta">${escapeHtml(bgFile)}${usedBy.length ? ` · 已绑定：${escapeHtml(usedBy.join('、'))}` : ''}</div>` +
                 `</div>` +
-                `<div class="ltm-modal-foot">` +
-                    `<button type="button" class="menu_button ltm-bg-pv-apply">设为壁纸</button>` +
-                `</div>` +
             `</div>`;
 
         isolateOverlayEvents(mask);
@@ -1880,11 +1878,6 @@
         document.addEventListener('keydown', onKey, true);
         mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
         mask.querySelector('.ltm-modal-close').addEventListener('click', close);
-        mask.querySelector('.ltm-bg-pv-apply').addEventListener('click', async () => {
-            close();
-            await applyNativeWallpaper(bgFile);
-            notify('success', `已切换壁纸「${formatBgDisplayName(bgFile)}」`);
-        });
         (document.documentElement || document.body).appendChild(mask);
     }
 
@@ -1908,6 +1901,39 @@
         }
     }
 
+    const BG_TILE_DOTS_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.45"/><circle cx="8" cy="8" r="1.45"/><circle cx="12.5" cy="8" r="1.45"/></svg>';
+
+    function markNativeBgTileControls(tile) {
+        const selector = [
+            '.fa-ellipsis-vertical', '.fa-ellipsis-v', '.fa-ellipsis',
+            '.fa-trash', '.fa-trash-can', '.fa-pen', '.fa-pencil', '.fa-lock', '.fa-unlock',
+            '.bg_menu', '.BGS_menu', '.bg_more', '.bg_actions',
+            '.bg_example_menu', '.bg_example_actions', '.bg_example_buttons', '.bg_example_controls',
+            '.del_bg', '.rename_bg', '.lock_bg',
+            '[class*="bg_menu"]', '[class*="bg-menu"]', '[class*="tile-menu"]',
+            'button', '.menu_button', '[role="button"]',
+        ].join(', ');
+        const protectedSel = `.${BG_TILE_BTN_CLS}, input[type="checkbox"], .fa-check, .fa-circle-check, .fa-square-check, .BGS_title, .bg_title`;
+        for (const el of tile.querySelectorAll(selector)) {
+            if (el.closest(`.${BG_TILE_BTN_CLS}`)) continue;
+            if (el.matches('img, .BGS_title, .bg_title, input, .fa-check, .fa-circle-check, .fa-square-check')) continue;
+            if (el.querySelector(protectedSel)) continue;
+            let host = el;
+            while (host.parentElement && host.parentElement !== tile) {
+                const p = host.parentElement;
+                if (p.matches('img, .BGS_title, .bg_title') || p.querySelector(protectedSel)) break;
+                if (p.matches('button, .menu_button, .interactable, [role="button"], [class*="menu"], [class*="action"], [class*="control"], [class*="btn"], [class*="button"]')) {
+                    host = p;
+                } else {
+                    break;
+                }
+            }
+            if (host && host !== tile && host.getAttribute('data-lmmw-bg-native-ctrl') !== '1') {
+                host.setAttribute('data-lmmw-bg-native-ctrl', '1');
+            }
+        }
+    }
+
     function openBgTileMenu(bgFile, anchorEl) {
         if (!bgFile || !anchorEl) return;
         const activeTheme = getActiveThemeName();
@@ -1920,19 +1946,11 @@
                 icon: 'fa-expand',
                 onClick: () => openBgPreviewModal(bgFile),
             },
-            {
-                label: '设为当前壁纸',
-                icon: 'fa-check',
-                onClick: async () => {
-                    await applyNativeWallpaper(bgFile);
-                    notify('success', `已切换为「${formatBgDisplayName(bgFile)}」`);
-                },
-            },
         ];
 
         if (activeTheme) {
             items.push({
-                label: isBoundCur ? '取消绑定当前美化' : '绑定到当前美化',
+                label: isBoundCur ? '解绑当前美化' : '绑定当前美化',
                 icon: 'fa-palette',
                 active: isBoundCur,
                 rightText: boundCount > 1 ? `${boundCount}个` : '',
@@ -1941,18 +1959,19 @@
                         delete bgBindings[activeTheme];
                         saveBgBindings();
                         refreshUI();
+                        syncBgTileMenuButtons();
                         notify('success', `已解除「${activeTheme}」的壁纸绑定`);
                     } else {
                         bgBindings[activeTheme] = bgFile;
                         saveBgBindings();
                         refreshUI();
+                        syncBgTileMenuButtons();
                         notify('success', `已将壁纸绑定到「${activeTheme}」`);
                     }
                 },
             });
         }
 
-        items.push({ divider: true });
         items.push({
             label: '重命名',
             icon: 'fa-pen',
@@ -1977,7 +1996,7 @@
         });
         items.push({ divider: true });
         items.push({
-            label: '删除壁纸',
+            label: '删除',
             icon: 'fa-trash-can',
             danger: true,
             onClick: async () => {
@@ -2012,9 +2031,11 @@
     function syncBgTileMenuButtons() {
         const drawer = getBgDrawerEl();
         if (!drawer || !isBgDrawerOpen(drawer)) return;
+        if (!drawer.classList.contains('lmmw-bg-enhanced')) drawer.classList.add('lmmw-bg-enhanced');
         for (const tile of getNativeBgTiles(false)) {
             const file = getBgFileFromTile(tile);
             if (!file) continue;
+            markNativeBgTileControls(tile);
             let btn = tile.querySelector(`:scope > .${BG_TILE_BTN_CLS}`);
             if (!btn) {
                 btn = document.createElement('button');
@@ -2022,7 +2043,7 @@
                 btn.className = BG_TILE_BTN_CLS;
                 btn.title = '壁纸操作';
                 btn.setAttribute('aria-label', '壁纸操作');
-                btn.innerHTML = '<i class="fa-solid fa-ellipsis-vertical"></i>';
+                btn.innerHTML = BG_TILE_DOTS_SVG;
                 btn.addEventListener('pointerdown', (e) => {
                     e.stopPropagation();
                 });
@@ -2046,6 +2067,10 @@
     }
 
     function updateBgBatchBarUI() {
+        const drawer = getBgDrawerEl();
+        if (drawer && drawer.classList.contains('lmmw-bg-batch-mode') !== bgBatchMode) {
+            drawer.classList.toggle('lmmw-bg-batch-mode', bgBatchMode);
+        }
         const mgr = document.getElementById(BG_MGR_ID);
         if (!mgr) return;
         mgr.hidden = !bgBatchMode;
@@ -2333,6 +2358,9 @@
             bgCaptureBoundEl.removeEventListener('click', onBgDrawerCaptureClick, true);
             bgCaptureBoundEl = null;
         }
+        const drawer = getBgDrawerEl();
+        drawer?.classList.remove('lmmw-bg-enhanced', 'lmmw-bg-batch-mode');
+        document.querySelectorAll('[data-lmmw-bg-native-ctrl]').forEach((el) => el.removeAttribute('data-lmmw-bg-native-ctrl'));
         document.querySelectorAll(`.${BG_TILE_BTN_CLS}`).forEach((el) => el.remove());
         document.getElementById(BG_MGR_ID)?.remove();
     }
@@ -13355,11 +13383,11 @@ function thCreateOwnedSelection({ enabled, resolveRoot, extendRoot, getIndex, re
 const TH_THEME_STATES = ['base', 'focus', 'hover', 'active', 'disabled'];
 const TH_THEME_EXCLUDED = '.mes,.mes_text,.mes_reasoning,[data-th-redaction-ui="mask"],[data-th-rule-redaction],.TH-redaction-rule-content';
 const TH_THEME_SELECTORS = {
-  input: 'input:not([type]),input[type="text"],input[type="number"],input[type="url"],input[type="search"],input[type="email"],input[type="password"],textarea,.th-section,.th-home-summary,.th-notice,.th-image-thumb,.th-touch-modes,.th-redaction-meter,.th-preview,[data-th-theme-role="input"]',
+  input: 'input:not([type]),input[type="text"],input[type="number"],input[type="url"],input[type="search"],input[type="email"],input[type="password"],textarea,.th-section,.th-home-summary,.th-notice,.th-image-thumb,.th-touch-modes,.th-tool-tabs,.th-width-presets,.th-redaction-meter,.th-preview,[data-th-theme-role="input"]',
   button: 'button,.menu_button,.th-chip,[data-th-theme-role="button"]',
   select: 'select,[data-th-theme-role="select"]',
 };
-const TH_THEME_TRANSPARENT_GROUPS = '.th-section,.th-home-summary,.th-notice,.th-image-thumb,.th-preview,.th-touch-modes,.th-redaction-meter,.th-chip:not(button)';
+const TH_THEME_TRANSPARENT_GROUPS = '.th-section,.th-home-summary,.th-notice,.th-image-thumb,.th-preview,.th-touch-modes,.th-tool-tabs,.th-width-presets,.th-redaction-meter,.th-chip:not(button)';
 const thThemeControllers = new Map();
 const thThemeApplied = new WeakMap();
 const thThemeVisibility = new WeakMap();
@@ -13768,13 +13796,14 @@ function thThemeController(context) {
     return snapshot;
   };
   const isOwn = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.('[data-th-theme-owned],[data-th-redaction-ui]');
-  const hasVisibleSurface = () => { for (const s of surfaces) if (s.element.isConnected && !s.element.closest('[hidden]')) return true; return false; };
+  const isSurfaceVisible = s => s.element.isConnected && s.element.style.display !== 'none' && !s.element.closest('[hidden]');
+  const hasVisibleSurface = () => { for (const s of surfaces) if (isSurfaceVisible(s)) return true; return false; };
   const schedule = () => {
     if (disposed) return;
     snapshot = null; palette = null;
     if (!hasVisibleSurface()) return;
     if (timer !== null) win.clearTimeout(timer);
-    timer = win.setTimeout(() => { timer = null; if (hasVisibleSurface()) for (const surface of surfaces) surface.sync(); }, 300);
+    timer = win.setTimeout(() => { timer = null; for (const surface of surfaces) if (isSurfaceVisible(surface)) surface.sync(); }, 300);
   };
   const observer = win.MutationObserver ? new win.MutationObserver(mutations => {
     for (let i = 0; i < mutations.length; i++) {
@@ -13860,6 +13889,12 @@ ${TH_THEME_TARGET}:where([data-th-theme-kind=button]):is(.th-primary,.th-active,
 @media(hover:hover){${TH_THEME_TARGET}:where([data-th-theme-kind=button]):is(.th-primary,.th-active,[aria-pressed=true]):hover{--th-state-bg:color-mix(in srgb,var(--th-accent) 88%,var(--th-accent-fg))!important}}
 ${TH_THEME_TARGET}:where([data-th-theme-kind=button]):is(.th-primary,.th-active,[aria-pressed=true]):active{--th-state-bg:color-mix(in srgb,var(--th-accent) 78%,var(--th-accent-fg))!important}
 ${TH_THEME_TARGET}:where([data-th-theme-kind=button]):is(.th-primary,.th-active,[aria-pressed=true]):disabled{--th-state-fg:var(--th-color-disabled)!important;--th-state-bg:var(--th-bg-disabled)!important}
+.th-repo[data-th-redaction-ui=toolbar] :is(.th-tool-tabs,.th-touch-modes,.th-width-presets) button[data-th-theme-kind=button]:not([aria-pressed=true]){--th-state-bg:transparent!important;--th-state-fg:var(--th-muted)!important}
+@media(hover:hover){.th-repo[data-th-redaction-ui=toolbar] :is(.th-tool-tabs,.th-touch-modes,.th-width-presets) button[data-th-theme-kind=button]:not([aria-pressed=true]):hover{--th-state-bg:color-mix(in srgb,var(--th-fg) 8%,transparent)!important;--th-state-fg:var(--th-fg)!important}}
+.th-repo[data-th-redaction-ui=toolbar] .th-redaction-header .th-icon-button[data-th-theme-kind=button]{--th-state-bg:transparent!important}
+@media(hover:hover){.th-repo[data-th-redaction-ui=toolbar] .th-redaction-header .th-icon-button[data-th-theme-kind=button]:hover{--th-state-bg:color-mix(in srgb,var(--th-fg) 9%,transparent)!important}}
+.th-repo[data-th-redaction-ui=toolbar] .th-exit-button[data-th-theme-kind=button]{--th-state-fg:color-mix(in srgb,#e05d5d 84%,var(--th-fg))!important}
+@media(hover:hover){.th-repo[data-th-redaction-ui=toolbar] .th-exit-button[data-th-theme-kind=button]:hover,.th-repo[data-th-redaction-ui=toolbar] .th-clear-button[data-th-theme-kind=button]:not(:disabled):hover{--th-state-bg:color-mix(in srgb,#e05d5d 15%,transparent)!important;--th-state-fg:#e05d5d!important}}
 ${TH_THEME_TARGET} .th-muted,${TH_THEME_TARGET}>.fa-solid{color:inherit!important}
 ${TH_THEME_TARGET}>.fa-solid{--th-fa-color:inherit!important}
 ${TH_THEME_TARGET} .th-muted{opacity:.76}
@@ -14571,7 +14606,7 @@ function thUiStyles(doc) {
 .th-repo .th-image-upload-copy>.th-muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
 .th-repo .th-image-upload-copy>.th-error{white-space:normal}
 .th-repo .th-image-upload>.th-icon-button{flex:0 0 auto}
-.th-repo :is(.th-section,.th-home-summary,.th-nav-list,.th-rule-row,.th-notice,.th-image-thumb,.th-preview,.th-chip,.th-redaction-meter,.th-touch-modes,.th-disclosure){border-color:var(--th-outline)}
+.th-repo :is(.th-section,.th-home-summary,.th-nav-list,.th-rule-row,.th-notice,.th-image-thumb,.th-preview,.th-chip,.th-redaction-meter,.th-touch-modes,.th-tool-tabs,.th-width-presets,.th-disclosure){border-color:var(--th-outline)}
 .th-repo-overlay{position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--th-shadow) 55%,transparent);padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));overscroll-behavior:contain}
 .th-repo-overlay[hidden]{display:none!important}
 .th-repo .th-dialog{position:relative;inset:auto;transform:none;margin:0;width:min(480px,100%);max-width:100%;height:auto;max-height:min(680px,100%);display:flex;flex-direction:column;overflow:hidden;background:var(--th-bg);backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid var(--th-border);border-radius:14px;box-shadow:0 12px 36px var(--th-shadow)}
@@ -14603,44 +14638,55 @@ function thUiStyles(doc) {
 @media(hover:hover){.th-repo-dock .th-dock-action:hover{filter:brightness(1.12)}}
 .th-repo-dock .th-dock-actions[hidden]{display:none!important}
 .th-repo-dock .th-sync-active{color:var(--th-accent)}
-.th-repo[data-th-redaction-ui=toolbar]{position:fixed;display:none;z-index:2147483610;flex-direction:column;gap:7px;padding:9px 10px;width:min(320px,calc(100vw - 16px));max-width:calc(100vw - 16px);min-width:0;left:50%;transform:translateX(-50%);bottom:max(8px,env(safe-area-inset-bottom));background:var(--th-bg);color:var(--th-fg);border:1px solid var(--th-border);border-radius:12px;box-shadow:0 5px 18px var(--th-shadow);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
-.th-repo .th-redaction-header{display:flex;align-items:center;gap:5px;min-width:0;cursor:move;touch-action:none}
+.th-repo[data-th-redaction-ui=toolbar]{position:fixed;display:none;z-index:2147483610;flex-direction:column;gap:7px;padding:8px 10px 9px;width:min(352px,calc(100vw - 16px));max-width:calc(100vw - 16px);min-width:0;left:50%;transform:translateX(-50%);bottom:max(10px,env(safe-area-inset-bottom));background:var(--th-bg);color:var(--th-fg);border:1px solid var(--th-border);border-radius:14px;box-shadow:0 8px 28px var(--th-shadow),0 0 0 1px color-mix(in srgb,var(--th-fg) 6%,transparent);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .th-repo[data-th-redaction-ui=toolbar]{--th-safe-bottom:env(safe-area-inset-bottom,0px)}
-.th-repo .th-toolbar-grip{display:grid;place-items:center;flex:0 0 14px;width:14px;align-self:stretch;font-size:10px;color:var(--th-muted)}
-.th-repo .th-redaction-status{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
-.th-repo .th-redaction-symbol{display:grid;place-items:center;flex:0 0 16px;width:16px;height:26px;color:var(--th-accent);font-size:12px}
-.th-repo .th-redaction-copy{display:grid;gap:1px;min-width:0}
+.th-repo .th-redaction-header{display:flex;align-items:center;gap:5px;min-width:0;min-height:26px;cursor:move;touch-action:none}
+.th-repo .th-toolbar-grip{display:grid;place-items:center;flex:0 0 12px;width:12px;align-self:stretch;font-size:10px;color:var(--th-muted);opacity:.72}
+.th-repo .th-redaction-status{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.th-repo .th-redaction-symbol{display:grid;place-items:center;flex:0 0 22px;width:22px;height:22px;border-radius:6px;background:color-mix(in srgb,var(--th-accent) 14%,transparent);color:var(--th-accent);font-size:11px}
 .th-repo .th-redaction-title{display:flex;align-items:center;gap:5px;min-width:0}
-.th-repo .th-redaction-label{min-width:0;font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.th-repo .th-redaction-meter{padding:1px 5px;border:1px solid var(--th-border);border-radius:4px;background:transparent;color:var(--th-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.th-repo .th-redaction-meter[data-selected=true]{color:var(--th-accent);border-color:var(--th-accent);background:transparent}
+.th-repo .th-redaction-label{min-width:0;font-size:12.5px;font-weight:650;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th-repo .th-redaction-meter{padding:1px 6px;border:1px solid var(--th-border);border-radius:999px;background:transparent;color:var(--th-muted);font-size:10.5px;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;flex:0 0 auto}
+.th-repo .th-redaction-meter[data-selected=true]{color:var(--th-accent);border-color:color-mix(in srgb,var(--th-accent) 60%,var(--th-border));background:color-mix(in srgb,var(--th-accent) 12%,transparent)}
 .th-repo .th-redaction-meter[hidden]{display:none}
-.th-repo .th-redaction-actions{display:grid;grid-template-columns:32px minmax(76px,1fr) 28px 28px 28px 54px;gap:4px;min-width:0;align-items:center}
-.th-repo[data-th-redaction-ui=toolbar] button{min-height:32px;padding:5px 9px;gap:5px;white-space:nowrap;font-size:12px}
-.th-repo[data-th-redaction-ui=toolbar] .th-icon-button{width:32px;min-width:32px;padding:5px;border-color:transparent}
-.th-repo[data-th-redaction-ui=toolbar] .th-redaction-header button{min-height:26px;padding:3px 6px;border:0;background:var(--th-soft);font-size:11px}
-.th-repo[data-th-redaction-ui=toolbar] .th-redaction-header .th-icon-button{width:26px;min-width:26px;background:transparent}
-.th-repo .th-touch-modes{display:flex;gap:2px;flex:0 0 auto;padding:2px;border:1px solid var(--th-border);border-radius:7px;background:transparent}
+.th-repo .th-redaction-head-btns{display:flex;align-items:center;gap:2px;flex:0 0 auto}
+.th-repo .th-redaction-tools-row{display:flex;align-items:center;gap:8px;min-width:0}
+.th-repo .th-tool-tabs{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;padding:2px;border:1px solid var(--th-border);border-radius:9px;background:var(--th-soft)}
+.th-repo[data-th-redaction-ui=toolbar] .th-tool-tabs button{min-height:26px;height:26px;padding:0 8px;gap:4px;border:0;border-radius:7px;background:transparent;font-size:11.5px;font-weight:500;transition:background-color .14s,color .14s}
+.th-repo[data-th-redaction-ui=toolbar] .th-tool-tabs button>.fa-solid{font-size:10.5px}
+.th-repo[data-th-redaction-ui=toolbar] .th-tool-tabs button[aria-pressed=true]{background:var(--th-accent);color:var(--th-bg);font-weight:650;box-shadow:0 1px 3px color-mix(in srgb,var(--th-shadow) 65%,transparent)}
+.th-repo .th-redaction-hint{flex:1;min-width:0;text-align:right;font-size:11px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
+.th-repo .th-redaction-actions{display:flex;align-items:center;gap:5px;min-width:0}
+.th-repo[data-th-redaction-ui=toolbar] button{min-height:32px;padding:5px 9px;gap:5px;white-space:nowrap;font-size:12px;border-radius:8px;transition:background-color .14s,border-color .14s,opacity .14s}
+.th-repo[data-th-redaction-ui=toolbar] .th-icon-button{width:32px;min-width:32px;height:32px;padding:0;border-color:transparent}
+.th-repo[data-th-redaction-ui=toolbar] .th-redaction-header .th-icon-button{width:26px;min-width:26px;height:26px;min-height:26px;padding:0;border:0;border-radius:7px;background:transparent;font-size:12px}
+.th-repo .th-touch-modes{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;padding:2px;border:1px solid var(--th-border);border-radius:8px;background:var(--th-soft)}
 .th-repo .th-touch-modes[hidden]{display:none!important}
-.th-repo[data-th-redaction-ui=toolbar] .th-touch-modes button{min-height:24px;padding:2px 6px;border:1px solid transparent;border-radius:4px;background:transparent}
-.th-repo[data-th-redaction-ui=toolbar] .th-touch-modes button[aria-pressed=true]{background:var(--th-bg);color:var(--th-fg);border-color:var(--th-border);box-shadow:0 1px 2px var(--th-shadow);font-weight:650}
-.th-repo[data-th-redaction-ui=toolbar] .th-redaction-actions>.th-icon-button:not([data-redaction-tool]){width:28px;min-width:28px}
-.th-repo[data-th-redaction-ui=toolbar] [data-redaction-tool]{background:var(--th-soft);color:var(--th-accent);border-radius:8px}
-.th-repo[data-th-redaction-ui=toolbar] .th-primary{min-width:54px;width:100%;margin-left:0;padding:5px 6px}
-.th-repo[data-th-redaction-ui=toolbar] .th-primary>.fa-solid{display:none}
-.th-repo .th-effect-select{position:relative;display:block;width:auto;min-width:0}
+.th-repo[data-th-redaction-ui=toolbar] .th-touch-modes button{min-height:22px;height:22px;padding:0 7px;border:0;border-radius:6px;background:transparent;font-size:11px;font-weight:500}
+.th-repo[data-th-redaction-ui=toolbar] .th-touch-modes button[aria-pressed=true]{background:var(--th-accent);color:var(--th-bg);font-weight:650}
+.th-repo[data-th-redaction-ui=toolbar] .th-redaction-actions>.th-icon-button{width:32px;min-width:32px;flex:0 0 32px;background:var(--th-soft);border-radius:8px}
+.th-repo[data-th-redaction-ui=toolbar] .th-redaction-actions>.th-icon-button[hidden]{display:none!important}
+.th-repo[data-th-redaction-ui=toolbar] .th-redaction-actions>.th-icon-button[aria-pressed=true]{background:var(--th-accent);color:var(--th-bg)}
+.th-repo[data-th-redaction-ui=toolbar] .th-primary{flex:0 0 auto;min-width:68px;height:32px;margin-left:0;padding:0 11px;gap:5px;border-radius:8px;font-size:12px}
+.th-repo[data-th-redaction-ui=toolbar] .th-primary>.fa-solid{font-size:11px}
+.th-repo .th-effect-select{position:relative;display:block;flex:1 1 0;min-width:94px}
 .th-repo .th-effect-select>.fa-solid{--th-fa-color:var(--th-muted);position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:9px;color:var(--th-muted);pointer-events:none}
-.th-repo .th-effect-select>.th-effect-icon{left:9px;right:auto;font-size:11px}
-.th-repo[data-th-redaction-ui=toolbar] select{appearance:none;-webkit-appearance:none;width:100%;min-width:0;min-height:32px;padding:5px 5px 5px 25px;border:0;background:var(--th-soft);border-radius:8px;font-size:12px}
-.th-repo .th-redaction-width{display:flex;align-items:center;gap:6px;font-size:11px;padding-top:1px}
+.th-repo .th-effect-select>.th-effect-icon{left:9px;right:auto;font-size:11.5px;color:var(--th-accent);--th-fa-color:var(--th-accent)}
+.th-repo[data-th-redaction-ui=toolbar] select{appearance:none;-webkit-appearance:none;width:100%;min-width:0;height:32px;min-height:32px;padding:0 18px 0 27px;border:1px solid color-mix(in srgb,var(--th-outline) 70%,transparent);background:var(--th-soft);border-radius:8px;font-size:12px}
+.th-repo .th-redaction-width{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:8px;background:var(--th-soft);font-size:11px;min-width:0}
 .th-repo .th-redaction-width[hidden]{display:none!important}
-.th-repo .th-redaction-width input[type=range]{flex:1;min-width:0;min-height:18px;margin:0;accent-color:var(--th-accent)}
-.th-repo .th-redaction-width output{min-width:32px;text-align:right;color:var(--th-muted);font-variant-numeric:tabular-nums}
+.th-repo .th-redaction-width>.th-muted{flex:0 0 auto;font-size:11px}
+.th-repo .th-redaction-width input[type=range]{flex:1;min-width:64px;height:18px;min-height:18px;margin:0;accent-color:var(--th-accent);cursor:pointer}
+.th-repo .th-redaction-width output{min-width:30px;flex:0 0 auto;text-align:right;color:var(--th-muted);font-size:11px;font-variant-numeric:tabular-nums}
+.th-repo .th-width-presets{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;padding:1px;border:1px solid var(--th-border);border-radius:6px;background:transparent}
+.th-repo[data-th-redaction-ui=toolbar] .th-width-presets button{min-height:20px;height:20px;min-width:22px;padding:0 5px;border:0;border-radius:4px;background:transparent;font-size:10.5px;font-weight:500}
+.th-repo[data-th-redaction-ui=toolbar] .th-width-presets button[aria-pressed=true]{background:var(--th-accent);color:var(--th-bg);font-weight:650}
 .th-repo select option{background:var(--th-bg);color:var(--th-fg)}
-.th-repo .th-redaction-hint{font-size:11px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.th-repo[data-th-redaction-ui=toolbar][data-collapsed=true]{width:max-content;padding:5px 7px;border-radius:10px}
-.th-repo[data-th-redaction-ui=toolbar][data-collapsed=true] :where(.th-redaction-actions,.th-redaction-width,.th-redaction-hint,.th-touch-modes){display:none}
+.th-repo[data-th-redaction-ui=toolbar][data-collapsed=true]{width:max-content;gap:0;padding:5px 7px 5px 8px;border-radius:999px}
+.th-repo[data-th-redaction-ui=toolbar][data-collapsed=true] :where(.th-redaction-tools-row,.th-redaction-actions,.th-redaction-width,.th-touch-modes,.th-exit-button){display:none!important}
 .th-repo[data-th-redaction-ui=toolbar][data-collapsed=true] .th-redaction-status{gap:5px}
+.th-repo[data-th-redaction-ui=toolbar][data-collapsed=true] .th-redaction-symbol{width:20px;height:20px;flex-basis:20px;border-radius:999px}
+@media(max-width:420px){.th-repo[data-th-redaction-ui=toolbar]{padding:7px 8px 8px;gap:6px}.th-repo[data-th-redaction-ui=toolbar] .th-tool-tabs button{padding:0 7px}.th-repo[data-th-redaction-ui=toolbar] .th-primary{min-width:62px;padding:0 9px}}
 @media(max-width:640px){.th-repo-overlay{align-items:center;padding:max(12px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}.th-repo .th-dialog{width:min(480px,100%);max-height:min(680px,100%);border-radius:14px}.th-repo .th-dialog-header{padding:10px 12px}.th-repo .th-dialog-body{padding:12px}.th-repo-overlay button{min-height:36px}.th-repo-overlay .th-icon-button{width:36px;min-width:36px}.th-repo .th-shortcuts>.th-nav-row{padding:8px;gap:7px}.th-repo .th-shortcuts .th-nav-copy>.th-muted{font-size:10px}.th-repo .th-shortcuts .th-nav-copy>span:first-child{font-size:12px}.th-repo .th-dialog-footer>.th-muted{font-size:10px}}
 @media(prefers-reduced-motion:reduce){.th-repo :where(*,*:before,*:after){transition:none!important}}
 ${TH_THEME_CSS}
@@ -15324,7 +15370,7 @@ function thCreateSettingsUI(getSettings, saveSettings, onApply) {
   }
 
   function renderRedaction(container) {
-    notice(container, '工具条左侧图标依次切换划词、直线与矩形。选字或拖动绘制后点“打码”固定遮盖；移动模式下可拖动遮盖、缩放矩形边角或单条恢复。桌面端支持 Enter 确认、Ctrl+Z 撤销、Delete 删除选中与 Esc 退出。');
+    notice(container, '工具条上方可直接切换划词、直线与矩形。选字或拖动绘制后点“打码”固定遮盖；移动模式下可拖动遮盖、缩放矩形边角或单条恢复。桌面端支持 Enter 确认、Ctrl+Z 撤销、Delete 删除选中与 Esc 退出。');
     const enter = button('highlighter', '进入划词打码', async () => { if (!hasChanges() || await commit()) { close(); thSelectionRedactor?.enterMode(); } }, container, false, true);
     enter.setAttribute('data-image-ready', ''); enter.setAttribute('data-redaction-entry', '');
     make('span', 'th-label', '默认打码工具', container);
@@ -15550,7 +15596,7 @@ function thCreateFloatingUI(getSettings, saveSettings, onApply, openSettings) {
     root.style.left = clamp(x, bounds.left, bounds.right - rect.width) + 'px';
     root.style.top = clamp(y, bounds.top + 4, bounds.bottom - rect.height - 4) + 'px';
   }
-  const schedulePlace = () => { if (frame === null) frame = win.requestAnimationFrame(() => { frame = null; place(); }); };
+  const schedulePlace = () => { if (frame === null && root.isConnected && root.style.display !== 'none') frame = win.requestAnimationFrame(() => { frame = null; place(); }); };
   function refresh() {
     const value = getSettings();
     const expanding = value.fab_expanded && actions.hidden;
@@ -15739,11 +15785,10 @@ function thStyleInlineMask(mask, effect, strength, ink) {
     color: ink, 'text-shadow': 'inherit', 'box-decoration-break': 'clone', '-webkit-box-decoration-break': 'clone',
     'user-select': 'none', '-webkit-user-select': 'none', '-webkit-touch-callout': 'none',
     cursor: 'pointer', 'pointer-events': 'auto', 'touch-action': 'inherit',
-    background: effect === 'block' ? ink : effect === 'frosted' ? 'color-mix(in srgb, ' + ink + ' 18%, transparent)' : 'transparent',
+    background: effect === 'block' ? ink : effect === 'frosted' ? 'color-mix(in srgb, ' + ink + ' 20%, transparent)' : 'transparent',
     'background-image': effect === 'lines' ? thMaskLineImage(ink) : 'none',
     'background-size': effect === 'lines' ? TH_MASK_LINE_SIZE : 'auto', 'background-repeat': 'repeat',
-    'backdrop-filter': effect === 'frosted' ? 'blur(' + strength + 'px)' : 'none',
-    '-webkit-backdrop-filter': effect === 'frosted' ? 'blur(' + strength + 'px)' : 'none',
+    'backdrop-filter': 'none', '-webkit-backdrop-filter': 'none',
   });
   thSetStyles(content, {
     display: 'inline', font: 'inherit', color: 'inherit', 'white-space': 'inherit',
@@ -15844,7 +15889,7 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
   const controls = 'button,summary,a[href],[role=button],[role=tab]';
   const topWin = topDoc.defaultView;
   const dragThreshold = 5;
-  let mode = 'text', enabled = false, browsing = false, moving = false, selected = null, outline = null, width = 24, effect = 'block', strength = 8, press = null, gesture = null, draft = null, lineImage = null, paintLayer = null, nextId = 0, destroyed = false;
+  let mode = 'text', enabled = false, browsing = false, moving = false, selected = null, outline = null, width = 24, effect = 'block', strength = 8, press = null, gesture = null, draft = null, lineImage = null, paintLayer = null, paintLayerW = 0, paintLayerH = 0, nextId = 0, destroyed = false;
   const active = () => enabled && !browsing && mode !== 'text' && !destroyed;
   const parent = node => node.parentElement ?? node.getRootNode()?.host ?? null;
   const set = (node, values) => { for (const [key, value] of Object.entries(values)) if (node.getAttribute(key) !== String(value)) node.setAttribute(key, String(value)); };
@@ -15923,27 +15968,33 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
     const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top), right = Math.min(a.right, b.right), bottom = Math.min(a.bottom, b.bottom);
     return right > left && bottom > top ? { left, top, right, bottom } : null;
   }
-  function layout(doc) {
-    return { doc, root: { clip: thViewportRect(doc.defaultView), edge: null, depth: 0 }, geometry: new Map(), clips: new Map(), visible: new Map() };
+  function layout(doc, styleCache = null) {
+    return { doc, styleCache, root: { clip: thViewportRect(doc.defaultView), edge: null, depth: 0 }, geometry: new Map(), clips: new Map(), visible: new Map() };
   }
   function clipping(node, frame) {
     if (!node || node === frame.doc.documentElement) return frame.root;
     if (frame.clips.has(node)) return frame.clips.get(node);
-    const style = frame.doc.defaultView.getComputedStyle(node);
-    const container = parent(node);
-    const closedDetails = container?.tagName === 'DETAILS' && !container.open && node !== Array.from(container.children).find(child => child.tagName === 'SUMMARY');
+    let info = frame.styleCache?.get(node);
+    if (!info) {
+      const style = frame.doc.defaultView.getComputedStyle(node);
+      const container = parent(node);
+      const closedDetails = container?.tagName === 'DETAILS' && !container.open && node !== Array.from(container.children).find(child => child.tagName === 'SUMMARY');
+      const hidden = closedDetails || style.visibility === 'hidden' || style.display === 'none' || style.contentVisibility === 'hidden' || Number(style.opacity) === 0;
+      const ox = !hidden && node !== frame.doc.body && /auto|scroll|hidden|clip/.test(style.overflowX);
+      const oy = !hidden && node !== frame.doc.body && /auto|scroll|hidden|clip/.test(style.overflowY);
+      info = { container, hidden, ox, oy };
+      frame.styleCache?.set(node, info);
+    }
     let region = null;
-    if (!closedDetails && style.visibility !== 'hidden' && style.display !== 'none' && style.contentVisibility !== 'hidden' && Number(style.opacity) !== 0) {
-      const inherited = clipping(container, frame);
+    if (!info.hidden) {
+      const inherited = clipping(info.container, frame);
       if (inherited) {
         region = { clip: inherited.clip, edge: inherited.edge, depth: inherited.depth + 1 };
-        const x = node !== frame.doc.body && /auto|scroll|hidden|clip/.test(style.overflowX);
-        const y = node !== frame.doc.body && /auto|scroll|hidden|clip/.test(style.overflowY);
-        if (x || y) {
+        if (info.ox || info.oy) {
           const { rect, sx, sy } = geometry(node, frame);
           const left = rect.left + node.clientLeft * sx, top = rect.top + node.clientTop * sy;
-          const bounds = { left: x ? left : -Infinity, right: x ? left + node.clientWidth * sx : Infinity,
-            top: y ? top : -Infinity, bottom: y ? top + node.clientHeight * sy : Infinity };
+          const bounds = { left: info.ox ? left : -Infinity, right: info.ox ? left + node.clientWidth * sx : Infinity,
+            top: info.oy ? top : -Infinity, bottom: info.oy ? top + node.clientHeight * sy : Infinity };
           region.edge = { bounds, depth: region.depth, outer: inherited.edge, outside: inherited.clip };
           region.clip = intersect(inherited.clip, bounds);
         }
@@ -16040,7 +16091,7 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
     const { clip, box, origin, placement } = measured;
     if (!record.group) {
       record.group = topDoc.createElement('th-redaction-shape');
-      styles(record.group, { all: 'initial', position: 'absolute', margin: '0', padding: '0', border: '0', 'pointer-events': 'none', 'box-sizing': 'border-box', 'border-radius': '0', 'box-shadow': 'none', transform: 'none', filter: 'none', transition: 'none', animation: 'none', isolation: 'auto', contain: 'none', 'mix-blend-mode': 'normal', visibility: 'visible' });
+      styles(record.group, { all: 'initial', position: 'absolute', left: '0px', top: '0px', margin: '0', padding: '0', border: '0', 'pointer-events': 'none', 'box-sizing': 'border-box', 'border-radius': '0', 'box-shadow': 'none', filter: 'none', transition: 'none', animation: 'none', isolation: 'auto', contain: 'none', 'mix-blend-mode': 'normal', visibility: 'visible', 'will-change': 'transform' });
       paintLayer.append(record.group);
     }
     const dx = Math.abs(box.x2 - box.x1), dy = Math.abs(box.y2 - box.y1);
@@ -16050,20 +16101,34 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
     const localClip = { left: Math.max(0, clip.left - left), right: Math.min(w, clip.right - left), top: Math.max(0, clip.top - top), bottom: Math.min(h, clip.bottom - top) };
     const localBox = { x1: box.x1 - left, y1: box.y1 - top, x2: box.x2 - left, y2: box.y2 - top, width: box.width };
     // Scrolling usually changes only placement. Reuse the local shape until
-    // its geometry or visible intersection changes (ignore subpixel noise).
-    const pathKey = [...Object.values(localBox), ...Object.values(localClip)].map(value => Math.round(value * 1000)).join(':');
+    // its geometry or visible intersection changes (quantized to 0.25px to avoid jitter).
+    const pathKey = record.mode + ':' + [localBox.x1, localBox.y1, localBox.x2, localBox.y2, localBox.width, localClip.left, localClip.right, localClip.top, localClip.bottom].map(value => Math.round(value * 4)).join(':');
     if (record.pathKey !== pathKey) {
-      const points = polygon(localBox, record.mode, localClip);
-      record.path = points.length ? 'polygon(' + points.map(p => (p.x / w * 100) + '% ' + (p.y / h * 100) + '%').join(',') + ')' : 'inset(100%)';
-      record.pathVisible = points.length > 0; record.pathKey = pathKey;
+      if (record.mode === 'rect') {
+        const vis = localClip.right > localClip.left + .01 && localClip.bottom > localClip.top + .01;
+        record.pathVisible = vis;
+        if (!vis) record.path = 'inset(100%)';
+        else if (localClip.left <= .25 && localClip.top <= .25 && localClip.right >= w - .25 && localClip.bottom >= h - .25) record.path = 'none';
+        else record.path = 'inset(' + (Math.max(0, localClip.top) / h * 100).toFixed(3) + '% ' + (Math.max(0, w - localClip.right) / w * 100).toFixed(3) + '% ' + (Math.max(0, h - localClip.bottom) / h * 100).toFixed(3) + '% ' + (Math.max(0, localClip.left) / w * 100).toFixed(3) + '%)';
+      } else {
+        const points = polygon(localBox, record.mode, localClip);
+        record.path = points.length ? 'polygon(' + points.map(p => (p.x / w * 100).toFixed(3) + '% ' + (p.y / h * 100).toFixed(3) + '%').join(',') + ')' : 'inset(100%)';
+        record.pathVisible = points.length > 0;
+      }
+      record.pathKey = pathKey;
     }
+    const scaleX = paintLayerW / origin.width, scaleY = paintLayerH / origin.height;
+    const tx = ((placement.left + left * placement.sx - origin.left) * scaleX).toFixed(2);
+    const ty = ((placement.top + top * placement.sy - origin.top) * scaleY).toFixed(2);
+    const pw = (w * placement.sx * scaleX).toFixed(2) + 'px';
+    const ph = (h * placement.sy * scaleY).toFixed(2) + 'px';
+    const transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
     const blur = record.effect === 'blur' || record.effect === 'frosted' ? 'blur(' + record.strength + 'px)' : 'none';
     set(record.group, { 'data-th-drawing-id': preview ? 'preview' : record.id, 'data-drawing-mode': record.mode, 'data-redaction-effect': record.effect });
     styles(record.group, {
       display: record.pathVisible ? 'block' : 'none',
-      left: (placement.left + left * placement.sx - origin.left) / origin.width * 100 + '%',
-      top: (placement.top + top * placement.sy - origin.top) / origin.height * 100 + '%',
-      width: w * placement.sx / origin.width * 100 + '%', height: h * placement.sy / origin.height * 100 + '%',
+      transform,
+      width: pw, height: ph,
       'clip-path': record.path, '-webkit-clip-path': record.path,
       'background-color': record.effect === 'block' ? '#111111' : record.effect === 'frosted' ? 'rgba(17,17,17,.18)' : 'transparent',
       'background-image': record.effect === 'lines' ? (lineImage ??= thMaskLineImage('#111111')) : 'none',
@@ -16076,7 +16141,7 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
       if (!outline) {
         outline = topDoc.createElement('th-redaction-outline');
         outline.setAttribute('data-th-drawing-selection', '');
-        styles(outline, { all: 'initial', position: 'absolute', 'z-index': '1', 'pointer-events': 'none', 'box-sizing': 'border-box', border: '1px dashed #5d9ae6', background: 'transparent', margin: '0', padding: '0' });
+        styles(outline, { all: 'initial', position: 'absolute', left: '0px', top: '0px', 'z-index': '1', 'pointer-events': 'none', 'box-sizing': 'border-box', border: '1px dashed #5d9ae6', background: 'transparent', margin: '0', padding: '0', 'will-change': 'transform' });
         paintLayer.append(outline);
         for (const edge of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
           const handle = topDoc.createElement('span');
@@ -16088,8 +16153,8 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
         }
       }
       for (const handle of outline.children) styles(handle, { display: record.mode === 'rect' ? 'block' : 'none' });
-      styles(outline, { display: record.pathVisible ? 'block' : 'none', left: record.group.style.left, top: record.group.style.top, width: record.group.style.width, height: record.group.style.height,
-        'clip-path': 'inset(' + Math.max(0, localClip.top) / h * 100 + '% ' + Math.max(0, w - localClip.right) / w * 100 + '% ' + Math.max(0, h - localClip.bottom) / h * 100 + '% ' + Math.max(0, localClip.left) / w * 100 + '%)' });
+      styles(outline, { display: record.pathVisible ? 'block' : 'none', transform, width: pw, height: ph,
+        'clip-path': 'inset(' + (Math.max(0, localClip.top) / h * 100).toFixed(3) + '% ' + (Math.max(0, w - localClip.right) / w * 100).toFixed(3) + '% ' + (Math.max(0, h - localClip.bottom) / h * 100).toFixed(3) + '% ' + (Math.max(0, localClip.left) / w * 100).toFixed(3) + '%)' });
     }
   }
   function select(record) {
@@ -16170,8 +16235,12 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
       if (preview?.visible) { preview.visible = false; notify(); }
       return;
     }
-    styles(paintLayer, { width: topWin.innerWidth + 'px', height: topWin.innerHeight + 'px' });
-    const bounds = paintLayer.getBoundingClientRect(), frame = layout(entry.doc), placement = project(entry, frame);
+    const iw = topWin.innerWidth, ih = topWin.innerHeight;
+    if (paintLayerW !== iw || paintLayerH !== ih) {
+      paintLayerW = iw; paintLayerH = ih;
+      styles(paintLayer, { width: iw + 'px', height: ih + 'px' });
+    }
+    const bounds = paintLayer.getBoundingClientRect(), frame = layout(entry.doc, entry.styleCache), placement = project(entry, frame);
     // Local selection and movement invalidate only their own mask. Page changes
     // still request a full refresh, including other masks during an active drag.
     const completed = [...(entry.needsFull ? entry.records : entry.dirtyRecords)].filter(record => record !== preview && entry.records.has(record));
@@ -16196,8 +16265,11 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
           frame.visible.set(record.anchor, !!record.anchor.getClientRects().length);
         }
         const box = placement && frame.visible.get(record.anchor) ? screen(record, frame) : null;
-        const endpoint = box && record === preview && dragging ? dragging.action === 'move' ? boxEscape(record, box, frame) : dragging : null;
-        const clip = box ? intersect(placement.clip, shapeClip(record, frame, endpoint)) : null;
+        const margin = box && record.mode === 'line' ? box.width : 2;
+        const inView = box && Math.max(box.x1, box.x2) + margin >= placement.clip.left && Math.min(box.x1, box.x2) - margin <= placement.clip.right &&
+          Math.max(box.y1, box.y2) + margin >= placement.clip.top && Math.min(box.y1, box.y2) - margin <= placement.clip.bottom;
+        const endpoint = inView && record === preview && dragging ? dragging.action === 'move' ? boxEscape(record, box, frame) : dragging : null;
+        const clip = inView ? intersect(placement.clip, shapeClip(record, frame, endpoint)) : null;
         if (clip && bounds.width && bounds.height) entry.measurements.set(record, { clip, box, origin: bounds, placement });
         if (record === preview && record.visible !== !!clip) { record.visible = !!clip; changed = true; }
       }
@@ -16422,26 +16494,43 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
     if (destroyed || entries.has(doc) || !doc.documentElement) return;
     if (!paintLayer) {
       paintLayer = topDoc.createElement('th-redaction-drawing'); paintLayer.setAttribute('data-th-redaction-ui', 'drawing-layer'); paintLayer.setAttribute('aria-hidden', 'true');
-      thSetStyles(paintLayer, { all: 'initial', position: 'fixed', inset: 'auto', left: '0', top: '0', display: 'block', width: topWin.innerWidth + 'px', height: topWin.innerHeight + 'px', 'pointer-events': 'none', 'z-index': '2147483579', margin: '0', padding: '0', border: '0', overflow: 'visible', transform: 'none', filter: 'none', opacity: '1', background: 'transparent', transition: 'none', animation: 'none', 'box-sizing': 'border-box', visibility: 'visible' });
+      paintLayerW = topWin.innerWidth; paintLayerH = topWin.innerHeight;
+      thSetStyles(paintLayer, { all: 'initial', position: 'fixed', inset: 'auto', left: '0', top: '0', display: 'block', width: paintLayerW + 'px', height: paintLayerH + 'px', 'pointer-events': 'none', 'z-index': '2147483579', margin: '0', padding: '0', border: '0', overflow: 'visible', transform: 'none', filter: 'none', opacity: '1', background: 'transparent', transition: 'none', animation: 'none', 'box-sizing': 'border-box', visibility: 'visible' });
       topDoc.documentElement.append(paintLayer);
     }
     const shield = doc.createElement('th-redaction-input'); shield.setAttribute('data-th-redaction-ui', 'drawing-input');
     thSetStyles(shield, { all: 'initial', position: doc === topDoc ? 'absolute' : 'fixed', inset: '0', display: 'none', 'pointer-events': 'auto', 'touch-action': 'none', 'user-select': 'none', '-webkit-user-select': 'none', background: 'transparent', cursor: 'crosshair', 'z-index': '2147483647' });
     (doc === topDoc ? paintLayer : doc.documentElement).append(shield);
     const parentEntry = doc === topDoc ? null : entries.get(doc.defaultView.frameElement?.ownerDocument);
-    const entry = { doc, shield, parentEntry, children: new Set(), frame: null, records: new Set(records.filter(record => record.doc === doc)), needsFull: false, dirtyRecords: new Set(), measurements: null, stops: [], gestureStops: [], roots: new Map(), active: false, suppressedClick: null };
+    const entry = { doc, shield, parentEntry, children: new Set(), frame: null, records: new Set(records.filter(record => record.doc === doc)), needsFull: false, dirtyRecords: new Set(), measurements: null, styleCache: null, scrollIdleTimer: null, stops: [], gestureStops: [], roots: new Map(), active: false, suppressedClick: null };
     entries.set(doc, entry);
     parentEntry?.children.add(entry);
     for (const record of records) if (!entries.has(record.doc) || !record.anchor.isConnected || !liveDocument(record.doc)) recover(record);
     const listen = (target, name, handler, options = { capture: true, passive: true }) => {
       target.addEventListener(name, handler, options); entry.stops.push(() => target.removeEventListener(name, handler, options));
     };
-    const redraw = () => redrawTree(entry);
-    listen(doc, 'scroll', redraw); listen(doc.defaultView, 'resize', redraw);
+    const clearStyleCache = targetEntry => {
+      targetEntry.styleCache = null;
+      if (targetEntry.scrollIdleTimer !== null) { topWin.clearTimeout(targetEntry.scrollIdleTimer); targetEntry.scrollIdleTimer = null; }
+      for (const child of targetEntry.children) clearStyleCache(child);
+    };
+    const redraw = event => {
+      if (event?.target?.nodeType === 1 && event.target.closest?.('.th-repo,[data-th-redaction-ui]')) return;
+      clearStyleCache(entry);
+      redrawTree(entry);
+    };
+    const onScroll = () => {
+      if (!entry.records.size && !entry.children.size && gesture?.doc !== entry.doc && draft?.doc !== entry.doc) return;
+      if (!entry.styleCache) entry.styleCache = new WeakMap();
+      if (entry.scrollIdleTimer !== null) topWin.clearTimeout(entry.scrollIdleTimer);
+      entry.scrollIdleTimer = topWin.setTimeout(() => { entry.scrollIdleTimer = null; entry.styleCache = null; }, 180);
+      redrawTree(entry);
+    };
+    listen(doc, 'scroll', onScroll); listen(doc.defaultView, 'resize', redraw);
     // Radio tabs, details and CSS fades may change visibility without a DOM
     // mutation. A finite event-driven refresh restores their saved masks.
     for (const name of ['input', 'change', 'toggle', 'animationend', 'animationcancel', 'transitionend', 'transitioncancel']) listen(doc, name, redraw);
-    if (doc.defaultView.visualViewport) { listen(doc.defaultView.visualViewport, 'resize', redraw); listen(doc.defaultView.visualViewport, 'scroll', redraw); }
+    if (doc.defaultView.visualViewport) { listen(doc.defaultView.visualViewport, 'resize', redraw); listen(doc.defaultView.visualViewport, 'scroll', onScroll); }
     const clearSuppression = () => { entry.suppressedClick = null; };
     listen(doc.defaultView, doc.defaultView.PointerEvent ? 'pointerdown' : 'mousedown', clearSuppression);
     listen(doc.defaultView, 'touchstart', clearSuppression);
@@ -16463,6 +16552,7 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
     for (const stop of [...entry.stops, ...entry.gestureStops]) stop();
     for (const stop of entry.roots.values()) stop();
     if (entry.frame !== null) topWin.cancelAnimationFrame(entry.frame);
+    if (entry.scrollIdleTimer !== null) topWin.clearTimeout(entry.scrollIdleTimer);
     for (const record of [...entry.records]) {
       if (preserve) { record.group?.remove(); record.group = null; }
       else remove(record);
@@ -16510,7 +16600,7 @@ function thCreateDrawingRedactor({ document: topDoc, onChange, onCommit, onRemov
     count: () => records.length, hasPending: () => !!(gesture || draft), canCommit: () => !!draft && draft.visible && draft.anchor.isConnected, cancelPending, commitPending,
     undo(id) { const record = id === undefined ? records[records.length - 1] : records.find(record => record.id === id); if (!record) return false; remove(record); notify(); return true; },
     clear,
-    refresh() { for (const record of records) if (!entries.has(record.doc) || !record.anchor.isConnected || !liveDocument(record.doc)) recover(record); for (const entry of entries.values()) schedule(entry); },
+    refresh() { for (const record of records) if (!entries.has(record.doc) || !record.anchor.isConnected || !liveDocument(record.doc)) recover(record); for (const entry of entries.values()) { entry.styleCache = null; schedule(entry); } },
     destroy() { if (destroyed) return; destroyed = true; cancelPending(); for (const doc of [...entries.keys()]) detach(doc); for (const record of [...records]) remove(record); paintLayer?.remove(); },
   };
 }
@@ -16638,48 +16728,14 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
   const header = topDoc.createElement('div');
   header.className = 'th-redaction-header';
   const grip = topDoc.createElement('span'); grip.className = 'th-toolbar-grip'; grip.title = '拖动工具条'; grip.append(thFa(topDoc, 'grip-vertical')); header.append(grip);
-  const actionsRow = topDoc.createElement('div');
-  actionsRow.className = 'th-redaction-actions';
-  const hint = topDoc.createElement('div');
-  hint.className = 'th-muted th-redaction-hint';
-  const modeLabel = topDoc.createElement('strong');
-  modeLabel.className = 'th-redaction-label';
-  const meter = topDoc.createElement('span'); meter.className = 'th-redaction-meter';
   const status = topDoc.createElement('div'); status.className = 'th-redaction-status';
   const symbol = topDoc.createElement('span'); symbol.className = 'th-redaction-symbol';
   const symbolIcon = thFa(topDoc, 'highlighter'); symbol.append(symbolIcon);
-  const copy = topDoc.createElement('div'); copy.className = 'th-redaction-copy';
+  const modeLabel = topDoc.createElement('strong'); modeLabel.className = 'th-redaction-label';
+  const meter = topDoc.createElement('span'); meter.className = 'th-redaction-meter';
   const title = topDoc.createElement('div'); title.className = 'th-redaction-title'; title.append(modeLabel, meter);
-  copy.append(title, hint); status.append(symbol, copy); header.append(status);
-  const widthRow = topDoc.createElement('label');
-  widthRow.className = 'th-redaction-width';
-  widthRow.hidden = true;
-  const widthText = topDoc.createElement('span'); widthText.className = 'th-muted'; widthText.textContent = '线宽';
-  const widthInput = topDoc.createElement('input');
-  widthInput.type = 'range'; widthInput.min = '4'; widthInput.max = '100'; widthInput.step = '2'; widthInput.value = String(lineWidth);
-  widthInput.setAttribute('aria-label', '直线打码粗细');
-  const widthOutput = topDoc.createElement('output'); widthOutput.textContent = lineWidth + 'px';
-  widthRow.append(widthText, widthInput, widthOutput);
-  listen(widthInput, 'pointerdown', event => { event.stopPropagation(); });
-  listen(widthInput, 'input', () => {
-    lineWidth = Math.max(4, Math.min(100, Number(widthInput.value) || 24));
-    widthOutput.textContent = lineWidth + 'px';
-    drawing.setWidth(lineWidth);
-  });
-  listen(widthInput, 'change', () => {
-    saveSettings?.({ ...getSettings(), selection_redaction_line_width: lineWidth });
-  });
-  toolbar.append(header, actionsRow, widthRow);
-  const effectSelect = topDoc.createElement('select');
-  effectSelect.setAttribute('aria-label', '打码效果');
-  for (const item of TH_REDACTION_EFFECTS) {
-    const option = topDoc.createElement('option');
-    option.value = item.value; option.textContent = item.label; effectSelect.append(option);
-  }
-  const effectField = topDoc.createElement('label'); effectField.className = 'th-effect-select';
-  const effectIcon = thFa(topDoc, 'cloud'); effectIcon.classList.add('th-effect-icon');
-  effectField.append(effectSelect, effectIcon); actionsRow.append(effectField);
-  const makeButton = (label, action, parent = actionsRow, icon = 'circle', iconOnly = false) => {
+  status.append(symbol, title); header.append(status);
+  const makeButton = (label, action, parent, icon = 'circle', iconOnly = false) => {
     const button = topDoc.createElement('button');
     button.type = 'button';
     if (icon === null) { button.textContent = label; button.setAttribute('aria-label', label); button.title = label; }
@@ -16689,21 +16745,79 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     parent.append(button);
     return button;
   };
-  const undoButton = makeButton('撤销', () => { if (pending || activeId !== null || drawing.hasPending()) clearPending(); else undo(); }, actionsRow, 'rotate-left', true);
-  const moveButton = makeButton('移动遮盖', () => { drawing.setMoving(!drawing.isMoving()); syncToolbar(); }, actionsRow, 'arrows-up-down-left-right', true);
-  moveButton.setAttribute('data-redaction-move', '');
-  const clearButton = makeButton('清除全部', clear, actionsRow, 'trash', true);
-  const applyButton = makeButton('打码', applyPending, actionsRow, 'eye-slash'); applyButton.classList.add('th-primary');
-  const toolButton = makeButton('切换打码工具', () => setTool(tools[(tools.findIndex(item => item.value === tool) + 1) % tools.length].value), actionsRow, 'highlighter', true);
-  toolButton.setAttribute('data-redaction-tool', '');
-  actionsRow.prepend(toolButton);
   const touchModes = topDoc.createElement('div'); touchModes.className = 'th-touch-modes';
   touchModes.setAttribute('role', 'group'); touchModes.setAttribute('aria-label', '触摸操作'); header.append(touchModes);
   const selectButton = makeButton('选字', () => setBrowsing(false), touchModes, null);
   const scrollButton = makeButton('滚动', () => setBrowsing(true), touchModes, null);
-  const collapseButton = makeButton('折叠工具条', () => { saveSettings?.({ ...getSettings(), selection_toolbar_collapsed: !getSettings().selection_toolbar_collapsed }); syncToolbar(); }, header, 'angle-down', true);
-  makeButton('中止打码并清除', exitMode, header, 'power-off', true);
-  makeButton('关闭工具条', closeToolbar, header, 'xmark', true).classList.add('th-close-button');
+  const headBtns = topDoc.createElement('div'); headBtns.className = 'th-redaction-head-btns'; header.append(headBtns);
+  const collapseButton = makeButton('折叠工具条', () => { saveSettings?.({ ...getSettings(), selection_toolbar_collapsed: !getSettings().selection_toolbar_collapsed }); syncToolbar(); }, headBtns, 'angle-down', true);
+  const exitButton = makeButton('退出打码并清除全部遮盖', exitMode, headBtns, 'power-off', true);
+  exitButton.classList.add('th-exit-button');
+  makeButton('收起工具条（保留遮盖）', closeToolbar, headBtns, 'xmark', true).classList.add('th-close-button');
+  const toolsRow = topDoc.createElement('div'); toolsRow.className = 'th-redaction-tools-row';
+  const toolTabs = topDoc.createElement('div'); toolTabs.className = 'th-tool-tabs';
+  toolTabs.setAttribute('role', 'group'); toolTabs.setAttribute('aria-label', '打码工具');
+  const toolButtons = new Map();
+  for (const item of tools) {
+    const shortLabel = item.label.replace(/打码$/, '');
+    const btn = makeButton(shortLabel, () => setTool(item.value), toolTabs, item.icon, false);
+    btn.dataset.redactionTool = item.value;
+    btn.title = item.label;
+    toolButtons.set(item.value, btn);
+  }
+  const hint = topDoc.createElement('div'); hint.className = 'th-muted th-redaction-hint';
+  toolsRow.append(toolTabs, hint);
+  const widthRow = topDoc.createElement('div'); widthRow.className = 'th-redaction-width'; widthRow.hidden = true;
+  const widthText = topDoc.createElement('span'); widthText.className = 'th-muted'; widthText.textContent = '线宽';
+  const widthInput = topDoc.createElement('input');
+  widthInput.type = 'range'; widthInput.min = '4'; widthInput.max = '100'; widthInput.step = '2'; widthInput.value = String(lineWidth);
+  widthInput.setAttribute('aria-label', '直线打码粗细');
+  const widthOutput = topDoc.createElement('output'); widthOutput.textContent = lineWidth + 'px';
+  const widthPresets = topDoc.createElement('div'); widthPresets.className = 'th-width-presets';
+  widthPresets.setAttribute('role', 'group'); widthPresets.setAttribute('aria-label', '常用线宽');
+  const widthPresetButtons = [
+    { label: '细', value: 12 },
+    { label: '中', value: 24 },
+    { label: '粗', value: 48 },
+  ].map(preset => {
+    const btn = makeButton(preset.label, () => {
+      lineWidth = preset.value;
+      drawing.setWidth(lineWidth);
+      saveSettings?.({ ...getSettings(), selection_redaction_line_width: lineWidth });
+      syncToolbar();
+    }, widthPresets, null);
+    btn.title = preset.label + '（' + preset.value + 'px）';
+    btn.dataset.widthValue = String(preset.value);
+    return btn;
+  });
+  widthRow.append(widthText, widthInput, widthOutput, widthPresets);
+  listen(widthInput, 'pointerdown', event => { event.stopPropagation(); });
+  listen(widthInput, 'input', () => {
+    lineWidth = Math.max(4, Math.min(100, Number(widthInput.value) || 24));
+    widthOutput.textContent = lineWidth + 'px';
+    for (const btn of widthPresetButtons) btn.setAttribute('aria-pressed', String(Number(btn.dataset.widthValue) === lineWidth));
+    drawing.setWidth(lineWidth);
+  });
+  listen(widthInput, 'change', () => {
+    saveSettings?.({ ...getSettings(), selection_redaction_line_width: lineWidth });
+  });
+  const actionsRow = topDoc.createElement('div'); actionsRow.className = 'th-redaction-actions';
+  const effectSelect = topDoc.createElement('select');
+  effectSelect.setAttribute('aria-label', '打码效果');
+  for (const item of TH_REDACTION_EFFECTS) {
+    const option = topDoc.createElement('option');
+    option.value = item.value; option.textContent = item.label; effectSelect.append(option);
+  }
+  const effectField = topDoc.createElement('label'); effectField.className = 'th-effect-select';
+  const effectIcon = thFa(topDoc, 'cloud'); effectIcon.classList.add('th-effect-icon');
+  effectField.append(effectSelect, effectIcon); actionsRow.append(effectField);
+  const moveButton = makeButton('移动遮盖', () => { drawing.setMoving(!drawing.isMoving()); syncToolbar(); }, actionsRow, 'arrows-up-down-left-right', true);
+  moveButton.setAttribute('data-redaction-move', '');
+  const undoButton = makeButton('撤销', () => { if (pending || activeId !== null || drawing.hasPending()) clearPending(); else undo(); }, actionsRow, 'rotate-left', true);
+  const clearButton = makeButton('清除全部', clear, actionsRow, 'trash', true);
+  clearButton.classList.add('th-clear-button');
+  const applyButton = makeButton('打码', applyPending, actionsRow, 'eye-slash'); applyButton.classList.add('th-primary');
+  toolbar.append(header, toolsRow, widthRow, actionsRow);
   topDoc.documentElement.append(toolbar);
   const toolbarTheme = thRegisterThemeSurface(toolbar, { sampleControls: () => modeActive && !toolbarHidden });
   const owned = thCreateOwnedSelection({
@@ -16951,18 +17065,22 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     while (node) {
       if (node.nodeType === 1) {
         const style = win.getComputedStyle(node);
-        const rect = node.getBoundingClientRect();
         if (!clip.foreground) clip.foreground = style.color;
         if (!clip.background && style.backgroundColor !== 'transparent' && !/^rgba\([^)]*,\s*0\s*\)$/.test(style.backgroundColor)) clip.background = style.backgroundColor;
-        const scaleX = node.offsetWidth ? rect.width / node.offsetWidth : 1;
-        const scaleY = node.offsetHeight ? rect.height / node.offsetHeight : 1;
-        if (/(auto|scroll|hidden|clip)/.test(style.overflowX)) {
-          clip.left = Math.max(clip.left, rect.left + node.clientLeft * scaleX);
-          clip.right = Math.min(clip.right, rect.left + (node.clientLeft + node.clientWidth) * scaleX);
-        }
-        if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) {
-          clip.top = Math.max(clip.top, rect.top + node.clientTop * scaleY);
-          clip.bottom = Math.min(clip.bottom, rect.top + (node.clientTop + node.clientHeight) * scaleY);
+        const ox = /(auto|scroll|hidden|clip)/.test(style.overflowX);
+        const oy = /(auto|scroll|hidden|clip)/.test(style.overflowY);
+        if (ox || oy) {
+          const rect = node.getBoundingClientRect();
+          const scaleX = node.offsetWidth ? rect.width / node.offsetWidth : 1;
+          const scaleY = node.offsetHeight ? rect.height / node.offsetHeight : 1;
+          if (ox) {
+            clip.left = Math.max(clip.left, rect.left + node.clientLeft * scaleX);
+            clip.right = Math.min(clip.right, rect.left + (node.clientLeft + node.clientWidth) * scaleX);
+          }
+          if (oy) {
+            clip.top = Math.max(clip.top, rect.top + node.clientTop * scaleY);
+            clip.bottom = Math.min(clip.bottom, rect.top + (node.clientTop + node.clientHeight) * scaleY);
+          }
         }
       }
       node = node.parentElement ?? node.getRootNode()?.host;
@@ -17153,38 +17271,45 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
 
   function scheduleUpdate() {
     if (destroyed || updateFrame !== null || (!modeActive && !records.length)) return;
-    if (browsing && scrolling) { updateAfterScroll = true; return; }
+    if (scrolling) { updateAfterScroll = true; return; }
     updateFrame = topWin.requestAnimationFrame(() => { updateFrame = null; refresh(); });
   }
 
+  function scheduleScrollPreview() {
+    if (destroyed || !modeActive || browsing || !pending || previewFrame !== null) return;
+    previewFrame = topWin.requestAnimationFrame(() => { previewFrame = null; paintPending(true); });
+  }
+
   function noteScroll() {
-    if (!modeActive || !browsing) { schedulePreview(); return; }
+    if (!modeActive && !records.length) return;
     scrolling = true;
     if (updateFrame !== null) {
       topWin.cancelAnimationFrame(updateFrame); updateFrame = null; updateAfterScroll = true;
     }
+    if (modeActive && !browsing && pending) scheduleScrollPreview();
     topWin.clearTimeout(scrollIdleTimer);
     scrollIdleTimer = topWin.setTimeout(() => {
       scrollIdleTimer = null; scrolling = false;
       if (updateAfterScroll) { updateAfterScroll = false; scheduleUpdate(); }
-    }, 120);
+    }, 150);
   }
 
   function flushPreview() {
     if (previewFrame !== null) topWin.cancelAnimationFrame(previewFrame);
     previewFrame = null;
-    paintPending(); syncToolbar();
+    paintPending(false); syncToolbar();
   }
 
   function schedulePreview() {
     if (destroyed || !modeActive || browsing || !pending || previewFrame !== null) return;
-    previewFrame = topWin.requestAnimationFrame(() => { previewFrame = null; paintPending(); syncToolbar(); });
+    previewFrame = topWin.requestAnimationFrame(() => { previewFrame = null; paintPending(false); syncToolbar(); });
   }
 
   function updateModeStyles(doc, entry) {
     const contexts = [doc, ...Array.from(entry.roots.keys()).filter(root => root.host)];
+    const activeStyles = modeActive && !browsing && !toolbarHidden && getSettings().selection_redaction_enabled;
     for (const context of contexts) {
-      if (!modeActive || !getSettings().selection_redaction_enabled) {
+      if (!activeStyles) {
         entry.modeStyles.get(context)?.remove(); entry.modeStyles.delete(context); continue;
       }
       let style = entry.modeStyles.get(context);
@@ -17192,14 +17317,11 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
         style = createUI(doc, 'style', 'mode-style');
         (context.host ? context : doc.head).append(style); entry.modeStyles.set(context, style);
       }
-      const scopes = context === doc ? ['body'] : [':host'];
-      const editable = scopes.flatMap(scope => TH_REDACTION_EXCLUDED.split(',').flatMap(tag => [scope + ' ' + tag, scope + ' ' + tag + ' *'])).join(',');
-      const readonly = scopes.flatMap(scope => [scope, scope + ' *']).join(',');
-      // Do not disable gestures on body: descendants cannot undo an ancestor's
-      // touch-action restriction. Arbitrary text drags are consumed by owned.bind.
+      const base = context === doc ? 'body' : ':host';
       const touchScopes = context === doc ? TH_REDACTION_SCOPES : ['.t-shadow-content'];
-      const css = readonly + '{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}'
-        + touchScopes.join(',') + '{touch-action:' + (hasTouchInput() && !browsing && !toolbarHidden ? 'none' : 'auto') + '!important;}'
+      const editable = ':is(input,textarea,select,[contenteditable="true"],[contenteditable=""],[role="textbox"])';
+      const css = base + (tool === 'text' ? ',' + touchScopes.join(',') : '') + '{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}'
+        + (hasTouchInput() ? touchScopes.join(',') + '{touch-action:none!important;}' : '')
         + editable + '{user-select:text!important;-webkit-user-select:text!important;-webkit-touch-callout:default!important;touch-action:auto!important;}';
       if (style.textContent !== css) style.textContent = css;
     }
@@ -17260,16 +17382,31 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     listen(win, 'resize', scheduleUpdate, false, stops);
     if (win.visualViewport) {
       listen(win.visualViewport, 'resize', scheduleUpdate, false, stops);
-      listen(win.visualViewport, 'scroll', schedulePreview, { passive: true }, stops);
+      listen(win.visualViewport, 'scroll', scheduleScrollPreview, { passive: true }, stops);
     }
     if (doc.fonts) listen(doc.fonts, 'loadingdone', scheduleUpdate, false, stops);
     const changed = mutations => {
+      if (!modeActive && !records.length) {
+        if (!documentDiscoveryDirty) {
+          documentDiscoveryDirty = true;
+          entry.discoveryPending.clear(); entry.discoveryPending.add(doc);
+        }
+        return;
+      }
+      const touchesSelection = target => {
+        const touches = root => root && (!root.isConnected || root === target || root.contains(target) || target.contains(root));
+        return touches(pending?.root) || records.some(record => touches(record.root));
+      };
       const affectsContent = mutation => {
         if (thRedactionOnlyMutation(mutation)) return false;
         const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement ?? mutation.target.host;
         if (!target) return false;
         if (own(target)) return mutation.type === 'characterData' && !!target.closest('[data-th-redaction-ui="mask"]');
-        return mutation.type === 'attributes' || !excluded(target);
+        if (mutation.type === 'attributes') {
+          if (target.tagName === 'IFRAME' || target.shadowRoot || mutation.attributeName === 'data-th-redaction-exclude') return true;
+          return !excluded(target) && touchesSelection(target);
+        }
+        return !excluded(target);
       };
       const relevant = mutations.filter(affectsContent);
       if (relevant.length) {
@@ -17279,26 +17416,20 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
           if (hasElements(mutation)) return true;
           if (mutation.type !== 'attributes') return false;
           const target = targetOf(mutation);
-          if (target.matches('iframe') || target.shadowRoot || target.querySelector('iframe')) return true;
+          if (target.tagName === 'IFRAME' || target.shadowRoot || mutation.attributeName === 'data-th-redaction-exclude') return true;
           for (const root of entry.roots.keys()) if (root.host && target.contains(root.host)) return true;
           return false;
         });
         if (needsDiscovery) {
           documentDiscoveryDirty = true;
-          if (!modeActive && !records.length) {
-            entry.discoveryPending.clear(); entry.discoveryPending.add(doc);
-          } else if (!entry.discoveryPending.has(doc)) {
+          if (!entry.discoveryPending.has(doc)) {
             for (const mutation of relevant) {
               if (mutation.type === 'attributes') entry.discoveryPending.add(targetOf(mutation));
               else for (const node of mutation.addedNodes) if (node.nodeType === 1) entry.discoveryPending.add(node);
             }
           }
         }
-        const touchesSelection = target => {
-          const touches = root => root && (!root.isConnected || root === target || root.contains(target) || target.contains(root));
-          return touches(pending?.root) || records.some(record => touches(record.root));
-        };
-        if (needsDiscovery || relevant.some(mutation => mutation.type === 'attributes' || hasElements(mutation) || touchesSelection(targetOf(mutation)))) scheduleUpdate();
+        if (needsDiscovery || relevant.some(mutation => hasElements(mutation) || touchesSelection(targetOf(mutation)))) scheduleUpdate();
       }
     };
     const observe = root => {
@@ -17413,39 +17544,53 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     });
   }
 
-  function paintPending() {
+  function paintPending(fromScroll = false) {
     const root = pending?.root;
     for (const [doc, entry] of documents) if (!modeActive || browsing || !root || root.ownerDocument !== doc) clearPreview(entry);
-    if (!modeActive || browsing || !pending || !rootVisible(root)) return;
+    if (!modeActive || browsing || !pending || (!fromScroll && !rootVisible(root)) || !root.isConnected) return;
     const entry = documents.get(root.ownerDocument);
     if (!entry) return;
     const rects = textRects(pending.index, pending.start, pending.end);
     const clip = viewportClip(root);
     const win = root.ownerDocument.defaultView;
-    thSetStyles(entry.layer, { display: 'block', width: win.innerWidth + 'px', height: win.innerHeight + 'px', color: win.getComputedStyle(root).getPropertyValue('--SmartThemeQuoteColor').trim() || '#5d9ae6' });
-    entry.origin = entry.layer.getBoundingClientRect();
-    entry.scaleX = entry.origin.width / entry.layer.offsetWidth || 1;
-    entry.scaleY = entry.origin.height / entry.layer.offsetHeight || 1;
+    const iw = win.innerWidth, ih = win.innerHeight;
+    const needLayerStyle = !fromScroll || entry.layer.style.display !== 'block' || entry.layerW !== iw || entry.layerH !== ih || entry.inkRoot !== root;
+    if (needLayerStyle) {
+      entry.layerW = iw; entry.layerH = ih; entry.inkRoot = root;
+      thSetStyles(entry.layer, { display: 'block', width: iw + 'px', height: ih + 'px', color: win.getComputedStyle(root).getPropertyValue('--SmartThemeQuoteColor').trim() || '#5d9ae6' });
+      entry.origin = entry.layer.getBoundingClientRect();
+      entry.scaleX = entry.origin.width / entry.layer.offsetWidth || 1;
+      entry.scaleY = entry.origin.height / entry.layer.offsetHeight || 1;
+      const ink = win.getComputedStyle(entry.layer).color;
+      const rgb = value => /^rgba?\(([^)]+)\)$/.exec(value)?.[1].match(/[\d.]+/g)?.slice(0, 3);
+      const accent = rgb(ink), background = rgb(clip.background), foreground = rgb(clip.foreground);
+      const contrast = accent?.length === 3 && background?.length === 3 && Math.max(...accent.map((value, i) => Math.abs(Number(value) - Number(background[i])))) >= 48;
+      const channels = contrast ? accent : foreground;
+      entry.fill = channels?.length === 3 ? 'rgba(' + channels.join(',') + ',.36)' : 'rgba(93,154,230,.36)';
+      entry.stroke = channels?.length === 3 ? 'rgba(' + channels.join(',') + ',.95)' : '#5d9ae6';
+      if (entry.selectionInk !== entry.stroke) { entry.selectionInk = entry.stroke; entry.layer.style.setProperty('--th-selection-ink', entry.stroke); }
+    }
     entry.clip = clip;
-    const ink = win.getComputedStyle(entry.layer).color;
-    const rgb = value => /^rgba?\(([^)]+)\)$/.exec(value)?.[1].match(/[\d.]+/g)?.slice(0, 3);
-    const accent = rgb(ink), background = rgb(clip.background), foreground = rgb(clip.foreground);
-    const contrast = accent?.length === 3 && background?.length === 3 && Math.max(...accent.map((value, i) => Math.abs(Number(value) - Number(background[i])))) >= 48;
-    const channels = contrast ? accent : foreground;
-    const fill = channels?.length === 3 ? 'rgba(' + channels.join(',') + ',.36)' : 'rgba(93,154,230,.36)';
-    const stroke = channels?.length === 3 ? 'rgba(' + channels.join(',') + ',.95)' : '#5d9ae6';
-    if (entry.selectionInk !== stroke) { entry.selectionInk = stroke; entry.layer.style.setProperty('--th-selection-ink', stroke); }
+    const fill = entry.fill || 'rgba(93,154,230,.36)', stroke = entry.stroke || '#5d9ae6';
     const next = [];
     for (const rect of rects) {
       const left = Math.max(clip.left, rect.left), right = Math.min(clip.right, rect.right);
       const top = Math.max(clip.top, rect.top), bottom = Math.min(clip.bottom, rect.bottom);
       if (right <= left || bottom <= top) continue;
       let box = entry.previews[next.length];
-      if (!box) { box = createUI(root.ownerDocument, 'div', 'selection'); entry.layer.append(box); }
+      if (!box) {
+        box = createUI(root.ownerDocument, 'div', 'selection');
+        thSetStyles(box, {
+          position: 'absolute', left: '0px', top: '0px', display: 'block',
+          'border-radius': '2px', margin: '0', padding: '0', 'pointer-events': 'none', 'box-sizing': 'border-box', 'z-index': '1', 'will-change': 'transform',
+        });
+        entry.layer.append(box);
+      }
       thSetStyles(box, {
-        position: 'absolute', display: 'block', left: ((left - entry.origin.left) / entry.scaleX) + 'px', top: ((top - entry.origin.top) / entry.scaleY) + 'px', width: ((right - left) / entry.scaleX) + 'px', height: ((bottom - top) / entry.scaleY) + 'px',
-        background: fill, border: '1px solid ' + stroke, 'border-radius': '2px',
-        margin: '0', padding: '0', 'pointer-events': 'none', 'box-sizing': 'border-box', 'z-index': '1',
+        transform: 'translate3d(' + ((left - entry.origin.left) / entry.scaleX).toFixed(2) + 'px,' + ((top - entry.origin.top) / entry.scaleY).toFixed(2) + 'px,0)',
+        width: ((right - left) / entry.scaleX).toFixed(2) + 'px',
+        height: ((bottom - top) / entry.scaleY).toFixed(2) + 'px',
+        background: fill, border: '1px solid ' + stroke,
       });
       next.push(box);
     }
@@ -17471,20 +17616,20 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     widthRow.hidden = tool !== 'line';
     if (Number(widthInput.value) !== lineWidth) widthInput.value = String(lineWidth);
     widthOutput.textContent = lineWidth + 'px';
+    for (const btn of widthPresetButtons) btn.setAttribute('aria-pressed', String(Number(btn.dataset.widthValue) === lineWidth));
     const moving = drawing.isMoving();
+    moveButton.hidden = tool === 'text';
     moveButton.disabled = tool === 'text' || browsing || (!moving && !drawing.count() && !drawing.hasPending());
     moveButton.setAttribute('aria-pressed', String(moving));
-    moveButton.title = moving ? '固定位置和大小并退出移动' : '移动遮盖或调整矩形大小';
+    moveButton.title = moving ? '完成调整并退出移动' : '移动遮盖或缩放矩形';
     const touch = hasTouchInput();
     toolbar.dataset.touchMode = browsing ? 'scroll' : tool === 'text' ? 'select' : 'draw';
     toolbar.dataset.tool = tool;
     touchModes.hidden = !touch;
-    const toolIndex = tools.findIndex(item => item.value === tool), currentTool = tools[toolIndex];
-    const nextTool = tools[(toolIndex + 1) % tools.length];
-    toolButton.dataset.tool = tool;
-    thButtonContent(toolButton, currentTool.icon, '当前：' + currentTool.label + '，点击切换' + nextTool.label, true);
-    modeLabel.textContent = tool === 'text' ? touch ? browsing ? '滚动中' : '选字中' : activeId !== null ? '已选遮盖' : '划词打码' : currentTool.label;
-    thSetFaIcon(symbolIcon, browsing ? 'hand' : currentTool.icon);
+    const currentTool = tools.find(item => item.value === tool) ?? tools[0];
+    for (const [value, btn] of toolButtons) btn.setAttribute('aria-pressed', String(value === tool));
+    modeLabel.textContent = browsing ? '滚动中' : moving ? '移动调整' : activeId !== null ? '已选遮盖' : currentTool.label;
+    thSetFaIcon(symbolIcon, browsing ? 'hand' : moving ? 'arrows-up-down-left-right' : currentTool.icon);
     const selected = pending ? Array.from(pending.index.text.slice(pending.start, pending.end)).length : 0;
     const total = records.length + drawing.count();
     meter.textContent = selected ? selected + ' 字' : total + ' 处';
@@ -17507,12 +17652,12 @@ function createSelectionRedactor({ document: topDoc, getSettings, saveSettings, 
     const hasSelection = !!pending || activeId !== null || drawing.hasPending();
     thButtonContent(undoButton, hasSelection ? 'eraser' : 'rotate-left', hasSelection ? '取消选区' : '撤销', true);
     undoButton.disabled = !hasSelection && !total; clearButton.disabled = !total;
-    if (tool !== 'text') hint.textContent = browsing ? '滑动页面，切回绘制可继续' : selectedDrawingId ? '已选中遮盖，可拖动或点恢复' : moving ? '拖内部移动，拖矩形边角缩放' : drawing.hasPending() ? '预览中，点打码固定' : '拖动预览，点打码固定';
-    else if (activeId !== null) hint.textContent = '可恢复这一处遮盖';
-    else if (browsing) hint.textContent = pending ? '滑动页面，切回选字可继续' : '原生滑动，点按恢复';
-    else if (pending) hint.textContent = '拖动两端圆点微调';
-    else if (lastAppliedId !== null) hint.textContent = '切换效果可改此处';
-    else hint.textContent = '拖选文字，点按恢复';
+    if (tool !== 'text') hint.textContent = browsing ? '滑动页面' : selectedDrawingId ? '拖动或点恢复' : moving ? '拖动或缩边角' : drawing.hasPending() ? '点打码固定' : '拖动绘制遮盖';
+    else if (activeId !== null) hint.textContent = '点恢复取消';
+    else if (browsing) hint.textContent = '滑动 / 点按恢复';
+    else if (pending) hint.textContent = '拖两端微调';
+    else if (lastAppliedId !== null) hint.textContent = '切效果可改此处';
+    else hint.textContent = '拖选 / 点按恢复';
     if (showing) toolbarTheme.reveal(); else if (!visible) toolbarTheme.hide();
     toolbarFloat.refresh();
     const signature = modeActive + ':' + browsing + ':' + total + ':' + toolbarHidden + ':' + tool + ':' + lineWidth + ':' + getSettings().selection_redaction_style;
