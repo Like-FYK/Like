@@ -7567,30 +7567,35 @@ const INSTANCE_KEY = '__stImageHostFixer';
 if (rootWin[INSTANCE_KEY]?.destroy) {
 try { rootWin[INSTANCE_KEY].destroy(); } catch (e) {}
 }
-const PROXY_BASE = 'https://wsrv.nl/?url=';
-const HOST_CACHE_KEY = 'lmmw_imgfix_hosts_v1';
+const WSRV_BASE = 'https://wsrv.nl/?url=';
+const WP_BASE = 'https://i0.wp.com/';
+const HOST_CACHE_KEY = 'lmmw_imgfix_hosts_v3';
 const HOST_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const PURE_HOST = '(?:(?:files|litter)\\.catbox\\.moe|iili\\.io|i\\.imgur\\.com|i\\.imghippo\\.com|cdn\\.imgchest\\.com|cdn\\.imgpile\\.com|i\\.redd\\.it|pbs\\.twimg\\.com|i\\.pinimg\\.com|(?:i|s[0-9]+)\\.loli\\.net|(?:[a-z0-9-]+\\.)?(?:freeimage\\.host|postimg\\.cc|postimg\\.org|postimages\\.org|ibb\\.co|imgbox\\.com))';
+try { localStorage.removeItem('lmmw_imgfix_hosts_v1'); localStorage.removeItem('lmmw_imgfix_hosts_v2'); } catch {}
+const PURE_HOST = '(?:(?:files|litter)\\.catbox\\.moe|iili\\.io|i\\.imgur\\.com|i\\.imghippo\\.com|cdn\\.imgchest\\.com|cdn\\.imgpile\\.com|i\\.redd\\.it|preview\\.redd\\.it|pbs\\.twimg\\.com|i\\.pinimg\\.com|i\\.gyazo\\.com|live\\.staticflickr\\.com|upload\\.wikimedia\\.org|res\\.cloudinary\\.com|p\\.sda1\\.dev|utfs\\.io|ufs\\.sh|pomf2\\.lain\\.la|qu\\.ax|uguu\\.se|0x0\\.st|kappa\\.lol|files\\.edgestore\\.dev|pic\\.rmb\\.bdstatic\\.com|upload-bbs\\.miyoushe\\.com|upload-os-bbs\\.hoyolab\\.com|(?:i|s[0-9]+)\\.loli\\.net|(?:media[0-9]*|i)\\.giphy\\.com|(?:media[0-9]*|c)\\.tenor\\.com|(?:[a-z0-9-]+\\.)?(?:freeimage\\.host|postimg\\.cc|postimg\\.org|postimages\\.org|ibb\\.co|imgbb\\.com|imgbox\\.com|imgchest\\.com|imgpile\\.com|imghippo\\.com|lensdump\\.com|imgloc\\.com|imgcdn\\.dev|imgcdn\\.cc|imgshare\\.cc|imgvb\\.com|imagebam\\.com|pixhost\\.to|cubeupload\\.com|imge\\.to|fastpic\\.org|picr\\.de|imgurl\\.org|bmp\\.ovh|ax1x\\.com|imgse\\.com|imgtu\\.com|imgtp\\.com|imgtg\\.com|imgdd\\.com|imgkr\\.com|imgchr\\.com|imgbed\\.cn|imglink\\.io|imgos\\.cn|pichub\\.cn|picgo\\.net|picui\\.cn|picui\\.com|superbed\\.cn|superbed\\.cc|tuchuang\\.org|tu\\.ee|sm\\.ms|smms\\.app|111666\\.best|z4a\\.net|helloimg\\.com|nodeimage\\.com|mjj\\.today|gejiba\\.com|sinaimg\\.cn|hdslb\\.com|r2\\.dev|backblazeb2\\.com))';
 const PATH_HOST = '(?:(?:telegra\\.ph|graph\\.org)\\/file)';
-const STRICT_IMG_HOST = '(?:cdn\\.discordapp\\.com|media\\.discordapp\\.net|(?:raw|user-images)\\.githubusercontent\\.com)';
-const ANY_HOST_RE = new RegExp(`(?:${PURE_HOST}|${PATH_HOST}|${STRICT_IMG_HOST})`, 'i');
-const RAW_URL_RE = new RegExp(`https?:\\/\\/(?:${PURE_HOST}\\/|${PATH_HOST}\\/|${STRICT_IMG_HOST}\\/)`, 'i');
-const FULL_URL_RE = new RegExp(`^https?:\\/\\/(?:${PURE_HOST}\\/|${PATH_HOST}\\/|${STRICT_IMG_HOST}\\/)[^\\s"'<>\\\\]+$`, 'i');
-const EMBED_URL_RE = new RegExp(`https?:\\/\\/(?:${PURE_HOST}\\/|${PATH_HOST}\\/|${STRICT_IMG_HOST}\\/)[^\\s"'()<>\\\\,;}\`]+`, 'gi');
+const STRICT_IMG_HOST = '(?:cdn\\.discordapp\\.com|media\\.discordapp\\.net|(?:raw|user-images|avatars|objects)\\.githubusercontent\\.com|(?:cdn|fastly|gcore|testingcf)\\.jsdelivr\\.net|unpkg\\.com|(?:[a-z0-9-]+\\.)?(?:pages\\.dev|vercel\\.app|netlify\\.app)|huggingface\\.co|hf\\.co)';
+const KNOWN_FULL_RE = new RegExp(`^https?:\\/\\/(?:${PURE_HOST}\\/|${PATH_HOST}\\/|${STRICT_IMG_HOST}\\/)[^\\s"'<>\\\\]+$`, 'i');
 const STRICT_HOST_RE = new RegExp(`^https?:\\/\\/${STRICT_IMG_HOST}\\/`, 'i');
-const PROXY_HOST_RE = /(?:^|\/\/)(?:wsrv\.nl|images\.weserv\.nl)\//i;
-const PROXY_EMBED_RE = /https?:\/\/(?:wsrv\.nl|images\.weserv\.nl)\/\?url=([^"'()\s,;}`&]+)(?:&[^"'()\s,;}`]*)*/gi;
+const EMBED_ANY_URL_RE = /https?:\/\/[^\s"'()<>\\,;}`]+/gi;
+const PROXY_HOST_RE = /(?:^|\/\/)(?:wsrv\.nl|images\.weserv\.nl|i[0-3]\.wp\.com)\//i;
+const PROXY_EMBED_RE = /https?:\/\/(?:(?:wsrv\.nl|images\.weserv\.nl)\/\?url=([^"'()\s,;}`&]+)(?:&[^"'()\s,;}`]*)*|i[0-3]\.wp\.com\/([^\s"'()<>\\,;}`?]+)(?:\?[^\s"'()<>\\,;}`]*)?)/gi;
 const IMG_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico)(?:[?#]|$)/i;
 const STATIC_WEBP_EXT_RE = /\.(?:png|jpe?g|bmp)(?:[?#]|$)/i;
 const NON_IMG_EXT_RE = /\.(?:woff2?|ttf|otf|eot|mp3|wav|ogg|flac|m4a|aac|mp4|webm|mov|mkv|avi|js|mjs|css|json|txt|xml|pdf|zip|rar|7z|svg)(?:[?#]|$)/i;
 const ANIM_EXT_RE = /\.(?:gif|webp|apng)(?:[?#]|$)/i;
+const WP_SKIP_EXT_RE = /\.(?:webp|avif|ico|svg)(?:[?#]|$)/i;
+const PRIVATE_HOST_RE = /^(?:localhost|0\.0\.0\.0|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[::1\]|\[f[cde][0-9a-f:]*\]|[^.]+|.*\.(?:local|localhost|lan|internal|arpa))$/i;
 const QUERY_SELECTOR = 'img, source[srcset], style, [style*="://"]';
-const HEDGE_DELAY_MS = 900;
-const FAST_HOST_STALL_MS = 3200;
-const DIRECT_TIMEOUT_MS = 2600;
-const PROXY_TIMEOUT_MS = 7000;
+const HEDGE_DELAY_MS = 550;
+const FAST_DIRECT_MS = 650;
+const SLOW_DIRECT_MS = 1500;
+const FAST_HOST_STALL_MS = 1800;
+const DIRECT_TIMEOUT_MS = 2400;
+const PROXY_TIMEOUT_MS = 6500;
 const MAX_CONCURRENT_PROBES = 6;
 const MAX_CANARY_RETRIES = 3;
+const currentOrigin = (() => { try { return rootWin.location.origin; } catch { return ''; } })();
 const supportsWebp = (() => {
 try {
 const c = rootDoc.createElement('canvas');
@@ -7612,6 +7617,7 @@ const hostWaitingUrls = new Map();
 const hostCanaryActive = new Set();
 const hostCanaryTries = new Map();
 const imgHedgeTimers = new WeakMap();
+const imgStartTimes = new WeakMap();
 const activeTimers = new Set();
 const probeQueue = [];
 const globalStats = { img: 0, style: 0, inline: 0 };
@@ -7623,18 +7629,21 @@ let hostSaveTimer = null;
 const preconnectLinks = [];
 try {
 if (rootDoc.head) {
+for (const origin of ['https://wsrv.nl', 'https://i0.wp.com']) {
 for (const [rel, crossOrigin] of [['dns-prefetch', false], ['preconnect', true]]) {
 const link = rootDoc.createElement('link');
 link.rel = rel;
-link.href = 'https://wsrv.nl';
+link.href = origin;
 if (crossOrigin) link.crossOrigin = 'anonymous';
 link.setAttribute('data-lmmw-imgfix-hint', '1');
 rootDoc.head.appendChild(link);
 preconnectLinks.push(link);
 }
 }
+}
 } catch {}
 const hostHealth = new Map();
+const isProxyMode = (mode) => mode === 'wsrv' || mode === 'wp';
 const loadHostCache = () => {
 try {
 const raw = localStorage.getItem(HOST_CACHE_KEY);
@@ -7645,12 +7654,13 @@ const now = Date.now();
 for (const [host, entry] of Object.entries(parsed)) {
 if (!entry || typeof entry !== 'object') continue;
 if (now - (Number(entry.updatedAt) || 0) > HOST_CACHE_TTL_MS) continue;
-if (entry.status === 'proxy' || entry.status === 'fast') {
+if (entry.status === 'wsrv' || entry.status === 'wp' || entry.status === 'fast') {
 hostHealth.set(host, {
 status: entry.status,
-proxyWins: entry.status === 'proxy' ? 2 : 0,
+proxyWins: isProxyMode(entry.status) ? 2 : 0,
 directFast: entry.status === 'fast' ? 2 : 0,
-proxyFails: 0,
+wsrvFails: 0,
+wpFails: 0,
 updatedAt: Number(entry.updatedAt) || now,
 });
 }
@@ -7667,13 +7677,25 @@ try {
 const now = Date.now();
 const out = {};
 for (const [host, info] of hostHealth.entries()) {
-if ((info.status === 'proxy' || info.status === 'fast') && now - info.updatedAt <= HOST_CACHE_TTL_MS) {
+if ((info.status === 'wsrv' || info.status === 'wp' || info.status === 'fast') && now - info.updatedAt <= HOST_CACHE_TTL_MS) {
 out[host] = { status: info.status, updatedAt: info.updatedAt };
 }
 }
 localStorage.setItem(HOST_CACHE_KEY, JSON.stringify(out));
 } catch {}
 }, 400);
+}
+function parsePublicUrl(normUrl) {
+try {
+const u = new URL(normUrl);
+if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+if (currentOrigin && u.origin === currentOrigin) return null;
+const host = u.hostname.toLowerCase();
+if (!host || PRIVATE_HOST_RE.test(host)) return null;
+return u;
+} catch {
+return null;
+}
 }
 function getHost(normUrl) {
 try { return new URL(normUrl).hostname.toLowerCase(); } catch { return ''; }
@@ -7687,7 +7709,7 @@ hostHealth.delete(host);
 entry = null;
 }
 if (!entry) {
-entry = { status: 'unknown', proxyWins: 0, directFast: 0, proxyFails: 0, updatedAt: now };
+entry = { status: 'unknown', proxyWins: 0, directFast: 0, wsrvFails: 0, wpFails: 0, updatedAt: now };
 hostHealth.set(host, entry);
 }
 return entry;
@@ -7732,64 +7754,101 @@ if (!entry) return;
 entry.directFast++;
 entry.proxyWins = Math.max(0, entry.proxyWins - 1);
 entry.updatedAt = Date.now();
-if (entry.status !== 'fast' && ((entry.status === 'unknown' && entry.directFast >= 2) || (entry.status === 'proxy' && entry.directFast >= 3))) {
+if (entry.status !== 'fast' && ((entry.status === 'unknown' && entry.directFast >= 2) || (isProxyMode(entry.status) && entry.directFast >= 3))) {
 entry.status = 'fast';
 scheduleHostCacheSave();
 flushHostWaiting(host, false);
 }
 }
-function recordHostProxyWin(host, hardFailure = false) {
+function recordHostSlowDirect(host) {
 const entry = getHostEntry(host);
 if (!entry) return;
-entry.proxyWins += hardFailure ? 2 : 1;
 entry.directFast = 0;
-entry.proxyFails = 0;
 entry.updatedAt = Date.now();
-const wasProxy = entry.status === 'proxy';
-if (entry.proxyWins >= 2) {
-entry.status = 'proxy';
+if (entry.status === 'fast') {
+entry.status = 'unknown';
 scheduleHostCacheSave();
-if (!wasProxy) flushHostWaiting(host, true);
 }
 }
-function recordHostProxyFail(host) {
+function recordHostProxyWin(host, provider = 'wsrv', strong = false) {
 const entry = getHostEntry(host);
 if (!entry) return;
-entry.proxyFails++;
+entry.proxyWins += strong ? 2 : 1;
+entry.directFast = 0;
+if (provider === 'wsrv') entry.wsrvFails = 0;
+else if (provider === 'wp') entry.wpFails = 0;
 entry.updatedAt = Date.now();
-if (entry.proxyFails >= 3 && entry.status === 'proxy') {
+const prev = entry.status;
+if (entry.proxyWins >= 2) {
+entry.status = provider;
+scheduleHostCacheSave();
+if (prev !== provider) flushHostWaiting(host, true);
+}
+}
+function recordHostProxyFail(host, provider = 'wsrv') {
+const entry = getHostEntry(host);
+if (!entry) return;
+if (provider === 'wsrv') entry.wsrvFails++;
+else if (provider === 'wp') entry.wpFails++;
+entry.updatedAt = Date.now();
+if (provider === 'wsrv' && entry.wsrvFails >= 2 && entry.status === 'wsrv') {
+entry.status = entry.wpFails < 2 ? 'wp' : 'unknown';
+if (entry.status === 'unknown') entry.proxyWins = 0;
+scheduleHostCacheSave();
+} else if (provider === 'wp' && entry.wpFails >= 2 && entry.status === 'wp') {
 entry.status = 'unknown';
 entry.proxyWins = 0;
 scheduleHostCacheSave();
 }
 }
 const isProxied = (url) => !url || PROXY_HOST_RE.test(url);
+const getProxyProvider = (url) => (/i[0-3]\.wp\.com\//i.test(url || '') ? 'wp' : (PROXY_HOST_RE.test(url || '') ? 'wsrv' : ''));
 function normalizeCandidateUrl(rawUrl) {
 if (!rawUrl || typeof rawUrl !== 'string') return '';
 let url = rawUrl.trim();
 if (!url || isProxied(url)) return '';
 if (url.startsWith('//')) url = 'https:' + url;
+if (!/^https?:\/\//i.test(url)) return '';
 return url;
 }
-function toProxyUrl(rawUrl, fromImgTag) {
+function isEligibleImageUrl(norm, fromImgTag) {
+if (!norm || NON_IMG_EXT_RE.test(norm)) return false;
+if (!parsePublicUrl(norm)) return false;
+if (KNOWN_FULL_RE.test(norm)) {
+if (STRICT_HOST_RE.test(norm) && !fromImgTag && !IMG_EXT_RE.test(norm)) return false;
+return true;
+}
+return fromImgTag || IMG_EXT_RE.test(norm);
+}
+function toProxyUrl(rawUrl, fromImgTag, provider = 'wsrv') {
 const url = normalizeCandidateUrl(rawUrl);
-if (!url) return null;
-if (!FULL_URL_RE.test(url)) return null;
-if (NON_IMG_EXT_RE.test(url)) return null;
-if (STRICT_HOST_RE.test(url) && !fromImgTag && !IMG_EXT_RE.test(url)) return null;
+if (!url || !isEligibleImageUrl(url, fromImgTag)) return null;
+if (provider === 'wp') {
+if (url.includes('?') || url.includes('#') || WP_SKIP_EXT_RE.test(url)) return null;
+const stripped = url.replace(/^https?:\/\//i, '');
+const ssl = /^https:/i.test(url) ? 'ssl=1' : '';
+const extra = ANIM_EXT_RE.test(url) ? ssl : (ssl ? `${ssl}&strip=all&quality=85` : 'strip=all&quality=85');
+return WP_BASE + stripped + (extra ? '?' + extra : '');
+}
 let params = '&we';
 if (ANIM_EXT_RE.test(url)) {
 params = '&n=-1&we';
 } else if (supportsWebp && STATIC_WEBP_EXT_RE.test(url)) {
-params = '&output=webp&q=85&we';
+params = '&w=1920&h=1920&fit=inside&output=webp&q=85&we';
 }
-return PROXY_BASE + encodeURIComponent(url) + params;
+return WSRV_BASE + encodeURIComponent(url) + params;
+}
+function getPreferredProxy(norm, fromImgTag, mode) {
+if (mode === 'wp') return toProxyUrl(norm, fromImgTag, 'wp') || toProxyUrl(norm, fromImgTag, 'wsrv');
+if (mode === 'wsrv') return toProxyUrl(norm, fromImgTag, 'wsrv') || toProxyUrl(norm, fromImgTag, 'wp');
+return null;
 }
 function resolveDecision(norm) {
 const direct = urlDecision.get(norm);
 if (direct) return direct;
 const host = getHost(norm);
-if (host && getHostStatus(host) === 'proxy') return 'proxy';
+const st = host ? getHostStatus(host) : 'unknown';
+if (isProxyMode(st)) return st;
 return null;
 }
 function isInViewport(el) {
@@ -7835,7 +7894,7 @@ return new Promise((resolve) => {
 startProbeHandle(url, timeoutMs, (ok) => resolve(ok));
 });
 }
-function hedgedRaceProbe(norm, proxied) {
+function hedgedRaceProbe(norm, wsrvUrl, wpUrl) {
 return new Promise((resolve) => {
 if (destroyed) return resolve({ winner: 'none', elapsed: 0, directFailed: false });
 let settled = false;
@@ -7861,13 +7920,21 @@ resolve({ winner, elapsed, directFailed });
 const launchProxy = () => {
 if (settled || proxyStarted) return;
 proxyStarted = true;
-cancelProxy = startProbeHandle(proxied, PROXY_TIMEOUT_MS, (ok, elapsed) => {
-proxyDone = true;
+cancelProxy = startProbeHandle(wsrvUrl, PROXY_TIMEOUT_MS, (ok, elapsed) => {
 if (settled) return;
 if (ok) {
-finish('proxy', elapsed);
-} else if (directDone) {
-finish('none', elapsed);
+proxyDone = true;
+finish('wsrv', elapsed);
+} else if (wpUrl) {
+cancelProxy = startProbeHandle(wpUrl, PROXY_TIMEOUT_MS, (wpOk, wpElapsed) => {
+proxyDone = true;
+if (settled) return;
+if (wpOk) finish('wp', wpElapsed);
+else if (directDone) finish('none', wpElapsed);
+});
+} else {
+proxyDone = true;
+if (directDone) finish('none', elapsed);
 }
 });
 };
@@ -7964,7 +8031,7 @@ activeTimers.delete(tid);
 imgHedgeTimers.delete(img);
 }
 }
-function armImgHedge(img, rawUrl, norm, proxied) {
+function armImgHedge(img, rawUrl, norm, wsrvUrl) {
 clearImgHedge(img);
 const host = getHost(norm);
 const hostStatus = getHostStatus(host);
@@ -7978,17 +8045,20 @@ if (cur !== rawUrl || isProxied(cur)) return;
 if (img.complete) {
 if (img.naturalWidth > 0) {
 urlDecision.set(norm, 'raw');
-recordHostDirectFast(host);
+const st = imgStartTimes.get(img);
+if (st && Date.now() - st <= FAST_DIRECT_MS) recordHostDirectFast(host);
 } else if (img.dataset.imgFixRetried !== '1') {
 img.dataset.imgFixFromErr = '1';
-img.setAttribute('src', proxied);
+img.setAttribute('src', wsrvUrl);
 }
 return;
 }
-if (resolveDecision(norm) === 'proxy') {
-if (img.dataset.imgFixRetried !== '1') {
+const decided = resolveDecision(norm);
+if (isProxyMode(decided)) {
+const target = getPreferredProxy(norm, true, decided);
+if (target && img.dataset.imgFixRetried !== '1') {
 delete img.dataset.imgFixRetried;
-img.setAttribute('src', proxied);
+img.setAttribute('src', target);
 }
 return;
 }
@@ -8000,10 +8070,11 @@ imgHedgeTimers.set(img, tid);
 function ensureProbe(rawUrl, fromImgTag, node, skipDirect = false, priority = 0) {
 const norm = normalizeCandidateUrl(rawUrl);
 if (!norm) return;
-const proxied = toProxyUrl(norm, fromImgTag);
-if (!proxied) return;
+const wsrvUrl = toProxyUrl(norm, fromImgTag, 'wsrv');
+if (!wsrvUrl) return;
+const wpUrl = toProxyUrl(norm, fromImgTag, 'wp');
 const existing = resolveDecision(norm);
-if (existing === 'proxy') return;
+if (isProxyMode(existing)) return;
 if (existing === 'raw' && !skipDirect) return;
 const host = getHost(norm);
 const hostStatus = getHostStatus(host);
@@ -8022,60 +8093,63 @@ if (isCanary) hostCanaryActive.add(host);
 enqueueProbeTask(priority, async () => {
 try {
 if (destroyed) return;
-if (resolveDecision(norm) === 'proxy') {
+if (isProxyMode(resolveDecision(norm))) {
 flushWaitingNodes(norm, true);
 return;
 }
-if (skipDirect) {
+const hasDirectLoadedImg = () => {
 const waiters = waitingNodes.get(norm);
-if (waiters && waiters.size) {
+if (!waiters || !waiters.size) return false;
 for (const el of waiters) {
-if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0 && !isProxied(el.getAttribute('src') || '')) {
+if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0 && !isProxied(el.getAttribute('src') || '')) return true;
+}
+return false;
+};
+if (skipDirect) {
+if (hasDirectLoadedImg()) {
 urlDecision.set(norm, 'raw');
 flushWaitingNodes(norm, false);
 return;
 }
+let winner = '';
+if (await probeImageLoad(wsrvUrl, PROXY_TIMEOUT_MS)) {
+winner = 'wsrv';
+} else {
+recordHostProxyFail(host, 'wsrv');
+if (!destroyed && !hasDirectLoadedImg() && wpUrl && await probeImageLoad(wpUrl, PROXY_TIMEOUT_MS)) {
+winner = 'wp';
+} else if (wpUrl) {
+recordHostProxyFail(host, 'wp');
 }
 }
-const proxyOk = await probeImageLoad(proxied, PROXY_TIMEOUT_MS);
 if (destroyed) return;
-if (proxyOk) {
-const stillWaiting = waitingNodes.get(norm);
-let directAlreadyWon = false;
-if (stillWaiting && stillWaiting.size) {
-for (const el of stillWaiting) {
-if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0 && !isProxied(el.getAttribute('src') || '')) {
-directAlreadyWon = true;
-break;
-}
-}
-}
-if (directAlreadyWon) {
+if (winner) {
+if (hasDirectLoadedImg()) {
 urlDecision.set(norm, 'raw');
 flushWaitingNodes(norm, false);
 return;
 }
-urlDecision.set(norm, 'proxy');
-recordHostProxyWin(host, false);
+urlDecision.set(norm, winner);
+recordHostProxyWin(host, winner, true);
 flushWaitingNodes(norm, true);
 } else {
-recordHostProxyFail(host);
 urlDecision.set(norm, 'raw');
 flushWaitingNodes(norm, false);
 }
 return;
 }
 let canaryOutcome = 'done';
-const result = await hedgedRaceProbe(norm, proxied);
+const result = await hedgedRaceProbe(norm, wsrvUrl, wpUrl);
 if (destroyed) return;
 if (result.winner === 'raw') {
 urlDecision.set(norm, 'raw');
-if (result.elapsed <= HEDGE_DELAY_MS) recordHostDirectFast(host);
+if (result.elapsed <= FAST_DIRECT_MS) recordHostDirectFast(host);
+else if (result.elapsed >= SLOW_DIRECT_MS) recordHostSlowDirect(host);
 flushWaitingNodes(norm, false);
 canaryOutcome = 'raw';
-} else if (result.winner === 'proxy') {
-urlDecision.set(norm, 'proxy');
-recordHostProxyWin(host, result.directFailed || isCanary);
+} else if (isProxyMode(result.winner)) {
+urlDecision.set(norm, result.winner);
+recordHostProxyWin(host, result.winner, true);
 flushWaitingNodes(norm, true);
 canaryOutcome = 'proxy';
 } else {
@@ -8101,18 +8175,20 @@ if (isCanary) hostCanaryActive.delete(host);
 });
 }
 function replaceEmbeddedUrls(text, ownerNode = null) {
-if (!text || !RAW_URL_RE.test(text)) return null;
+if (!text || !text.includes('://')) return null;
 let changed = false;
-const next = text.replace(EMBED_URL_RE, (match, offset, full) => {
+const next = text.replace(EMBED_ANY_URL_RE, (match, offset, full) => {
 const before = full.slice(Math.max(0, offset - 40), offset);
 if (/(?:wsrv\.nl|images\.weserv\.nl)\/\?[^"'()\s]*url=$/i.test(before)) return match;
 const norm = normalizeCandidateUrl(match);
-const proxied = toProxyUrl(norm, false);
-if (!proxied) return match;
+if (!norm || !isEligibleImageUrl(norm, false)) return match;
 const decision = resolveDecision(norm);
-if (decision === 'proxy') {
+if (isProxyMode(decision)) {
+const proxied = getPreferredProxy(norm, false, decision);
+if (proxied) {
 changed = true;
 return proxied;
+}
 }
 if (!decision) {
 const prio = ownerNode && ownerNode.tagName !== 'STYLE' && isInViewport(ownerNode) ? 1 : 0;
@@ -8123,20 +8199,22 @@ return match;
 return changed ? next : null;
 }
 function replaceSrcset(srcset, ownerNode = null) {
-if (!srcset || !ANY_HOST_RE.test(srcset)) return null;
+if (!srcset || !srcset.includes('://')) return null;
 let changed = false;
 const next = srcset.split(',').map(part => {
 const trimmed = part.trim();
 if (!trimmed) return part;
 const segs = trimmed.split(/\s+/);
 const norm = normalizeCandidateUrl(segs[0]);
-const proxied = toProxyUrl(norm, true);
-if (!proxied) return trimmed;
+if (!norm || !isEligibleImageUrl(norm, true)) return trimmed;
 const decision = resolveDecision(norm);
-if (decision === 'proxy') {
+if (isProxyMode(decision)) {
+const proxied = getPreferredProxy(norm, true, decision);
+if (proxied) {
 segs[0] = proxied;
 changed = true;
 return segs.join(' ');
+}
 }
 if (!decision) {
 ensureProbe(norm, true, ownerNode, false, isInViewport(ownerNode) ? 2 : 1);
@@ -8151,8 +8229,14 @@ if (!norm) return;
 if (img.dataset.imgFixOrig !== rawUrl) {
 img.dataset.imgFixOrig = rawUrl;
 delete img.dataset.imgFixRetried;
+delete img.dataset.imgFixWpTried;
 delete img.dataset.imgFixFromErr;
 clearImgHedge(img);
+if (!img.complete) imgStartTimes.set(img, Date.now());
+else imgStartTimes.delete(img);
+}
+if (!img.getAttribute('referrerpolicy')) {
+try { img.referrerPolicy = 'no-referrer'; } catch {}
 }
 if (!img.getAttribute('decoding')) {
 try { img.decoding = 'async'; } catch {}
@@ -8161,6 +8245,8 @@ if (img.dataset.imgFixBound) return;
 img.dataset.imgFixBound = '1';
 img.addEventListener('load', () => {
 clearImgHedge(img);
+const startedAt = imgStartTimes.get(img);
+imgStartTimes.delete(img);
 const cur = img.getAttribute('src') || '';
 const orig = img.dataset.imgFixOrig || '';
 if (!orig || img.naturalWidth <= 0) return;
@@ -8168,12 +8254,17 @@ const normOrig = normalizeCandidateUrl(orig);
 const host = getHost(normOrig);
 if (cur === orig) {
 urlDecision.set(normOrig, 'raw');
-recordHostDirectFast(host);
+if (startedAt) {
+const elapsed = Date.now() - startedAt;
+if (elapsed <= FAST_DIRECT_MS) recordHostDirectFast(host);
+else if (elapsed >= SLOW_DIRECT_MS) recordHostSlowDirect(host);
+}
 } else if (isProxied(cur)) {
-urlDecision.set(normOrig, 'proxy');
+const provider = getProxyProvider(cur) || 'wsrv';
+urlDecision.set(normOrig, provider);
 if (img.dataset.imgFixFromErr === '1') {
 delete img.dataset.imgFixFromErr;
-recordHostProxyWin(host, true);
+recordHostProxyWin(host, provider, true);
 }
 }
 });
@@ -8186,17 +8277,30 @@ if (!orig) return;
 const normOrig = normalizeCandidateUrl(orig);
 const host = getHost(normOrig);
 if (isProxied(cur)) {
+const failedProvider = getProxyProvider(cur) || 'wsrv';
+recordHostProxyFail(host, failedProvider);
+if (failedProvider === 'wsrv' && img.dataset.imgFixWpTried !== '1') {
+const wpUrl = toProxyUrl(normOrig, true, 'wp');
+if (wpUrl) {
+img.dataset.imgFixWpTried = '1';
+img.dataset.imgFixFromErr = '1';
+img.setAttribute('src', wpUrl);
+return;
+}
+}
 if (img.dataset.imgFixRetried === '1') return;
 img.dataset.imgFixRetried = '1';
 delete img.dataset.imgFixFromErr;
 urlDecision.set(normOrig, 'raw');
-recordHostProxyFail(host);
 img.setAttribute('src', orig);
 return;
 }
-const proxied = toProxyUrl(normOrig, true);
-if (!proxied || img.dataset.imgFixRetried === '1') return;
+if (img.dataset.imgFixRetried === '1') return;
+const preferred = getHostStatus(host) === 'wp' ? 'wp' : 'wsrv';
+const proxied = getPreferredProxy(normOrig, true, preferred);
+if (!proxied) return;
 delete img.dataset.imgFixRetried;
+if (getProxyProvider(proxied) === 'wp') img.dataset.imgFixWpTried = '1';
 img.dataset.imgFixFromErr = '1';
 img.setAttribute('src', proxied);
 });
@@ -8208,34 +8312,38 @@ const tag = node.tagName;
 if (tag === 'IMG') {
 const src = node.getAttribute('src');
 let imgFixed = false;
-if (src && ANY_HOST_RE.test(src) && !isProxied(src)) {
+if (src && src.includes('://') && !isProxied(src)) {
 const norm = normalizeCandidateUrl(src);
-const proxied = toProxyUrl(norm, true);
-if (proxied) {
+const wsrvUrl = toProxyUrl(norm, true, 'wsrv');
+if (wsrvUrl) {
 bindImgListeners(node, src);
 const decision = resolveDecision(norm);
 if (node.complete && node.naturalWidth > 0) {
 clearImgHedge(node);
 urlDecision.set(norm, 'raw');
-recordHostDirectFast(getHost(norm));
-} else if (decision === 'proxy') {
-if (!(node.dataset.imgFixRetried === '1' && node.dataset.imgFixOrig === src)) {
+} else if (isProxyMode(decision)) {
+const target = getPreferredProxy(norm, true, decision);
+if (target && !(node.dataset.imgFixRetried === '1' && node.dataset.imgFixOrig === src)) {
 clearImgHedge(node);
 delete node.dataset.imgFixRetried;
-node.setAttribute('src', proxied);
+if (getProxyProvider(target) === 'wp') node.dataset.imgFixWpTried = '1';
+node.setAttribute('src', target);
 stats.img++;
 imgFixed = true;
 }
 } else if (node.complete && node.naturalWidth === 0) {
 if (!(node.dataset.imgFixRetried === '1' && node.dataset.imgFixOrig === src)) {
 clearImgHedge(node);
+const preferred = getHostStatus(getHost(norm)) === 'wp' ? 'wp' : 'wsrv';
+const target = getPreferredProxy(norm, true, preferred) || wsrvUrl;
+if (getProxyProvider(target) === 'wp') node.dataset.imgFixWpTried = '1';
 node.dataset.imgFixFromErr = '1';
-node.setAttribute('src', proxied);
+node.setAttribute('src', target);
 stats.img++;
 imgFixed = true;
 }
 } else if (!urlDecision.has(norm)) {
-armImgHedge(node, src, norm, proxied);
+armImgHedge(node, src, norm, wsrvUrl);
 }
 }
 }
@@ -8271,12 +8379,14 @@ if (!doc) return;
 const unwrap = (text) => {
 if (!text || !PROXY_HOST_RE.test(text)) return null;
 let changed = false;
-const next = text.replace(PROXY_EMBED_RE, (m, encoded) => {
+const next = text.replace(PROXY_EMBED_RE, (m, wsrvEncoded, wpPath) => {
 try {
-const orig = decodeURIComponent(encoded);
-if (/^https?:\/\//i.test(orig)) {
+if (wsrvEncoded) {
+const orig = decodeURIComponent(wsrvEncoded);
+if (/^https?:\/\//i.test(orig)) { changed = true; return orig; }
+} else if (wpPath) {
 changed = true;
-return orig;
+return 'https://' + wpPath;
 }
 } catch {}
 return m;
@@ -8298,7 +8408,7 @@ st.dataset.lmmwImgFixAt = String(Date.now());
 st.textContent = next;
 }
 });
-doc.querySelectorAll('[style*="wsrv.nl"], [style*="images.weserv.nl"]').forEach((el) => {
+doc.querySelectorAll('[style*="wsrv.nl"], [style*="images.weserv.nl"], [style*="wp.com/"]').forEach((el) => {
 const next = unwrap(el.getAttribute('style'));
 if (next !== null) el.setAttribute('style', next);
 });
@@ -8320,6 +8430,7 @@ for (let i = 0; i < nodes.length; i++) {
 const node = nodes[i];
 if (!node.isConnected) continue;
 fixNode(node, batchStats, visited);
+if (node.shadowRoot) handleShadow(node);
 if (node.tagName === 'IFRAME') {
 handleIframe(node);
 } else if (node.firstElementChild && node.querySelectorAll) {
@@ -8360,11 +8471,19 @@ const doc = iframe.contentDocument;
 if (doc && (doc.readyState === 'complete' || doc.readyState === 'interactive')) inspect();
 } catch (e) {}
 }
+function handleShadow(el) {
+if (destroyed || !el || !el.shadowRoot) return;
+if (el.hasAttribute?.('data-bgm-ui') || el.hasAttribute?.('data-ris-ui') || el.hasAttribute?.('data-sis-ui') || el.hasAttribute?.('data-like-ptm-modal') || el.classList?.contains('ltm-css-editor-host')) return;
+const sr = el.shadowRoot;
+attachObserver(sr);
+scanDoc(sr);
+}
 function scanDoc(doc) {
 if (destroyed || !doc) return;
 try {
 doc.querySelectorAll(QUERY_SELECTOR).forEach(queueNode);
 doc.querySelectorAll('iframe').forEach(handleIframe);
+doc.querySelectorAll('.t-shadow-host, .mes_text *, .mes_reasoning *').forEach((el) => { if (el.shadowRoot) handleShadow(el); });
 } catch (e) {}
 }
 function attachObserver(doc) {
@@ -8379,39 +8498,44 @@ const n = m.addedNodes[j];
 if (n.nodeType === 1) {
 const tag = n.tagName;
 if (tag === 'IFRAME') handleIframe(n);
-else if (tag === 'IMG' || tag === 'SOURCE' || tag === 'STYLE' || n.firstElementChild || RAW_URL_RE.test(n.getAttribute('style') || '')) {
+else if (tag === 'IMG' || tag === 'SOURCE' || tag === 'STYLE' || n.firstElementChild || (n.getAttribute('style') || '').includes('://')) {
 queueNode(n);
 }
-} else if (m.target?.tagName === 'STYLE' && RAW_URL_RE.test(m.target.textContent || '')) {
+} else if (m.target?.tagName === 'STYLE' && (m.target.textContent || '').includes('://')) {
 queueNode(m.target);
 }
 }
 } else if (m.type === 'attributes') {
 const t = m.target;
 const val = t.getAttribute?.(m.attributeName);
-if (!val) continue;
+if (!val || !val.includes('://')) continue;
 if (m.attributeName === 'src') {
-if (ANY_HOST_RE.test(val) && !isProxied(val) && !(t.dataset?.imgFixRetried === '1' && t.dataset.imgFixOrig === val)) {
+if (!isProxied(val) && !(t.dataset?.imgFixRetried === '1' && t.dataset.imgFixOrig === val)) {
 queueNode(t);
 }
-} else if (RAW_URL_RE.test(val)) {
+} else if (!isProxied(val)) {
 queueNode(t);
 }
 } else if (m.type === 'characterData') {
 const p = m.target?.parentNode;
-if (p?.tagName === 'STYLE' && RAW_URL_RE.test(p.textContent || '')) queueNode(p);
+if (p?.tagName === 'STYLE' && (p.textContent || '').includes('://')) queueNode(p);
 }
 }
 });
+if (doc.nodeType === 11) {
+observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset', 'style'] });
+} else {
 if (doc.body) observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset', 'style'] });
 if (doc.head) observer.observe(doc.head, { childList: true, subtree: true, characterData: true });
+}
 activeObservers.add(observer);
 }
 const onOnline = () => {
 if (destroyed) return;
 hostCanaryTries.clear();
 for (const info of hostHealth.values()) {
-info.proxyFails = 0;
+info.wsrvFails = 0;
+info.wpFails = 0;
 }
 };
 rootWin.addEventListener('online', onOnline);
@@ -8421,15 +8545,13 @@ return next !== null ? next : cssText;
 };
 lmmwFixSingleUrl = (u) => {
 const norm = normalizeCandidateUrl(u);
-if (!norm) return u;
-const proxied = toProxyUrl(norm, true);
-if (!proxied) return u;
+if (!norm || !isEligibleImageUrl(norm, true)) return u;
 const decision = resolveDecision(norm);
-if (decision === 'proxy') return proxied;
+if (isProxyMode(decision)) return getPreferredProxy(norm, true, decision) || u;
 if (!decision) ensureProbe(norm, true, null, false, 1);
 return u;
 };
-console.log('[图床修复] 启动（并发竞速 · 域名记忆 · WebP 加速模式）');
+console.log('[图床修复] 启动（全外链兜底 · 双代理容灾 · WebP 加速模式）');
 scanDoc(rootDoc);
 attachObserver(rootDoc);
 lmmwImgSwapScheduleSync?.();
