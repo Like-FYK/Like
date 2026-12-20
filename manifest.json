@@ -1,6 +1,6 @@
 {
     "display_name": "Likeの妙妙屋",
-    "loading_order": 10,
+    "loading_order": 2,
     "requires": [],
     "optional": [],
     "js": "index.js",
