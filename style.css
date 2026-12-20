@@ -19,25 +19,18 @@ dialog.popup[open],
   z-index: 2147483625 !important;
 }
 
-/* === Icon Optical Centering & Mobile Subpixel Alignment Fix === */
+/* === Icon Optical Centering & Mobile Subpixel Alignment Fix (v2) === */
 #charManagerModal .cm-header {
   zoom: 1 !important;
 }
+/* Only apply relative/inline-flex to in-flow circular buttons (NEVER absolute ones like search-clear / search-preset-inline / card-fav!) */
 #charManagerModal .cm-brand-btn,
 #charManagerModal .cm-header-btn,
 #charManagerModal .cm-close,
 #charManagerModal .cm-tool-btn,
 #charManagerModal .cm-icon-btn,
-#charManagerModal .cm-card-fav,
 #charManagerModal .cm-list-fav,
-#charManagerModal .cm-list-btn,
-#charManagerModal .cm-search-clear,
-#charManagerModal .cm-search-preset-inline,
-#charManagerModal .cm-detail-close,
-#charManagerModal .cm-tag-editor-close,
-#charManagerModal .cm-tag-dialog-close,
-#charManagerModal .cm-tag-selector-close {
-  position: relative !important;
+#charManagerModal .cm-list-btn {
   text-align: center !important;
   text-indent: 0 !important;
   letter-spacing: 0 !important;
@@ -49,6 +42,45 @@ dialog.popup[open],
   margin: 0 !important;
   line-height: 1 !important;
   box-sizing: border-box !important;
+}
+/* Keep search-clear & search-preset-inline strictly absolute inside search box, and respect display:none on search-clear */
+#charManagerModal .cm-search-clear {
+  position: absolute !important;
+  right: 36px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 20px !important;
+  height: 20px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  line-height: 1 !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+#charManagerModal .cm-search-preset-inline {
+  position: absolute !important;
+  right: 6px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+#charManagerModal .cm-card-fav {
+  position: absolute !important;
+  top: 6px !important;
+  right: 6px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
 }
 #charManagerModal .cm-header-btn,
 #charManagerModal .cm-close,
@@ -106,7 +138,22 @@ dialog.popup[open],
 #charManagerModal .cm-scan-icon svg {
   fill: currentColor !important;
 }
-/* Prevent sticky hover lift on mobile touchscreens */
+
+/* === Mobile GPU & Scroll Fluency Optimization === */
+#charManagerModal .cm-body {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  will-change: scroll-position;
+}
+/* Avoid per-card GPU compositor layer explosion (60+ VRAM layers on mobile) */
+#charManagerModal .cm-card,
+#charManagerModal .cm-avatar {
+  backface-visibility: visible !important;
+  -webkit-backface-visibility: visible !important;
+}
+#charManagerModal .cm-card {
+  contain: layout style paint !important;
+}
 @media (hover: none), (pointer: coarse) {
   #charManagerModal .cm-header-btn:hover,
   #charManagerModal .cm-close:hover,
@@ -114,15 +161,129 @@ dialog.popup[open],
   #charManagerModal .cm-icon-btn:hover {
     transform: none !important;
   }
+  #charManagerModal .cm-card {
+    transition: none !important;
+    box-shadow: none !important;
+  }
+  #charManagerModal .cm-card::after,
+  #charManagerModal .cm-card-gloss::before {
+    display: none !important;
+  }
+  #charManagerModal .cm-avatar {
+    transition: none !important;
+  }
+  #charManagerModal .cm-card .cm-icon-btn {
+    box-shadow: none !important;
+    transition: none !important;
+  }
 }
-/* Smooth scroll rasterization for 300+ character cards */
-#charManagerModal .cm-body {
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
+
+/* === Tab 1 (酒馆) Compact Layout === */
+#lmmw-ext-settings .lmmw-opt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 8px;
 }
-#charManagerModal .cm-card {
-  contain: layout style paint;
+#lmmw-ext-settings .lmmw-opt-cell {
+  margin-bottom: 0 !important;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--SmartThemeBodyColor, #888) 4%, transparent);
 }
-#charManagerModal .cm-avatar {
-  transition: opacity .12s linear;
+#lmmw-ext-settings .lmmw-opt-cell .checkbox_label {
+  min-height: 22px !important;
+  gap: 5px !important;
 }
+#lmmw-ext-settings .lmmw-opt-cell .checkbox_label span {
+  font-size: 12px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#lmmw-ext-settings .lmmw-opt-cell .checkbox_label input[type="checkbox"],
+#lmmw-ext-settings .lmmw-inline-chk input[type="checkbox"] {
+  width: 30px !important;
+  min-width: 30px !important;
+  height: 17px !important;
+  min-height: 17px !important;
+}
+#lmmw-ext-settings .lmmw-opt-cell .checkbox_label input[type="checkbox"]::after,
+#lmmw-ext-settings .lmmw-inline-chk input[type="checkbox"]::after {
+  width: 11px !important;
+  height: 11px !important;
+  top: 2px !important;
+  left: 2px !important;
+}
+#lmmw-ext-settings .lmmw-opt-cell .checkbox_label input[type="checkbox"]:checked::after,
+#lmmw-ext-settings .lmmw-inline-chk input[type="checkbox"]:checked::after {
+  transform: translateX(13px) !important;
+}
+#lmmw-ext-settings .lmmw-bak-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+#lmmw-ext-settings .lmmw-bak-inline .lmmw-num-lbl {
+  font-size: 12px;
+  margin-right: 2px;
+}
+#lmmw-ext-settings .lmmw-bak-inline .lmmw-num-in {
+  width: 38px !important;
+  height: 24px !important;
+  font-size: 12px !important;
+}
+#lmmw-ext-settings .lmmw-inline-chk {
+  display: inline-flex !important;
+  align-items: center;
+  flex-direction: row-reverse;
+  gap: 5px;
+  margin: 0;
+  cursor: pointer;
+}
+#lmmw-ext-settings .lmmw-inline-chk span {
+  font-size: 12px;
+  white-space: nowrap;
+}
+#lmmw-ext-settings .lmmw-stat-2col {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 6px;
+  margin: 5px 0 6px;
+}
+#lmmw-ext-settings .lmmw-stat-2col .lmmw-stat-card {
+  padding: 5px 8px;
+}
+
+/* === Tab 3 (CSS Editor) Search Prev/Next Controls === */
+#ltm-css-root .ltm-css-search-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+#ltm-css-root .ltm-css-nav-btn {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(128,128,128,.28));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--SmartThemeBodyColor, #888) 8%, transparent);
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 11px;
+}
+#ltm-css-root .ltm-css-nav-btn:active {
+  opacity: .7;
+  transform: scale(.94);
+}
+
+/* === Tab 4: imgSwap compact 3-mode direct launcher === */
+.lmmw-imgswap-modes{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:6px 0 2px!important}
+.lmmw-imgswap-mode-btn{display:inline-flex!important;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:4px 6px!important;font-size:12px!important;white-space:nowrap;border-radius:8px!important;margin:0!important}
+/* === Tab 11: imgFix compact 2-action row === */
+.lmmw-imgfix-acts{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:4px 0 2px!important}
