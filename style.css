@@ -19,45 +19,110 @@ dialog.popup[open],
   z-index: 2147483625 !important;
 }
 
-/* === Like-main Native Integration (#1 Follow SillyTavern Theme: .cm-theme-st) === */
-.cm-theme-st {
-  --cm-bg: color-mix(in srgb, var(--SmartThemeBlurTintColor, #1c1d22) 96%, var(--SmartThemeBodyColor, #e5e5e5) 4%);
-  --cm-bg-sec: color-mix(in srgb, var(--SmartThemeBlurTintColor, #22242a) 90%, var(--SmartThemeBodyColor, #e5e5e5) 10%);
-  --cm-bg-ter: color-mix(in srgb, var(--SmartThemeBodyColor, #e5e5e5) 8%, var(--SmartThemeBlurTintColor, #22242a));
-  --cm-card-bg: color-mix(in srgb, var(--SmartThemeBlurTintColor, #24262d) 92%, var(--SmartThemeBodyColor, #e5e5e5) 8%);
-  --cm-card-bg-solid: color-mix(in srgb, var(--SmartThemeBlurTintColor, #24262d) 94%, var(--SmartThemeBodyColor, #e5e5e5) 6%);
-  --cm-border: var(--SmartThemeBorderColor, color-mix(in srgb, var(--SmartThemeBodyColor, #e5e5e5) 14%, transparent));
-  --cm-border-light: color-mix(in srgb, var(--SmartThemeBodyColor, #e5e5e5) 20%, var(--SmartThemeBlurTintColor, #22242a));
-  --cm-text: var(--SmartThemeBodyColor, #e6e8ec);
-  --cm-text-sec: color-mix(in srgb, var(--SmartThemeBodyColor, #e6e8ec) 62%, var(--SmartThemeBlurTintColor, #22242a));
-  --cm-hover: color-mix(in srgb, var(--SmartThemeBodyColor, #e6e8ec) 9%, var(--SmartThemeBlurTintColor, #22242a));
-  --cm-active: var(--lmmw-st-acc, var(--SmartThemeQuoteColor, #7aa8f8));
-  --cm-active-glow: color-mix(in srgb, var(--lmmw-st-acc, var(--SmartThemeQuoteColor, #7aa8f8)) 26%, transparent);
-  --cm-input-bg: color-mix(in srgb, var(--SmartThemeBodyColor, #e6e8ec) 8%, var(--SmartThemeBlurTintColor, #22242a));
-  --cm-overlay: color-mix(in srgb, var(--SmartThemeShadowColor, #000000) 58%, transparent);
-  --cm-shadow: 0 3px 12px color-mix(in srgb, var(--SmartThemeShadowColor, #000000) 24%, transparent);
-  --cm-shadow-lg: 0 14px 40px color-mix(in srgb, var(--SmartThemeShadowColor, #000000) 38%, transparent);
-  --cm-accent-bg: linear-gradient(180deg, color-mix(in srgb, var(--lmmw-st-acc, var(--SmartThemeQuoteColor, #7aa8f8)) 90%, #ffffff) 0%, var(--lmmw-st-acc, var(--SmartThemeQuoteColor, #7aa8f8)) 100%);
-  --cm-accent-text: var(--lmmw-st-accfg, #ffffff);
-  --cm-btn-sec-bg: color-mix(in srgb, var(--SmartThemeBodyColor, #e6e8ec) 8%, var(--SmartThemeBlurTintColor, #22242a));
-  --cm-btn-sec-text: var(--SmartThemeBodyColor, #e6e8ec);
-  --cm-scrollbar-bg: transparent;
-  --cm-scrollbar-thumb: color-mix(in srgb, var(--SmartThemeBodyColor, #e6e8ec) 24%, transparent);
-  --cm-success: #2b8a3e;
-  --cm-warning: #e59920;
-  --cm-danger: #d6454a;
-  --cm-tag-bg: rgba(0, 0, 0, 0.58);
-  --cm-scrim: var(--SmartThemeBlurTintColor, #1c1d22);
+/* === Icon Optical Centering & Mobile Subpixel Alignment Fix === */
+#charManagerModal .cm-header {
+  zoom: 1 !important;
 }
-
-/* === #1 Unified Lightweight Modal Control & Icon Isolation === */
-:where(#charManagerModal, .lmmw-ps-mask, .ltm-modal-mask, .stafe-editor) :where(button, input, select, textarea) {
-  box-sizing: border-box;
-  letter-spacing: normal;
-  text-transform: none;
+#charManagerModal .cm-brand-btn,
+#charManagerModal .cm-header-btn,
+#charManagerModal .cm-close,
+#charManagerModal .cm-tool-btn,
+#charManagerModal .cm-icon-btn,
+#charManagerModal .cm-card-fav,
+#charManagerModal .cm-list-fav,
+#charManagerModal .cm-list-btn,
+#charManagerModal .cm-search-clear,
+#charManagerModal .cm-search-preset-inline,
+#charManagerModal .cm-detail-close,
+#charManagerModal .cm-tag-editor-close,
+#charManagerModal .cm-tag-dialog-close,
+#charManagerModal .cm-tag-selector-close {
+  position: relative !important;
+  text-align: center !important;
+  text-indent: 0 !important;
+  letter-spacing: 0 !important;
+  gap: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  line-height: 1 !important;
+  box-sizing: border-box !important;
 }
-:where(#charManagerModal, .lmmw-ps-mask, .ltm-modal-mask, .stafe-editor) :where(svg) {
-  flex-shrink: 0;
-  max-width: none;
-  vertical-align: middle;
+#charManagerModal .cm-header-btn,
+#charManagerModal .cm-close,
+#charManagerModal .cm-brand-btn {
+  width: calc(34px * var(--cm-header-btn-scale, 1)) !important;
+  height: calc(34px * var(--cm-header-btn-scale, 1)) !important;
+  min-width: calc(34px * var(--cm-header-btn-scale, 1)) !important;
+  min-height: calc(34px * var(--cm-header-btn-scale, 1)) !important;
+  max-width: calc(34px * var(--cm-header-btn-scale, 1)) !important;
+  max-height: calc(34px * var(--cm-header-btn-scale, 1)) !important;
+  flex: 0 0 calc(34px * var(--cm-header-btn-scale, 1)) !important;
+}
+#charManagerModal .cm-header-btn .cm-ui-icon,
+#charManagerModal .cm-close .cm-ui-icon,
+#charManagerModal .cm-scan-icon {
+  width: calc(16px * var(--cm-header-btn-scale, 1)) !important;
+  height: calc(16px * var(--cm-header-btn-scale, 1)) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 1 !important;
+  flex-shrink: 0 !important;
+  position: static !important;
+  filter: none !important;
+  transform-origin: center center !important;
+}
+#charManagerModal .cm-brand-btn .cm-ui-icon {
+  width: calc(17px * var(--cm-header-btn-scale, 1)) !important;
+  height: calc(17px * var(--cm-header-btn-scale, 1)) !important;
+  position: static !important;
+  filter: none !important;
+}
+#charManagerModal .cm-ui-icon svg,
+#charManagerModal .cm-scan-icon svg,
+#charManagerModal .cm-icon-btn svg,
+#charManagerModal .cm-list-btn svg,
+[class*="cm-theme-"] .cm-ui-icon svg {
+  width: 100% !important;
+  height: 100% !important;
+  display: block !important;
+  position: static !important;
+  inset: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  filter: none !important;
+  flex-shrink: 0 !important;
+}
+#charManagerModal .cm-card .cm-icon-btn svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+#charManagerModal .cm-scan-icon svg {
+  fill: currentColor !important;
+}
+/* Prevent sticky hover lift on mobile touchscreens */
+@media (hover: none), (pointer: coarse) {
+  #charManagerModal .cm-header-btn:hover,
+  #charManagerModal .cm-close:hover,
+  #charManagerModal .cm-tool-btn:hover,
+  #charManagerModal .cm-icon-btn:hover {
+    transform: none !important;
+  }
+}
+/* Smooth scroll rasterization for 300+ character cards */
+#charManagerModal .cm-body {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+#charManagerModal .cm-card {
+  contain: layout style paint;
+}
+#charManagerModal .cm-avatar {
+  transition: opacity .12s linear;
 }
